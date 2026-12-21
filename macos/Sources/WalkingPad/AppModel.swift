@@ -14,6 +14,7 @@ struct LibraryItem: Identifiable {
 final class AppModel: ObservableObject {
     let pad = PadClient()
     let hr = HeartRateMonitor()
+    let watch = WatchLink()
 
     @Published var library: [LibraryItem] = []
     @Published var runner: WorkoutRunner?
@@ -44,6 +45,7 @@ final class AppModel: ObservableObject {
         personalThresholdKmh = p > 0 ? p : nil
         latestTest = loadTests().first
         hr.preferredName = hrName
+        watch.onHeartRate = { [weak hr] bpm in hr?.watchReading(bpm) }
         seedWorkouts()
         reload()
     }
@@ -75,7 +77,7 @@ final class AppModel: ObservableObject {
     }
 
     func choose(_ w: Workout) {
-        runner = WorkoutRunner(workout: w, pad: pad, hr: hr, outDir: baseDir)
+        runner = WorkoutRunner(workout: w, pad: pad, hr: hr, watch: watch, outDir: baseDir)
     }
 
     var testsDir: URL { baseDir.appendingPathComponent("Fitness tests") }
@@ -83,7 +85,7 @@ final class AppModel: ObservableObject {
     func startFitnessTest(mode: FitnessTest.Mode) {
         var w = FitnessTest.protocolWorkout(maxKmh: pad.maxSpeedKmh)
         w.thresholdKmh = personalThresholdKmh
-        let r = WorkoutRunner(workout: w, pad: pad, hr: hr, outDir: baseDir)
+        let r = WorkoutRunner(workout: w, pad: pad, hr: hr, watch: watch, outDir: baseDir)
         r.test = .init(mode: mode, age: age, restingHR: restingHR > 0 ? restingHR : nil)
         r.onTestResult = { [weak self] result in self?.saveTest(result) }
         runner = r
@@ -112,6 +114,7 @@ final class AppModel: ObservableObject {
 
     func back() {
         guard let r = runner, [.ready, .done, .error].contains(r.state) else { return }
+        watch.workoutEnded(sessionID: r.sessionID)
         pad.onData = nil
         pad.onDisconnect = nil
         runner = nil

@@ -116,4 +116,36 @@ final class PadKitTests: XCTestCase {
         XCTAssertEqual(FitnessTest.acsmVO2(kmh: 6), 13.5, accuracy: 0.01)
         XCTAssertEqual(FitnessTest.acsmVO2(kmh: 12), 43.5, accuracy: 0.01)
     }
+
+    func testLiveLinkFraming() throws {
+        let id = UUID()
+        let msgs: [LiveMessage] = [
+            .workoutStarted(sessionID: id, name: "4x4", run: true),
+            .pad(.init(sessionID: id, speedKmh: 6.5, distanceM: 1234, kcal: 80, steps: 2000, at: Date(timeIntervalSince1970: 1_800_000_000))),
+            .heartRate(bpm: 142, at: Date(timeIntervalSince1970: 1_800_000_001)),
+            .watchWorkout(running: true, sessionID: nil),
+            .workoutEnded(sessionID: id),
+        ]
+        var buf = Data()
+        for m in msgs.dropLast() { buf += try LiveLink.frame(m) }
+        buf += Data("junk\n".utf8)
+        let last = try LiveLink.frame(msgs.last!)
+        buf += last.dropLast(5)
+        let partial = last.suffix(5)
+        var out = LiveLink.unframe(&buf)
+        XCTAssertEqual(out, Array(msgs.dropLast()))
+        buf += partial
+        out = LiveLink.unframe(&buf)
+        XCTAssertEqual(out, [msgs.last!])
+        XCTAssertTrue(buf.isEmpty)
+    }
+
+    func testHealthDedup() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let session = DateInterval(start: t0, duration: 1800)
+        XCTAssertTrue(HealthDedup.isDuplicate(session: session, existing: DateInterval(start: t0.addingTimeInterval(-60), duration: 1900)))
+        XCTAssertTrue(HealthDedup.isDuplicate(session: session, existing: DateInterval(start: t0.addingTimeInterval(600), duration: 600)))
+        XCTAssertFalse(HealthDedup.isDuplicate(session: session, existing: DateInterval(start: t0.addingTimeInterval(1700), duration: 1800)))
+        XCTAssertFalse(HealthDedup.isDuplicate(session: session, existing: DateInterval(start: t0.addingTimeInterval(4000), duration: 600)))
+    }
 }

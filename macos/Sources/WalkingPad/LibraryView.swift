@@ -11,7 +11,7 @@ struct DeviceStatus: View {
                 Text("Pad: \(pad.status.rawValue)" + (pad.connected ? String(format: " · max %.0f km/h", pad.maxSpeedKmh) : ""))
             } icon: { Circle().fill(pad.connected ? .green : .orange).frame(width: 8, height: 8) }
             Label {
-                Text(hr.bpm.map { "HR: \($0) bpm" } ?? "HR: \(hr.status)")
+                Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : "") } ?? "HR: \(hr.status)")
             } icon: { Image(systemName: "heart.fill").foregroundStyle(hr.bpm != nil ? .red : .secondary) }
         }
         .font(.callout)

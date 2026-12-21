@@ -88,19 +88,45 @@ final class HealthImporter: ObservableObject {
             return
         }
         var count = 0
+        var skipped = 0
         for item in items {
             guard let s = item.session, !imported.contains(s.id) else { continue }
             do {
-                try await save(s)
+                if try await alreadyInHealth(s) {
+                    skipped += 1
+                } else {
+                    try await save(s)
+                    count += 1
+                }
                 imported.insert(s.id)
                 UserDefaults.standard.set(imported.map(\.uuidString), forKey: "imported")
-                count += 1
             } catch {
                 status = "Couldn't save \(s.name): \(error.localizedDescription)"
                 return
             }
         }
-        status = count == 0 ? "Nothing new to save." : "Saved \(count) workout\(count == 1 ? "" : "s") to Apple Health."
+        var parts: [String] = []
+        if count > 0 { parts.append("Saved \(count) workout\(count == 1 ? "" : "s") to Apple Health.") }
+        if skipped > 0 { parts.append("Skipped \(skipped) already recorded by Apple Watch.") }
+        status = parts.isEmpty ? "Nothing new to save." : parts.joined(separator: " ")
+    }
+
+    /// True if the Watch app recorded this session, or Health already has a walk or run covering most of it
+    /// (from the Watch app, Apple's Workout app or anything else), so saving it would count it twice.
+    private func alreadyInHealth(_ s: HealthSession) async throws -> Bool {
+        if s.watchRecorded == true { return true }
+        let window = HKQuery.predicateForSamples(withStart: s.start.addingTimeInterval(-3600), end: s.end.addingTimeInterval(3600))
+        let kinds = NSCompoundPredicate(orPredicateWithSubpredicates: [
+            HKQuery.predicateForWorkouts(with: .walking), HKQuery.predicateForWorkouts(with: .running)])
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.workout(NSCompoundPredicate(andPredicateWithSubpredicates: [window, kinds]))],
+            sortDescriptors: [])
+        let session = DateInterval(start: s.start, end: max(s.end, s.start))
+        for w in try await descriptor.result(for: store) {
+            if w.metadata?[HKMetadataKeyExternalUUID] as? String == s.id.uuidString { return true }
+            if HealthDedup.isDuplicate(session: session, existing: DateInterval(start: w.startDate, end: w.endDate)) { return true }
+        }
+        return false
     }
 
     private func save(_ s: HealthSession) async throws {

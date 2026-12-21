@@ -4,6 +4,7 @@ options:
   bundleIdPrefix: io.github.pookey
   deploymentTarget:
     iOS: "17.0"
+    watchOS: "10.0"
 packages:
   PadKit:
     path: ../macos
@@ -14,6 +15,7 @@ targets:
     sources: [WalkingPadHealth]
     dependencies:
       - package: PadKit
+      - target: WalkingPadWatch
     entitlements:
       path: WalkingPadHealth/WalkingPadHealth.entitlements
       properties:
@@ -27,6 +29,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSHealthShareUsageDescription: Walking Pad checks which sessions are already in Apple Health.
         NSHealthUpdateUsageDescription: Walking Pad saves your walking pad sessions to Apple Health as workouts, with distance, calories and heart rate.
+        NSLocalNetworkUsageDescription: Walking Pad finds the Mac app on your network to send it your Apple Watch heart rate.
+        NSBonjourServices: [_walkingpad._tcp]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.pookey.walkingpad.health
@@ -34,3 +38,31 @@ targets:
         DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+
+  # Apple Watch app: records the pad workout as a real Watch workout (Activity rings) and sends heart rate to the Mac.
+  WalkingPadWatch:
+    type: application
+    platform: watchOS
+    sources: [WalkingPadWatch]
+    dependencies:
+      - package: PadKit
+    entitlements:
+      path: WalkingPadWatch/WalkingPadWatch.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+    info:
+      path: WalkingPadWatch/Info.plist
+      properties:
+        CFBundleDisplayName: Walking Pad
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: io.github.pookey.walkingpad.health
+        WKBackgroundModes: [workout-processing]
+        NSHealthShareUsageDescription: Walking Pad reads your heart rate and calories during pad workouts.
+        NSHealthUpdateUsageDescription: Walking Pad saves your walking pad workouts to Apple Health.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.pookey.walkingpad.health.watchkitapp
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
+        SWIFT_VERSION: "5.0"

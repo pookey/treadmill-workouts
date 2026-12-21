@@ -1,0 +1,164 @@
+import Foundation
+import HealthKit
+import Network
+import PadKit
+
+/// Relays live messages between the Apple Watch app and the Mac app while a workout runs.
+///
+/// Watch side: the Watch mirrors its HKWorkoutSession to this app (watchOS 10 / iOS 17), which launches this
+/// app in the background if needed. Mac side: the Mac app advertises a Bonjour service on the local network.
+/// The Mac can also start the Watch app (`startWatchApp`) when a pad workout starts while this app is open.
+@MainActor
+final class LiveRelay: NSObject, ObservableObject {
+    static let shared = LiveRelay()
+
+    @Published private(set) var macName: String?
+    @Published private(set) var watchLinked = false
+    @Published private(set) var lastHeartRate: Int?
+
+    private let store = HKHealthStore()
+    private var mirrored: HKWorkoutSession?
+    private var browser: NWBrowser?
+    private var connection: NWConnection?
+    private var buffer = Data()
+    /// Messages for the Watch that arrived before its session was mirrored here.
+    private var pendingForWatch: [LiveMessage] = []
+
+    private override init() {
+        super.init()
+        // Must be set as early as possible: the system only waits a few seconds after launching us.
+        store.workoutSessionMirroringStartHandler = { [weak self] session in
+            Task { @MainActor in self?.adopt(session) }
+        }
+        browse()
+    }
+
+    // MARK: Watch (mirrored workout session)
+
+    private func adopt(_ session: HKWorkoutSession) {
+        mirrored = session
+        session.delegate = self
+        watchLinked = true
+        if connection == nil { browse() }
+        let pending = pendingForWatch
+        pendingForWatch = []
+        pending.forEach(sendToWatch)
+    }
+
+    private func sendToWatch(_ m: LiveMessage) {
+        guard let s = mirrored, let data = try? m.encoded() else {
+            // Keep only what's still useful once the Watch shows up.
+            if case .workoutStarted = m { pendingForWatch = [m] }
+            if case .workoutEnded = m { pendingForWatch = [] }
+            return
+        }
+        s.sendToRemoteWorkoutSession(data: data) { _, _ in }
+    }
+
+    /// The Mac started a pad workout: open the Watch app on a matching workout if it isn't running one.
+    private func startWatchIfNeeded(run: Bool) {
+        guard mirrored == nil else { return }
+        let config = HKWorkoutConfiguration()
+        config.activityType = run ? .running : .walking
+        config.locationType = .indoor
+        store.startWatchApp(with: config) { _, _ in }
+    }
+
+    private func fromWatch(_ data: [Data]) {
+        for d in data {
+            guard let m = try? LiveMessage.decode(d) else { continue }
+            if case let .heartRate(bpm, _) = m { lastHeartRate = bpm }
+            sendToMac(m)
+        }
+    }
+
+    // MARK: Mac (Bonjour over the local network)
+
+    private func browse() {
+        browser?.cancel()
+        let b = NWBrowser(for: .bonjour(type: LiveLink.bonjourType, domain: nil), using: .tcp)
+        b.browseResultsChangedHandler = { [weak self] results, _ in
+            Task { @MainActor in
+                guard let self, self.connection == nil, let r = results.first else { return }
+                self.connect(r.endpoint)
+            }
+        }
+        b.stateUpdateHandler = { [weak self] state in
+            if case .failed = state {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(5))
+                    self?.browse()
+                }
+            }
+        }
+        b.start(queue: .main)
+        browser = b
+    }
+
+    private func connect(_ endpoint: NWEndpoint) {
+        let c = NWConnection(to: endpoint, using: .tcp)
+        connection = c
+        buffer = Data()
+        c.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor in
+                guard let self, self.connection === c else { return }
+                switch state {
+                case .ready:
+                    if case let .service(name, _, _, _) = endpoint { self.macName = name } else { self.macName = "Mac" }
+                case .failed, .cancelled:
+                    self.connection = nil
+                    self.macName = nil
+                    try? await Task.sleep(for: .seconds(3))
+                    self.browse()
+                default: break
+                }
+            }
+        }
+        c.start(queue: .main)
+        receive(c)
+    }
+
+    private func receive(_ c: NWConnection) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { [weak self] data, _, done, error in
+            Task { @MainActor in
+                guard let self, self.connection === c else { return }
+                if let data, !data.isEmpty {
+                    self.buffer += data
+                    LiveLink.unframe(&self.buffer).forEach(self.fromMac)
+                }
+                if done || error != nil { c.cancel() } else { self.receive(c) }
+            }
+        }
+    }
+
+    private func fromMac(_ m: LiveMessage) {
+        if case let .workoutStarted(_, _, run) = m { startWatchIfNeeded(run: run) }
+        sendToWatch(m)
+    }
+
+    private func sendToMac(_ m: LiveMessage) {
+        guard let c = connection, let d = try? LiveLink.frame(m) else { return }
+        c.send(content: d, completion: .contentProcessed { _ in })
+    }
+}
+
+extension LiveRelay: HKWorkoutSessionDelegate {
+    nonisolated func workoutSession(_ s: HKWorkoutSession, didChangeTo to: HKWorkoutSessionState, from: HKWorkoutSessionState, date: Date) {
+        guard to == .ended || to == .stopped else { return }
+        Task { @MainActor in
+            if self.mirrored === s, to == .ended { self.mirrored = nil; self.watchLinked = false }
+        }
+    }
+
+    nonisolated func workoutSession(_ s: HKWorkoutSession, didFailWithError error: Error) {}
+
+    nonisolated func workoutSession(_ s: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]) {
+        Task { @MainActor in self.fromWatch(data) }
+    }
+
+    nonisolated func workoutSession(_ s: HKWorkoutSession, didDisconnectFromRemoteDeviceWithError error: Error?) {
+        Task { @MainActor in
+            if self.mirrored === s { self.mirrored = nil; self.watchLinked = false }
+        }
+    }
+}

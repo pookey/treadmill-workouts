@@ -1,9 +1,20 @@
 import PadKit
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
+
+/// Sets up the Watch relay at launch: when the Watch mirrors a workout, iOS launches this app in the
+/// background and only waits a few seconds for the mirroring handler.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        _ = LiveRelay.shared
+        return true
+    }
+}
 
 @main
 struct WalkingPadHealthApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var importer = HealthImporter()
     @Environment(\.scenePhase) private var phase
 
@@ -19,6 +30,7 @@ struct WalkingPadHealthApp: App {
 
 struct ContentView: View {
     @ObservedObject var importer: HealthImporter
+    @ObservedObject private var relay = LiveRelay.shared
     @State private var picking = false
 
     var body: some View {
@@ -34,6 +46,11 @@ struct ContentView: View {
                     Button("Save New Sessions to Apple Health") { Task { await importer.refresh(); await importer.importNew() } }
                         .disabled(importer.folderName == nil)
                     if !importer.status.isEmpty { Text(importer.status).font(.footnote).foregroundStyle(.secondary) }
+                }
+                Section("Apple Watch heart rate to Mac") {
+                    LabeledContent("Mac", value: relay.macName ?? "Not found")
+                    LabeledContent("Watch workout", value: relay.watchLinked ? "Linked" : "Not running")
+                    if relay.watchLinked, let bpm = relay.lastHeartRate { LabeledContent("Heart rate", value: "\(bpm) bpm") }
                 }
                 Section("Sessions") {
                     ForEach(importer.items) { item in

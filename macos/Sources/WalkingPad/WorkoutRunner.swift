@@ -13,7 +13,13 @@ final class WorkoutRunner: ObservableObject {
     let workout: Workout
     let pad: PadClient
     let hr: HeartRateMonitor
+    let watch: WatchLink
     let outDir: URL
+    /// Shared with the Apple Watch so its Health workout and this session's handoff file match.
+    let sessionID = UUID()
+    /// The Watch recorded a workout for this session at some point, so it's already in Apple Health.
+    private var watchRecorded = false
+    private var lastWatchSend = Date.distantPast
 
     @Published private(set) var state: State = .ready
     @Published private(set) var message = ""
@@ -43,10 +49,11 @@ final class WorkoutRunner: ObservableObject {
     private var distanceAtStart = 0
     private var kcalAtStart = 0
 
-    init(workout: Workout, pad: PadClient, hr: HeartRateMonitor, outDir: URL) {
+    init(workout: Workout, pad: PadClient, hr: HeartRateMonitor, watch: WatchLink, outDir: URL) {
         self.workout = workout.clamped(min: pad.minSpeedKmh, max: pad.maxSpeedKmh)
         self.pad = pad
         self.hr = hr
+        self.watch = watch
         self.outDir = outDir
         pad.onData = { [weak self] d in self?.onData(d) }
         pad.onDisconnect = { [weak self] in self?.padLost() }
@@ -77,6 +84,12 @@ final class WorkoutRunner: ObservableObject {
         a.samples.append(Fit.Sample(time: Date(), distanceM: Double(max(0, d.distanceM - distanceAtStart)),
                                     speedKmh: d.speedKmh, cadenceSpm: cadence, heartRate: hr.current))
         activity = a
+        if watch.watchRecording(sessionID) { watchRecorded = true }
+        if Date().timeIntervalSince(lastWatchSend) >= 1 {
+            lastWatchSend = Date()
+            watch.pad(.init(sessionID: sessionID, speedKmh: d.speedKmh, distanceM: Double(distanceM),
+                            kcal: kcal, steps: steps, at: Date()))
+        }
         if let l = lap { lap = (l.start, l.distance, l.kcal, max(l.maxSpeed, d.speedKmh)) }
     }
 
@@ -117,6 +130,7 @@ final class WorkoutRunner: ObservableObject {
             distanceAtStart = pad.data.distanceM
             kcalAtStart = pad.data.kcal
             openLap()
+            watch.workoutStarted(sessionID: sessionID, name: workout.name, run: workout.meanSpeedKmh >= 7)
         }
         state = .starting
         message = "Belt starting (3-2-1)…"
@@ -224,6 +238,7 @@ final class WorkoutRunner: ObservableObject {
             do { try await pad.pause() } catch { message = "Couldn't pause the belt. Use the remote." }
         }
         save()
+        watch.workoutEnded(sessionID: sessionID)
         if let cfg = test {
             let r = FitnessTest.analyse(workout: workout, trace: trace, mode: cfg.mode, age: cfg.age, restingHR: cfg.restingHR)
             testResult = r
@@ -257,7 +272,7 @@ final class WorkoutRunner: ObservableObject {
     func shutdown() async {
         timer?.invalidate()
         if pad.connected, pad.data.moving || pad.starting { try? await pad.pause() }
-        if state != .done { save() }
+        if state != .done { save(); watch.workoutEnded(sessionID: sessionID) }
     }
 }
 
@@ -273,7 +288,8 @@ extension WorkoutRunner {
     /// Writes the session as JSON to iCloud Drive for the iPhone app. Returns the file, or nil.
     func exportForHealth(_ a: Fit.Activity) -> URL? {
         guard let dir = Self.healthHandoffDir, a.timerSeconds ?? 0 >= 60 else { return nil }
-        let session = HealthSession(activity: a, name: workout.name)
+        let session = HealthSession(activity: a, name: workout.name, id: sessionID,
+                                    watchRecorded: watchRecorded || watch.watchRecording(sessionID))
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let f = DateFormatter()

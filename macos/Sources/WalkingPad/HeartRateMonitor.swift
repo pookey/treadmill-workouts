@@ -4,6 +4,7 @@ import PadKit
 
 /// Any Bluetooth heart-rate strap (standard Heart Rate service), e.g. a Polar H10.
 /// Keeps reconnecting, so a strap that drops out or is put on late is picked up.
+/// The Apple Watch (relayed by the iPhone app) is a second source, used when the strap has no reading.
 @MainActor
 final class HeartRateMonitor: NSObject, ObservableObject {
     static let service = CBUUID(string: "180D")
@@ -12,7 +13,11 @@ final class HeartRateMonitor: NSObject, ObservableObject {
     @Published private(set) var bpm: Int?
     @Published private(set) var status = "searching"
     @Published private(set) var deviceName = ""
+    @Published private(set) var source: Source = .strap
     private var updated = Date.distantPast
+    private var strapUpdated = Date.distantPast
+
+    enum Source { case strap, watch }
 
     /// Match straps whose name contains this (e.g. "Polar H10"). Empty: the first strap found.
     var preferredName = ""
@@ -32,6 +37,14 @@ final class HeartRateMonitor: NSObject, ObservableObject {
     }
 
     var connected: Bool { status == "connected" }
+
+    /// A reading from the Apple Watch. The strap wins while it has a fresh reading (it's more accurate).
+    func watchReading(_ value: Int) {
+        guard value > 0, Date().timeIntervalSince(strapUpdated) > 5 else { return }
+        bpm = value
+        updated = Date()
+        source = .watch
+    }
 
     /// Heart rate, or nil when no fresh reading.
     var current: Int? { Date().timeIntervalSince(updated) <= 5 ? bpm : nil }
@@ -117,6 +130,8 @@ extension HeartRateMonitor: CBCentralManagerDelegate, CBPeripheralDelegate {
             guard let v = ch.value, let hr = parseHeartRate(v), hr > 0 else { return }
             bpm = hr
             updated = Date()
+            strapUpdated = updated
+            source = .strap
         }
     }
 }

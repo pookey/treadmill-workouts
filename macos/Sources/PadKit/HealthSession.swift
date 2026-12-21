@@ -27,13 +27,17 @@ public struct HealthSession: Codable, Identifiable, Equatable {
     public var distance: [Point]
     public var heartRate: [Point]
     public var laps: [Lap]
+    /// True when the Apple Watch app recorded this session as its own workout, so it is already in
+    /// Apple Health and the iPhone importer must skip it. Missing in files from older versions.
+    public var watchRecorded: Bool?
 
     public var averageSpeedKmh: Double { activeSeconds > 0 ? distanceM / activeSeconds * 3.6 : 0 }
     /// Running if the average pace was faster than 7 km/h, otherwise walking.
     public var isRun: Bool { averageSpeedKmh >= 7 }
 
-    public init(activity a: Fit.Activity, name: String, id: UUID = UUID()) {
+    public init(activity a: Fit.Activity, name: String, id: UUID = UUID(), watchRecorded: Bool = false) {
         self.id = id
+        self.watchRecorded = watchRecorded ? true : nil
         self.name = name
         start = a.start
         end = ([a.start] + a.samples.map(\.time) + a.laps.map(\.end)).max()!

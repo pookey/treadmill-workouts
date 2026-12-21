@@ -49,6 +49,10 @@ public struct Workout: Equatable, Identifiable {
     }
 
     public var duration: Int { steps.reduce(0) { $0 + $1.duration } }
+    /// Time-weighted mean target speed.
+    public var meanSpeedKmh: Double {
+        duration > 0 ? steps.reduce(0) { $0 + Double($1.duration) * ($1.speedFrom + $1.speedEnd) / 2 } / Double(duration) : 0
+    }
     public var peakKmh: Double { steps.map { max($0.speedFrom, $0.speedEnd) }.max() ?? 0 }
 
     /// (step index, seconds into that step). Past the end: (steps.count, 0).

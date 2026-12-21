@@ -13,6 +13,8 @@
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.healthcare-fitness</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSLocalNetworkUsageDescription</key><string>Walking Pad talks to its iPhone app on your network to get heart rate from your Apple Watch.</string>
+	<key>NSBonjourServices</key><array><string>_walkingpad._tcp</string></array>
 	<key>NSBluetoothAlwaysUsageDescription</key><string>Walking Pad connects to your KingSmith walking pad and your heart-rate strap over Bluetooth.</string>
 </dict>
 </plist>
