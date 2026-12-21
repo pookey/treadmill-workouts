@@ -57,13 +57,13 @@ struct MiniProfile: View {
             let total = max(1, Double(workout.duration))
             let top = max(workout.peakKmh, 1) * 1.1
             var t = 0.0
-            for st in workout.steps {
+            for (i, st) in workout.steps.enumerated() {
                 let x = CGFloat(t / total) * size.width
                 let w = max(1, CGFloat(Double(st.duration) / total) * size.width)
                 let v = max(st.speedFrom, st.speedEnd)
                 let h = CGFloat(v / top) * size.height
                 ctx.fill(Path(CGRect(x: x, y: size.height - h, width: w, height: h)),
-                         with: .color(WatchZones.colour(workout.zone(v))))
+                         with: .color(WatchZones.colour(workout.zone(v, step: i))))
                 t += Double(st.duration)
             }
             if let c = clock {
@@ -125,7 +125,7 @@ struct PadWorkoutView: View {
     private var located: (Int, Double) { status.workout.locate(status.clock) }
     private var step: Step? { located.0 < status.workout.steps.count ? status.workout.steps[located.0] : nil }
     private var target: Double? { status.workout.target(at: status.clock) }
-    private var zoneColour: Color { target.map { WatchZones.colour(status.workout.zone($0)) } ?? .gray }
+    private var zoneColour: Color { target.map { WatchZones.colour(status.workout.zone(at: status.clock, kmh: $0)) } ?? .gray }
     private var hr: Int? { workout.heartRate ?? status.heartRate }
 
     var body: some View {
@@ -146,7 +146,7 @@ struct PadWorkoutView: View {
                     .font(.footnote).lineLimit(1)
                 Spacer()
                 if let t = target {
-                    Text("Z\(status.workout.zone(t))").font(.caption2.bold()).padding(.horizontal, 4)
+                    Text("Z\(status.workout.zone(at: status.clock, kmh: t))").font(.caption2.bold()).padding(.horizontal, 4)
                         .background(RoundedRectangle(cornerRadius: 4).fill(zoneColour)).foregroundStyle(.black)
                 }
             }

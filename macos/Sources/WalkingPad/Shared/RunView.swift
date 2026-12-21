@@ -15,7 +15,7 @@ struct RunView: View {
 
     private var zoneColour: Color {
         guard let t = runner.target else { return Zones.colour(1) }
-        return Zones.colour(runner.workout.zone(t))
+        return Zones.colour(runner.workout.zone(at: runner.clock, kmh: t))
     }
 
     private var hrZoneIndex: Int? {
@@ -138,7 +138,7 @@ struct RunView: View {
                         HStack {
                             Text(runner.currentStep?.summary ?? "").font(.title3.bold())
                             if let t = runner.target {
-                                Text("Z\(runner.workout.zone(t))").font(.caption.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                                Text("Z\(runner.workout.zone(at: runner.clock, kmh: t))").font(.caption.bold()).padding(.horizontal, 6).padding(.vertical, 2)
                                     .background(RoundedRectangle(cornerRadius: 5).fill(zoneColour)).foregroundStyle(.black)
                             }
                         }

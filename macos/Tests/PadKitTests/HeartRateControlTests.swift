@@ -93,6 +93,13 @@ final class HeartRateControlTests: XCTestCase {
         XCTAssertEqual(w.steps.map(\.label), ["Warm up", HeartRateWorkout.stepLabel, "Cool down"])
         XCTAssertEqual(w.steps[1].duration, 1800)
         XCTAssertEqual(w.steps[0].speedEnd, 5.0)
+        XCTAssertEqual(w.zone(6.2, step: 1), 2, "the heart-rate part shows the heart-rate zone")
+        XCTAssertEqual(w.zone(at: 600, kmh: 3.0), 2, "whatever speed heart rate has set")
+        XCTAssertEqual(w.zone(at: 150), 1, "warm-up shows zone 1")
+        XCTAssertEqual(w.zone(w.steps[2].speedFrom, step: 2), 1)
+        let plain = Workout(name: "x", steps: [Step(60, 3), Step(60, 6)])
+        XCTAssertEqual(plain.zone(at: 90), plain.zone(6))
+        XCTAssertEqual(w.clamped(min: 1, max: 6).heartRateZone, 2)
         XCTAssertEqual(HeartRateWorkout.startSpeed(zoneIndex: 1, zone: zone, test: nil), 4.5)
         let stages = [5.0, 6.0, 7.0, 8.0].map { FitnessTest.Stage(kmh: $0, heartRate: 60 + 10 * $0, vo2: 0) }
         let test = FitnessTest.Result(date: Date(), mode: .submaximal, age: 40, restingHR: nil, maxHR: 180,

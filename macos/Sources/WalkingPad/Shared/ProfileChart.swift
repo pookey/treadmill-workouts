@@ -41,7 +41,7 @@ struct ProfileChart: View {
             }
 
             var t0 = 0.0
-            for s in workout.steps {
+            for (si, s) in workout.steps.enumerated() {
                 let d = Double(s.duration)
                 let slices = s.isRamp ? max(1, Int((d / 10).rounded(.up))) : 1
                 for i in 0..<slices {
@@ -53,7 +53,7 @@ struct ProfileChart: View {
                     p.addLine(to: CGPoint(x: x(b) + 0.5, y: y(vb)))
                     p.addLine(to: CGPoint(x: x(b) + 0.5, y: h))
                     p.closeSubpath()
-                    ctx.fill(p, with: .color(Zones.colour(workout.zone((va + vb) / 2))))
+                    ctx.fill(p, with: .color(Zones.colour(workout.zone((va + vb) / 2, step: si))))
                 }
                 if t0 > 0 {
                     var sep = Path(); sep.move(to: CGPoint(x: x(t0), y: y(max(s.speedFrom, s.speedEnd)))); sep.addLine(to: CGPoint(x: x(t0), y: h))
@@ -72,8 +72,10 @@ struct ProfileChart: View {
                 }
                 var v = top > 8 ? 2.0 : 1.0
                 while v < top {
+                    // Above its line, or below it when there's no room at the top.
+                    let ly = y(v) < 14 ? y(v) + 7 : y(v) - 7
                     ctx.draw(Text("\(Int(v)) km/h").font(.system(size: 10)).foregroundStyle(.secondary),
-                             at: CGPoint(x: 4, y: y(v) - 7), anchor: .leading)
+                             at: CGPoint(x: 4, y: ly), anchor: .leading)
                     v += top > 8 ? 2.0 : 1.0
                 }
             }
