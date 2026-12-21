@@ -276,7 +276,7 @@ final class WorkoutRunner: ObservableObject {
         }
         if let cfg = test, !testStopped, cfg.mode == .submaximal, inRamp,
            let bpm = recentHR, bpm >= FitnessTest.submaxStopFraction * (cfg.knownMaxHR.map(Double.init) ?? FitnessTest.predictedMaxHR(age: cfg.age)) {
-            stopTest(reason: "Reached \(Int(bpm)) bpm (85% of your predicted max). Cooling down.")
+            stopTest(reason: "Reached \(Int(bpm)) bpm (85% of your max). Cooling down.")
         }
         let before = stepIndex
         let was = clock

@@ -18,7 +18,7 @@ struct FitnessTestSetup: View {
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Fitness test").font(.title.bold())
-            Text("3 minutes' easy walking, then the speed rises 0.5 km/h every minute from 5 km/h to 12 km/h (about 20 minutes so far). Then the belt stays at 12 km/h until you press Stop Test, so there's no time limit on reaching your max. A 2-minute cool-down follows. Wear your heart-rate strap. Lift the handle so the pad can go above 6 km/h.")
+            Text("3 minutes' easy walking, then the speed rises 0.5 km/h a minute from 5 to 7 km/h, then 0.5 km/h every 2 minutes from 7.5 to 12 km/h (about 28 minutes in all). Then the belt stays at 12 km/h until you press Stop Test, so there's no time limit on reaching your max. A 2-minute cool-down follows. Wear your heart-rate strap. Lift the handle so the pad can go above 6 km/h.")
                 .fixedSize(horizontal: false, vertical: true)
             Picker("Mode", selection: $mode) {
                 ForEach(FitnessTest.Mode.allCases) { Text($0.title).tag($0) }
@@ -29,7 +29,8 @@ struct FitnessTestSetup: View {
             .pickerStyle(.segmented)
             #endif
             Text(mode == .submaximal
-                 ? "Stops the ramp automatically once your heart rate reaches 85% of your predicted maximum. Max heart rate comes from your age."
+                 ? (model.knownMax.map { "Stops the ramp automatically once your heart rate reaches 85% of the max heart rate you entered (\(Int((0.85 * Double($0)).rounded())) bpm)." }
+                    ?? "Stops the ramp automatically once your heart rate reaches 85% of your predicted maximum. Max heart rate comes from your age, unless you enter it below.")
                  : "Keep going, through the ramp and at 12 km/h after it, until you can't hold the pace, then press Stop Test. Your peak counts as your max only if your heart rate had levelled off. Only do this if you're used to hard exercise.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {

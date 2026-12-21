@@ -93,7 +93,7 @@ final class PadKitTests: XCTestCase {
 
     func testFitnessTestAnalysis() {
         let w = FitnessTest.protocolWorkout(maxKmh: 12)
-        XCTAssertEqual(w.duration, 180 + 15 * 60 + FitnessTest.holdSeconds + 120)
+        XCTAssertEqual(w.duration, 180 + 5 * 60 + 10 * 120 + FitnessTest.holdSeconds + 120)
         XCTAssertEqual(w.steps[w.steps.count - 2].label, FitnessTest.holdLabel)
         XCTAssertEqual(w.steps[w.steps.count - 2].speedFrom, 12)
         // Synthetic run: HR = 60 + 10 * speed, sampled twice a second.
@@ -124,7 +124,7 @@ final class PadKitTests: XCTestCase {
     func testStillRisingPeakIsNotMax() {
         let w = FitnessTest.protocolWorkout(maxKmh: 12)
         let coolStart = Double(w.steps.dropLast().reduce(0) { $0 + $1.duration })
-        let rampEnd = Double(180 + 15 * 60)
+        let rampEnd = Double(180 + 5 * 60 + 10 * 120)
         func trace(holdSeconds: Double, holdHR: (Double) -> Double) -> [(t: Double, speed: Double, hr: Int?)] {
             var out: [(t: Double, speed: Double, hr: Int?)] = []
             var t = 0.0
@@ -141,10 +141,10 @@ final class PadKitTests: XCTestCase {
             for i in 0..<240 { out.append((coolStart + Double(i) / 2, 3.5, 150)) }
             return out
         }
-        // Stopped at the end of the ramp, still climbing 5 bpm a minute: peak 180, age 30 predicts 187.
-        let rising = FitnessTest.analyse(workout: w, trace: trace(holdSeconds: 0) { _ in 0 }, mode: .maximal, age: 30, restingHR: nil)
+        // Stopped after 2 minutes at 12 km/h, still climbing 5 bpm a minute: peak about 190, age 30 predicts 187.
+        let rising = FitnessTest.analyse(workout: w, trace: trace(holdSeconds: 120) { 180 + $0 / 12 }, mode: .maximal, age: 30, restingHR: nil)
         XCTAssertFalse(rising.maxHRMeasured)
-        XCTAssertEqual(rising.maxHR, 187)
+        XCTAssertGreaterThanOrEqual(rising.maxHR, 189)
         XCTAssertTrue(rising.notes.contains { $0.contains("still rising") })
         // Held 12 km/h for 4 minutes and levelled off at 185.
         let flat = FitnessTest.analyse(workout: w, trace: trace(holdSeconds: 240) { min(180 + $0 / 20, 185) },

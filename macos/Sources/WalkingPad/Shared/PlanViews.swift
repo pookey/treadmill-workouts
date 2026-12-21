@@ -107,7 +107,7 @@ extension TodayCard {
                      ? "A 4 to 8 week plan of Norwegian 4×4s, 30/15s and easy sessions, with speeds set from your test."
                      : model.latestTest != nil
                         ? "Your last test had no threshold speed. Redo it wearing your heart-rate strap to get a 4 to 8 week plan with speeds set for you."
-                        : "About 20 minutes with your heart-rate strap. It sets your zones and builds a 4 to 8 week plan of Norwegian 4×4s, 30/15s and easy sessions.")
+                        : "About half an hour with your heart-rate strap. It sets your zones and builds a 4 to 8 week plan of Norwegian 4×4s, 30/15s and easy sessions.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if !compactLayout { Spacer() }

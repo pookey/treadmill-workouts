@@ -1,7 +1,7 @@
 import Foundation
 
 /// An incremental treadmill test (no incline, up to 12 km/h) with a submaximal VO2max estimate
-/// and personal zones. The ramp takes about 20 minutes; after it the belt holds its top speed
+/// and personal zones. The ramp takes about 28 minutes; after it the belt holds its top speed
 /// until you stop, so a fit runner can still reach their max on a 12 km/h pad.
 ///
 /// Method: each 1-minute stage's oxygen cost comes from the ACSM metabolic equations
@@ -17,7 +17,12 @@ public enum FitnessTest {
     }
 
     public static let warmupSeconds = 180
+    /// Walking stages (up to `walkingTopKmh`) last a minute; running stages last two, so heart
+    /// rate is close to steady by the last 30 s that the analysis averages. Heart rate lags a speed
+    /// change by a minute or more, and 1-minute running stages left it behind the belt.
     public static let stageSeconds = 60
+    public static let runningStageSeconds = 120
+    public static let walkingTopKmh = 7.0
     public static let startKmh = 5.0
     public static let stepKmh = 0.5
     public static let cooldownSeconds = 120
@@ -33,7 +38,7 @@ public enum FitnessTest {
         var steps = [Step(warmupSeconds, 4.0, nil, "Warm up")]
         var v = startKmh, n = 1, top = startKmh
         while v <= maxKmh + 1e-9 {
-            steps.append(Step(stageSeconds, v, nil, "Stage \(n)"))
+            steps.append(Step(v <= walkingTopKmh + 1e-9 ? stageSeconds : runningStageSeconds, v, nil, "Stage \(n)"))
             top = v
             v += stepKmh
             n += 1
