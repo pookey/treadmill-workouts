@@ -31,6 +31,8 @@ final class HeartRateMonitor: NSObject, ObservableObject {
         }
     }
 
+    var connected: Bool { status == "connected" }
+
     /// Heart rate, or nil when no fresh reading.
     var current: Int? { Date().timeIntervalSince(updated) <= 5 ? bpm : nil }
 

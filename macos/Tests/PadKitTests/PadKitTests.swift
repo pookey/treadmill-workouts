@@ -90,4 +90,30 @@ final class PadKitTests: XCTestCase {
         XCTAssertEqual(back.id, s.id)
         XCTAssertEqual(back.distanceM, 60)
     }
+
+    func testFitnessTestAnalysis() {
+        let w = FitnessTest.protocolWorkout(maxKmh: 12)
+        XCTAssertEqual(w.duration, 180 + 15 * 60 + 120)
+        // Synthetic run: HR = 60 + 10 * speed, sampled twice a second.
+        var trace: [(t: Double, speed: Double, hr: Int?)] = []
+        var t = 0.0
+        for s in w.steps {
+            for i in 0..<(s.duration * 2) {
+                let v = s.speed(at: Double(i) / 2)
+                trace.append((t + Double(i) / 2, v, Int((60 + 10 * v).rounded())))
+            }
+            t += Double(s.duration)
+        }
+        let r = FitnessTest.analyse(workout: w, trace: trace, mode: .submaximal, age: 40, restingHR: nil)
+        XCTAssertEqual(r.maxHR, 180)
+        XCTAssertFalse(r.maxHRMeasured)
+        XCTAssertEqual(r.thresholdKmh, 9.8)
+        XCTAssertNotNil(r.vo2max)
+        XCTAssertGreaterThan(r.vo2max!, 30)
+        XCTAssertLessThan(r.vo2max!, 60)
+        XCTAssertEqual(r.hrZones.count, 5)
+        XCTAssertEqual(r.hrZones[0].low, 90)
+        XCTAssertEqual(FitnessTest.acsmVO2(kmh: 6), 13.5, accuracy: 0.01)
+        XCTAssertEqual(FitnessTest.acsmVO2(kmh: 12), 43.5, accuracy: 0.01)
+    }
 }

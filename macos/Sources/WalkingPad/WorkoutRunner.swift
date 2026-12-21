@@ -22,6 +22,13 @@ final class WorkoutRunner: ObservableObject {
     @Published private(set) var savedURL: URL?
     @Published private(set) var trace: [(t: Double, speed: Double, hr: Int?)] = []
     @Published private(set) var healthExported: URL?
+    @Published private(set) var testResult: FitnessTest.Result?
+
+    struct TestConfig { let mode: FitnessTest.Mode; let age: Int; let restingHR: Int? }
+    /// Set when this run is the fitness test.
+    var test: TestConfig?
+    var onTestResult: ((FitnessTest.Result) -> Void)?
+    private var testStopped = false
 
     private var commanded: Double?
     private var lastCommandAt = Date.distantPast
@@ -144,6 +151,26 @@ final class WorkoutRunner: ObservableObject {
         lastCommandAt = .distantPast
     }
 
+    var inRamp: Bool { currentStep?.label.hasPrefix("Stage") == true }
+
+    /// Mean heart rate over the last ~10 s.
+    private var recentHR: Double? {
+        let hrs = trace.suffix(20).compactMap(\.hr)
+        return hrs.count >= 10 ? Double(hrs.reduce(0, +)) / Double(hrs.count) : nil
+    }
+
+    /// Fitness test: end the ramp now and go to the cool-down.
+    func stopTest(reason: String = "Test stopped. Cooling down.") {
+        guard test != nil, !testStopped, inRamp,
+              let cool = workout.steps.lastIndex(where: { $0.label == "Cool down" }) else { return }
+        testStopped = true
+        closeLap()
+        clock = Double(workout.steps[..<cool].reduce(0) { $0 + $1.duration })
+        openLap()
+        lastCommandAt = .distantPast
+        message = reason
+    }
+
     func end() async {
         guard state != .done, state != .finishing else { return }
         await finish()
@@ -169,6 +196,10 @@ final class WorkoutRunner: ObservableObject {
             message = "Belt stopped. Press Resume to carry on."
             return
         }
+        if let cfg = test, !testStopped, cfg.mode == .submaximal, inRamp,
+           let bpm = recentHR, bpm >= FitnessTest.submaxStopFraction * FitnessTest.predictedMaxHR(age: cfg.age) {
+            stopTest(reason: "Reached \(Int(bpm)) bpm (85% of your predicted max). Cooling down.")
+        }
         let before = stepIndex
         clock += dt
         trace.append((clock, pad.data.speedKmh, hr.current))
@@ -193,6 +224,11 @@ final class WorkoutRunner: ObservableObject {
             do { try await pad.pause() } catch { message = "Couldn't pause the belt. Use the remote." }
         }
         save()
+        if let cfg = test {
+            let r = FitnessTest.analyse(workout: workout, trace: trace, mode: cfg.mode, age: cfg.age, restingHR: cfg.restingHR)
+            testResult = r
+            onTestResult?(r)
+        }
         if pad.connected { try? await pad.stop() }
         state = .done
         if let u = savedURL { message = "Saved \(u.lastPathComponent)" }

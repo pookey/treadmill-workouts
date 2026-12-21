@@ -21,6 +21,8 @@ struct DeviceStatus: View {
 
 struct LibraryView: View {
     @ObservedObject var model: AppModel
+    @State private var showTest = false
+    @State private var showResult = false
     private let columns = [GridItem(.adaptive(minimum: 260), spacing: 14)]
 
     var body: some View {
@@ -29,6 +31,18 @@ struct LibraryView: View {
                 Text("Workouts").font(.largeTitle.bold())
                 Spacer()
                 DeviceStatus(pad: model.pad, hr: model.hr)
+            }
+            HStack(spacing: 12) {
+                Button { showTest = true } label: { Label("Fitness Test", systemImage: "heart.text.square") }
+                    .buttonStyle(.borderedProminent).tint(.pink)
+                if let t = model.latestTest {
+                    Button("Last test: VO2max \(t.vo2max.map { String(format: "%.0f", $0) } ?? "–") · \(t.date.formatted(date: .abbreviated, time: .omitted))") { showResult = true }
+                        .buttonStyle(.link)
+                }
+                Spacer()
+                if let p = model.personalThresholdKmh {
+                    Text(String(format: "Zones use your threshold speed: %.1f km/h", p)).font(.callout).foregroundStyle(.secondary)
+                }
             }
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 14) {
@@ -42,7 +56,7 @@ struct LibraryView: View {
                 Button("Reload") { model.reload() }
                 Button("Show FIT Files") { model.openFitFolder() }
                 Spacer()
-                Text(".zwo 100% =")
+                Text("Threshold (.zwo 100%) =")
                 TextField("", value: $model.thresholdKmh, format: .number.precision(.fractionLength(1)))
                     .frame(width: 50)
                 Text("km/h")
@@ -54,6 +68,10 @@ struct LibraryView: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(24)
+        .sheet(isPresented: $showTest) { FitnessTestSetup(model: model, isPresented: $showTest) }
+        .sheet(isPresented: $showResult) {
+            if let t = model.latestTest { FitnessTestResultView(model: model, result: t) { showResult = false } }
+        }
     }
 }
 

@@ -14,6 +14,14 @@ struct RunView: View {
         return Zones.colour(runner.workout.zone(t))
     }
 
+    private var hrZoneIndex: Int? {
+        guard let bpm = hr.current, let zones = model.latestTest?.hrZones else { return nil }
+        if bpm < zones[0].low { return nil }
+        return zones.lastIndex { bpm >= $0.low }
+    }
+    private var hrZoneTitle: String { hrZoneIndex.map { "Heart rate · Z\($0 + 1)" } ?? "Heart rate" }
+    private var hrColour: Color { hrZoneIndex.map { Zones.colour([1, 2, 3, 5, 6][$0]) } ?? Color(red: 1, green: 0.22, blue: 0.37) }
+
     private var stateText: String {
         switch runner.state {
         case .ready: "Ready. Press Start; the belt counts down 3-2-1."
@@ -62,7 +70,7 @@ struct RunView: View {
                 Tile(title: "Distance", value: String(format: "%.2f km", Double(runner.distanceM) / 1000))
                 Tile(title: "Steps · cadence", value: "\(runner.steps) · \(runner.cadence)")
                 Tile(title: "kcal", value: "\(runner.kcal)")
-                Tile(title: "Heart rate", value: hr.current.map(String.init) ?? "–", valueColour: Color(red: 1, green: 0.22, blue: 0.37))
+                Tile(title: hrZoneTitle, value: hr.current.map(String.init) ?? "–", valueColour: hrColour)
             }
             HStack(spacing: 10) {
                 Button(runner.state == .paused ? "Resume" : "Start") { Task { await runner.start() } }
@@ -71,8 +79,14 @@ struct RunView: View {
                     .tint(.green)
                 Button("Pause") { Task { await runner.pause() } }
                     .disabled(runner.state != .running)
-                Button("Skip Step") { runner.skip() }
-                    .disabled(!(runner.state == .running || runner.state == .paused))
+                if runner.test != nil {
+                    Button("Stop Test") { runner.stopTest() }
+                        .disabled(!(runner.state == .running && runner.inRamp))
+                        .tint(.pink)
+                } else {
+                    Button("Skip Step") { runner.skip() }
+                        .disabled(!(runner.state == .running || runner.state == .paused))
+                }
                 Button("End & Save") { confirmEnd = true }
                     .disabled([.done, .finishing, .ready].contains(runner.state))
                     .tint(.red)
@@ -90,10 +104,18 @@ struct RunView: View {
             .controlSize(.large)
         }
         .padding(24)
+        .sheet(item: Binding(get: { runner.testResult.map(ResultBox.init) }, set: { _ in })) { box in
+            FitnessTestResultView(model: model, result: box.result) { model.back() }
+        }
         .confirmationDialog("End the workout and save it?", isPresented: $confirmEnd) {
             Button("End & Save", role: .destructive) { Task { await runner.end() } }
         }
     }
+}
+
+struct ResultBox: Identifiable {
+    let result: FitnessTest.Result
+    var id: Date { result.date }
 }
 
 struct Tile<Extra: View>: View {
