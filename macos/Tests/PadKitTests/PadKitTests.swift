@@ -117,6 +117,35 @@ final class PadKitTests: XCTestCase {
         XCTAssertEqual(FitnessTest.acsmVO2(kmh: 12), 43.5, accuracy: 0.01)
     }
 
+    func testKnownMaxHROverridesTest() {
+        let w = FitnessTest.protocolWorkout(maxKmh: 12)
+        var trace: [(t: Double, speed: Double, hr: Int?)] = []
+        var t = 0.0
+        for s in w.steps {
+            for i in 0..<(s.duration * 2) {
+                let v = s.speed(at: Double(i) / 2)
+                trace.append((t + Double(i) / 2, v, Int((60 + 10 * v).rounded())))
+            }
+            t += Double(s.duration)
+        }
+        let known = FitnessTest.analyse(workout: w, trace: trace, mode: .maximal, age: 40, restingHR: nil, knownMaxHR: 186)
+        XCTAssertEqual(known.maxHR, 186)
+        XCTAssertEqual(known.maxHRKnown, true)
+        XCTAssertFalse(known.maxHRMeasured)
+        XCTAssertEqual(known.hrZones.last?.high, 186)
+
+        // Re-working a saved test with a higher max raises VO2max and the zones; clearing it goes back.
+        let plain = FitnessTest.analyse(workout: w, trace: trace, mode: .submaximal, age: 40, restingHR: 55)
+        let redone = FitnessTest.reanalysed(plain, knownMaxHR: 186, restingHR: 55)
+        XCTAssertEqual(redone.maxHR, 186)
+        XCTAssertGreaterThan(redone.vo2max!, plain.vo2max!)
+        XCTAssertEqual(redone.hrZones[0].low, 121) // 55 + 0.5 × (186 − 55)
+        XCTAssertEqual(redone.date, plain.date)
+        let back = FitnessTest.reanalysed(redone, knownMaxHR: nil, restingHR: 55)
+        XCTAssertEqual(back.maxHR, 180)
+        XCTAssertNil(back.maxHRKnown)
+    }
+
     func testLiveLinkFraming() throws {
         let id = UUID()
         let msgs: [LiveMessage] = [

@@ -39,7 +39,7 @@ final class WorkoutRunner: ObservableObject {
     /// Each status snapshot this workout sends (about once a second while running), for the iPhone's Live Activity.
     var onStatus: ((LiveStatus) -> Void)?
 
-    struct TestConfig { let mode: FitnessTest.Mode; let age: Int; let restingHR: Int? }
+    struct TestConfig { let mode: FitnessTest.Mode; let age: Int; let restingHR: Int?; var knownMaxHR: Int? = nil }
     /// Set when this run is the fitness test.
     var test: TestConfig?
     var onTestResult: ((FitnessTest.Result) -> Void)?
@@ -275,7 +275,7 @@ final class WorkoutRunner: ObservableObject {
             return
         }
         if let cfg = test, !testStopped, cfg.mode == .submaximal, inRamp,
-           let bpm = recentHR, bpm >= FitnessTest.submaxStopFraction * FitnessTest.predictedMaxHR(age: cfg.age) {
+           let bpm = recentHR, bpm >= FitnessTest.submaxStopFraction * (cfg.knownMaxHR.map(Double.init) ?? FitnessTest.predictedMaxHR(age: cfg.age)) {
             stopTest(reason: "Reached \(Int(bpm)) bpm (85% of your predicted max). Cooling down.")
         }
         let before = stepIndex
@@ -333,7 +333,8 @@ final class WorkoutRunner: ObservableObject {
         save()
         link.send(.workoutEnded(sessionID: sessionID))
         if let cfg = test {
-            let r = FitnessTest.analyse(workout: workout, trace: trace, mode: cfg.mode, age: cfg.age, restingHR: cfg.restingHR)
+            let r = FitnessTest.analyse(workout: workout, trace: trace, mode: cfg.mode, age: cfg.age, restingHR: cfg.restingHR,
+                                        knownMaxHR: cfg.knownMaxHR)
             testResult = r
             onTestResult?(r)
         }

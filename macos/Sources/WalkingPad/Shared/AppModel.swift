@@ -33,7 +33,11 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(thresholdKmh, forKey: "zwoThresholdKmh"); reload() }
     }
     @Published var age: Int { didSet { UserDefaults.standard.set(age, forKey: "age") } }
-    @Published var restingHR: Int { didSet { UserDefaults.standard.set(restingHR, forKey: "restingHR") } }
+    @Published var restingHR: Int { didSet { UserDefaults.standard.set(restingHR, forKey: "restingHR"); refreshLatestTest() } }
+    /// A max heart rate you know (from a race or a hard effort); 0 when not set. It overrides the
+    /// fitness test's peak and the age formula everywhere.
+    @Published var knownMaxHR: Int { didSet { UserDefaults.standard.set(knownMaxHR, forKey: "knownMaxHR"); refreshLatestTest() } }
+    var knownMax: Int? { (100...240).contains(knownMaxHR) ? knownMaxHR : nil }
     /// Personal threshold speed from a fitness test; when set, every workout's zones use it.
     @Published var personalThresholdKmh: Double? {
         didSet { UserDefaults.standard.set(personalThresholdKmh ?? 0, forKey: "personalThresholdKmh"); reload() }
@@ -78,9 +82,11 @@ final class AppModel: ObservableObject {
         hrName = UserDefaults.standard.string(forKey: "hrName") ?? ""
         age = UserDefaults.standard.integer(forKey: "age")
         restingHR = UserDefaults.standard.integer(forKey: "restingHR")
+        knownMaxHR = UserDefaults.standard.integer(forKey: "knownMaxHR")
         let p = UserDefaults.standard.double(forKey: "personalThresholdKmh")
         personalThresholdKmh = p > 0 ? p : nil
-        latestTest = loadTests().first
+        savedLatestTest = loadTests().first
+        latestTest = Self.adjusted(savedLatestTest, knownMaxHR: knownMaxHR, restingHR: restingHR)
         plan = loadPlan()
         hr.preferredName = hrName
         link.onMessage = { [weak self] m in self?.handle(m) }
@@ -235,12 +241,26 @@ final class AppModel: ObservableObject {
     }
 
     var testsDir: URL { baseDir.appendingPathComponent("Fitness tests") }
+    /// The last test as it was saved; `latestTest` is it worked out again with your known max heart rate.
+    private var savedLatestTest: FitnessTest.Result?
+
+    private static func adjusted(_ r: FitnessTest.Result?, knownMaxHR: Int, restingHR: Int) -> FitnessTest.Result? {
+        guard let r else { return nil }
+        let known = (100...240).contains(knownMaxHR) ? knownMaxHR : nil
+        if known == nil, r.maxHRKnown != true, r.restingHR == (restingHR > 0 ? restingHR : nil) { return r }
+        if known == r.maxHR, r.maxHRKnown == true, r.restingHR == (restingHR > 0 ? restingHR : nil) { return r }
+        return FitnessTest.reanalysed(r, knownMaxHR: known, restingHR: restingHR > 0 ? restingHR : nil)
+    }
+
+    private func refreshLatestTest() {
+        latestTest = Self.adjusted(savedLatestTest, knownMaxHR: knownMaxHR, restingHR: restingHR)
+    }
 
     func startFitnessTest(mode: FitnessTest.Mode) {
         var w = FitnessTest.protocolWorkout(maxKmh: pad.maxSpeedKmh)
         w.thresholdKmh = personalThresholdKmh
         let r = makeRunner(w)
-        r.test = .init(mode: mode, age: age, restingHR: restingHR > 0 ? restingHR : nil)
+        r.test = .init(mode: mode, age: age, restingHR: restingHR > 0 ? restingHR : nil, knownMaxHR: knownMax)
         r.onTestResult = { [weak self] result in self?.saveTest(result) }
         runner = r
     }
@@ -258,8 +278,10 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(hrModeZone, forKey: "hrModeZone") }
     }
 
-    /// Max heart rate: measured or predicted in the last fitness test, else from age. Nil without either.
+    /// Max heart rate: the one you entered, else measured or predicted in the last fitness test,
+    /// else from age. Nil without any of them.
     var maxHR: Int? {
+        if let k = knownMax { return k }
         if let t = latestTest { return t.maxHR }
         return (10...100).contains(age) ? Int(FitnessTest.predictedMaxHR(age: age).rounded()) : nil
     }
@@ -286,6 +308,7 @@ final class AppModel: ObservableObject {
     }
 
     private func saveTest(_ r: FitnessTest.Result) {
+        savedLatestTest = r
         latestTest = r
         if var p = plan, p.record(test: r) != nil { savePlan(p) }
         try? FileManager.default.createDirectory(at: testsDir, withIntermediateDirectories: true)

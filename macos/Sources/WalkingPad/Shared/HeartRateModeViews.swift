@@ -21,7 +21,7 @@ struct HeartRateModeSetup: View {
             Text("Heart-rate mode").font(.title.bold())
             Text("The app sets the belt speed to keep your heart rate in the zone you pick. It changes speed in small steps and waits for your heart rate to catch up, slows down sooner than it speeds up, and never goes above your top speed. 5 minutes' warm-up first and 3 minutes' cool-down after.")
                 .fixedSize(horizontal: false, vertical: true)
-            if model.latestTest == nil {
+            if model.latestTest == nil, model.knownMax == nil {
                 LabeledContent("Age") {
                     TextField("Age", value: $model.age, format: .number).frame(width: 80)
                         .textFieldStyle(.roundedBorder)
@@ -39,8 +39,11 @@ struct HeartRateModeSetup: View {
                 #if os(macOS)
                 .pickerStyle(.radioGroup)
                 #endif
-                Text(model.latestTest != nil ? "Zones from your last fitness test." : "Zones from your age. Do the fitness test for zones and starting speeds that fit you.")
+                Text(model.latestTest != nil ? "Zones from your last fitness test" + (model.knownMax != nil ? " and your max heart rate." : ".")
+                     : model.knownMax != nil ? "Zones from your max heart rate. Do the fitness test for starting speeds that fit you."
+                     : "Zones from your age. Do the fitness test for zones and starting speeds that fit you.")
                     .font(.callout).foregroundStyle(.secondary)
+                KnownMaxHRField(model: model)
             } else {
                 Text("Enter your age, or do the fitness test, to work out your heart-rate zones.")
                     .font(.callout).foregroundStyle(.secondary)

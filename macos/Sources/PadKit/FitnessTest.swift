@@ -64,6 +64,8 @@ public enum FitnessTest {
         public var restingHR: Int?
         public var maxHR: Int
         public var maxHRMeasured: Bool
+        /// True when the max heart rate is one you entered, not the test peak or the age formula.
+        public var maxHRKnown: Bool?
         public var vo2max: Double?
         public var fitR2: Double?
         public var thresholdKmh: Double?
@@ -98,8 +100,10 @@ public enum FitnessTest {
     }
 
     /// Analyses a test from `(workout seconds, belt km/h, heart rate)` points.
+    /// `knownMaxHR`, when given, is the max heart rate you know from elsewhere: it overrides the
+    /// test peak and the age formula.
     public static func analyse(workout: Workout, trace: [(t: Double, speed: Double, hr: Int?)], mode: Mode,
-                               age: Int, restingHR: Int?, date: Date = Date()) -> Result {
+                               age: Int, restingHR: Int?, knownMaxHR: Int? = nil, date: Date = Date()) -> Result {
         var notes: [String] = []
         let predicted = predictedMaxHR(age: age)
 
@@ -125,11 +129,41 @@ public enum FitnessTest {
             for i in 9..<hrPoints.count { peak = max(peak, hrPoints[(i - 9)...i].reduce(0, +) / 10) }
         }
         let measured = mode == .maximal && peak >= 0.9 * predicted
-        let maxHR = measured ? peak : predicted
-        if mode == .maximal && !measured {
+        if let k = knownMaxHR, k > 0 {
+            if peak > Double(k) + 2 {
+                notes.append("Your heart rate reached \(Int(peak.rounded())) bpm, above the \(k) bpm maximum you entered. Consider raising it.")
+            }
+        } else if mode == .maximal && !measured {
             notes.append("Your peak heart rate (\(Int(peak)) bpm) stayed under 90% of the predicted maximum, so the age formula was used.")
         }
+        var r = estimate(stages: stages, maxHR: knownMaxHR.map(Double.init) ?? (measured ? peak : predicted),
+                         restingHR: restingHR, notes: notes)
+        r.date = date; r.mode = mode; r.age = age
+        r.maxHRMeasured = knownMaxHR == nil && measured
+        r.maxHRKnown = knownMaxHR != nil ? true : nil
+        r.peakKmh = trace.map(\.speed).max() ?? 0
+        return r
+    }
 
+    /// The same test worked out again with a max heart rate you know (or nil to drop it and fall
+    /// back to the age formula, or the measured peak when the test recorded one).
+    public static func reanalysed(_ r: Result, knownMaxHR: Int?, restingHR: Int?) -> Result {
+        let keep = r.notes.filter { !$0.contains("VO2max") && !$0.contains("Threshold speed") && !$0.contains("threshold speed")
+            && !$0.contains("predicted maximum") && !$0.contains("maximum you entered") }
+        let base: Double
+        if let k = knownMaxHR, k > 0 { base = Double(k) }
+        else if r.maxHRMeasured || r.maxHRKnown != true { base = Double(r.maxHR) }
+        else { base = predictedMaxHR(age: r.age) }
+        var out = estimate(stages: r.stages, maxHR: base, restingHR: restingHR, notes: keep)
+        out.date = r.date; out.mode = r.mode; out.age = r.age; out.peakKmh = r.peakKmh
+        out.maxHRMeasured = knownMaxHR == nil && r.maxHRMeasured
+        out.maxHRKnown = knownMaxHR != nil ? true : nil
+        return out
+    }
+
+    /// VO2max, threshold speed and zones from stage heart rates and a max heart rate.
+    static func estimate(stages: [Stage], maxHR: Double, restingHR: Int?, notes: [String]) -> Result {
+        var notes = notes
         // Regress VO2 on HR using stages in the useful band.
         let used = stages.filter { $0.heartRate >= 0.5 * maxHR && $0.heartRate <= 0.92 * maxHR }
         var vo2max: Double?
@@ -151,9 +185,9 @@ public enum FitnessTest {
         }
         if let t = threshold, t > 12 { notes.append("Your threshold speed is above the pad's 12 km/h, so harder zones can't be reached on it.") }
 
-        return Result(date: date, mode: mode, age: age, restingHR: restingHR, maxHR: Int(maxHR.rounded()),
-                      maxHRMeasured: measured, vo2max: vo2max.map { ($0 * 10).rounded() / 10 }, fitR2: r2,
-                      thresholdKmh: threshold, peakKmh: trace.map(\.speed).max() ?? 0, stages: stages,
+        return Result(date: Date(), mode: .submaximal, age: 0, restingHR: restingHR, maxHR: Int(maxHR.rounded()),
+                      maxHRMeasured: false, maxHRKnown: nil, vo2max: vo2max.map { ($0 * 10).rounded() / 10 }, fitR2: r2,
+                      thresholdKmh: threshold, peakKmh: stages.map(\.kmh).max() ?? 0, stages: stages,
                       hrZones: heartRateZones(maxHR: maxHR, restingHR: restingHR), notes: notes)
     }
 

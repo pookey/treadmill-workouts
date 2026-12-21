@@ -40,6 +40,7 @@ struct FitnessTestSetup: View {
                 LabeledContent("Resting heart rate (optional)") {
                     TextField("bpm", value: $model.restingHR, format: .number).frame(width: 80)
                 }
+                KnownMaxHRField(model: model)
             }
             .textFieldStyle(.roundedBorder)
             #if os(iOS)
@@ -74,11 +75,38 @@ struct FitnessTestSetup: View {
     }
 }
 
+/// The max heart rate you know, if any. It overrides the test peak and the age formula.
+struct KnownMaxHRField: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent("Max heart rate, if you know it") {
+                TextField("bpm", value: Binding(get: { model.knownMaxHR > 0 ? model.knownMaxHR : nil },
+                                                set: { model.knownMaxHR = $0 ?? 0 }), format: .number)
+                    .frame(width: 80)
+                    .textFieldStyle(.roundedBorder)
+                    #if os(iOS)
+                    .keyboardType(.numberPad)
+                    #endif
+            }
+            Text(model.knownMax != nil
+                 ? "Used instead of the test peak and the age formula, for VO2max and every zone. Clear it to go back."
+                 : "From a race or a hard effort. It's more accurate than the age formula, and the test on this pad may not get you to your maximum.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// Results of a fitness test.
 struct FitnessTestResultView: View {
     @ObservedObject var model: AppModel
-    let result: FitnessTest.Result
+    let shown: FitnessTest.Result
     var onClose: () -> Void
+
+    init(model: AppModel, result: FitnessTest.Result, onClose: @escaping () -> Void) {
+        self.model = model; self.shown = result; self.onClose = onClose
+    }
 
     var body: some View {
         #if os(iOS)
@@ -88,12 +116,23 @@ struct FitnessTestResultView: View {
         #endif
     }
 
+    /// The result worked out again if you've changed your known max heart rate since.
+    private var result: FitnessTest.Result {
+        if let t = model.latestTest, t.date == shown.date { return t }
+        return shown
+    }
+
+    private var maxTitle: String {
+        if result.maxHRKnown == true { return "Max HR (yours)" }
+        return result.maxHRMeasured ? "Max HR (measured)" : "Max HR (age-predicted)"
+    }
+
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Fitness test results").font(.title.bold())
             LazyVGrid(columns: [GridItem(.adaptive(minimum: compactLayout ? 140 : 180), spacing: 14)], spacing: 14) {
                 Tile(title: "VO2max estimate", value: result.vo2max.map { String(format: "%.0f", $0) } ?? "–", big: true)
-                Tile(title: result.maxHRMeasured ? "Max HR (measured)" : "Max HR (age-predicted)", value: "\(result.maxHR)", big: true,
+                Tile(title: maxTitle, value: "\(result.maxHR)", big: true,
                      valueColour: Color(red: 1, green: 0.22, blue: 0.37))
                 Tile(title: "Threshold speed", value: result.thresholdKmh.map { String(format: "%.1f", $0) } ?? "–", big: true)
             }
@@ -111,6 +150,7 @@ struct FitnessTestResultView: View {
                 }
             }
             ForEach(result.notes, id: \.self) { Label($0, systemImage: "info.circle").font(.callout) }
+            KnownMaxHRField(model: model)
             HStack {
                 Spacer()
                 Button("Close") { onClose() }
