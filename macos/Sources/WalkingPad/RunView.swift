@@ -40,7 +40,7 @@ struct RunView: View {
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
 
             HStack(spacing: 14) {
-                Tile(title: runner.currentStep.map { "Step \(runner.stepIndex + 1)/\(runner.workout.steps.count) · time left" } ?? "Finished",
+                Tile(title: runner.currentStep.map { _ in "Step \(runner.stepIndex + 1)/\(runner.workout.steps.count) · time left" } ?? "Finished",
                      value: formatDuration(runner.stepRemaining), big: true, accent: zoneColour) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {

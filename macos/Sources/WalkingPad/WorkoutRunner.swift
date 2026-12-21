@@ -44,7 +44,7 @@ final class WorkoutRunner: ObservableObject {
         pad.onData = { [weak self] d in self?.onData(d) }
         pad.onDisconnect = { [weak self] in self?.padLost() }
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { Task { await self?.tick() } }
+            MainActor.assumeIsolated { _ = Task { await self?.tick() } }
         }
     }
 
