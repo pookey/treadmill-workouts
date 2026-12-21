@@ -148,4 +148,19 @@ final class PadKitTests: XCTestCase {
         XCTAssertFalse(HealthDedup.isDuplicate(session: session, existing: DateInterval(start: t0.addingTimeInterval(1700), duration: 1800)))
         XCTAssertFalse(HealthDedup.isDuplicate(session: session, existing: DateInterval(start: t0.addingTimeInterval(4000), duration: 600)))
     }
+
+    func testLiveStatusRoundTrip() throws {
+        let w = Workout(name: "30-15s", steps: [Step(300, 3.0, 5.0, "Warm up"), Step(30, 9.0), Step(15, 4.0)], thresholdKmh: 8)
+        let id = UUID()
+        let st = LiveStatus(sessionID: id, device: "iPhone", workout: w, isTest: false, state: "running", message: "",
+                            clock: 312.5, speedKmh: 9.0, distanceM: 420, steps: 610, kcal: 31, cadence: 150, heartRate: 142)
+        let messages: [LiveMessage] = [.status(st), .controller(device: "iPhone", sessionID: id), .controller(device: "Mac", sessionID: nil),
+                                       .releasePad(device: "Mac"), .command(.pause)]
+        var buf = Data()
+        for m in messages { buf += try LiveLink.frame(m) }
+        XCTAssertEqual(LiveLink.unframe(&buf), messages)
+        XCTAssertTrue(LiveMessage.workoutEnded(sessionID: id).forWatch)
+        XCTAssertFalse(LiveMessage.status(st).forWatch)
+        XCTAssertEqual(w.target(at: 312), 9.0)
+    }
 }

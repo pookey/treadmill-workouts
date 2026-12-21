@@ -2,26 +2,29 @@ import Foundation
 import Network
 import PadKit
 
-/// The Mac end of the live link to the Apple Watch (through the iPhone app, over the local network).
+/// The Mac end of the live link to the iPhone app (and through it the Apple Watch), over the local network.
 ///
-/// Advertises a Bonjour service; the iPhone app connects to it and relays messages to and from the Watch.
-/// Gives the Watch's heart rate to the heart-rate monitor and tells the Watch when pad workouts start and end.
+/// Advertises a Bonjour service; the iPhone app connects to it. Carries pad ownership, mirror status and
+/// commands between the two apps, and the Watch's heart rate and workout state from the Watch.
 @MainActor
-final class WatchLink: ObservableObject {
-    @Published private(set) var phoneConnected = false
+final class WatchLink: ObservableObject, SessionLink {
+    @Published private(set) var phoneConnected = false { didSet { if phoneConnected != oldValue { onPeerChange?() } } }
     /// The Watch reported a running workout in the last 15 s.
     @Published private(set) var watchWorkoutRunning = false
     /// The session id the Watch says its workout belongs to.
     private(set) var watchSessionID: UUID?
     private var watchSeen = Date.distantPast
 
-    var onHeartRate: ((Int) -> Void)?
+    var onMessage: ((LiveMessage) -> Void)?
+    var onPeerChange: (() -> Void)?
+    let deviceName = Host.current().localizedName ?? "Mac"
+    var peerName: String? { phoneConnected ? "iPhone" : nil }
 
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var buffers: [ObjectIdentifier: Data] = [:]
     /// Replayed to a phone that connects mid-workout.
-    private var currentStart: LiveMessage?
+    private var replay: [LiveMessage] = []
 
     init() {
         startListening()
@@ -40,20 +43,13 @@ final class WatchLink: ObservableObject {
 
     // MARK: Sending
 
-    func workoutStarted(sessionID: UUID, name: String, run: Bool) {
-        let m = LiveMessage.workoutStarted(sessionID: sessionID, name: name, run: run)
-        currentStart = m
-        send(m)
-    }
-
-    func pad(_ s: LiveMessage.PadSample) { send(.pad(s)) }
-
-    func workoutEnded(sessionID: UUID) {
-        currentStart = nil
-        send(.workoutEnded(sessionID: sessionID))
-    }
-
-    private func send(_ m: LiveMessage) {
+    func send(_ m: LiveMessage) {
+        switch m {
+        case .controller(_, .some(_)): replay = [m]
+        case .workoutStarted: replay.append(m)
+        case .workoutEnded, .controller(_, .none): replay = []
+        default: break
+        }
         guard let data = try? LiveLink.frame(m) else { return }
         for c in connections.values { c.send(content: data, completion: .contentProcessed { _ in }) }
     }
@@ -96,8 +92,8 @@ final class WatchLink: ObservableObject {
                 switch state {
                 case .ready:
                     self.phoneConnected = true
-                    if let m = self.currentStart, let d = try? LiveLink.frame(m) {
-                        c.send(content: d, completion: .contentProcessed { _ in })
+                    for m in self.replay {
+                        if let d = try? LiveLink.frame(m) { c.send(content: d, completion: .contentProcessed { _ in }) }
                     }
                 case .failed, .cancelled:
                     self.drop(id)
@@ -133,15 +129,11 @@ final class WatchLink: ObservableObject {
     }
 
     private func handle(_ m: LiveMessage) {
-        switch m {
-        case let .heartRate(bpm, _):
-            onHeartRate?(bpm)
-        case let .watchWorkout(running, sessionID):
+        if case let .watchWorkout(running, sessionID) = m {
             watchWorkoutRunning = running
             watchSessionID = sessionID
             watchSeen = Date()
-        default:
-            break
         }
+        onMessage?(m)
     }
 }

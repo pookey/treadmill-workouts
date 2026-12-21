@@ -4,15 +4,20 @@ import SwiftUI
 struct DeviceStatus: View {
     @ObservedObject var pad: PadClient
     @ObservedObject var hr: HeartRateMonitor
+    var peer: String? = nil
 
     var body: some View {
-        HStack(spacing: 14) {
+        let stack = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 14))
+        stack {
             Label {
                 Text("Pad: \(pad.status.rawValue)" + (pad.connected ? String(format: " · max %.0f km/h", pad.maxSpeedKmh) : ""))
             } icon: { Circle().fill(pad.connected ? .green : .orange).frame(width: 8, height: 8) }
             Label {
                 Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : "") } ?? "HR: \(hr.status)")
             } icon: { Image(systemName: "heart.fill").foregroundStyle(hr.bpm != nil ? .red : .secondary) }
+            if let peer {
+                Label("Linked to \(peer)", systemImage: "link")
+            }
         }
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -23,23 +28,35 @@ struct LibraryView: View {
     @ObservedObject var model: AppModel
     @State private var showTest = false
     @State private var showResult = false
-    private let columns = [GridItem(.adaptive(minimum: 260), spacing: 14)]
+    private let columns = [GridItem(.adaptive(minimum: compactLayout ? 160 : 260), spacing: 14)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            if compactLayout {
                 Text("Workouts").font(.largeTitle.bold())
-                Spacer()
-                DeviceStatus(pad: model.pad, hr: model.hr)
+                DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName)
+            } else {
+                HStack {
+                    Text("Workouts").font(.largeTitle.bold())
+                    Spacer()
+                    DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName)
+                }
             }
-            HStack(spacing: 12) {
+            if model.pad.status == .released {
+                Button { model.takePad() } label: { Label("Pad in use on another device. Use it here", systemImage: "arrow.triangle.2.circlepath") }
+                    .buttonStyle(.bordered)
+            }
+            let testRow = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            testRow {
                 Button { showTest = true } label: { Label("Fitness Test", systemImage: "heart.text.square") }
                     .buttonStyle(.borderedProminent).tint(.pink)
                 if let t = model.latestTest {
                     Button("Last test: VO2max \(t.vo2max.map { String(format: "%.0f", $0) } ?? "–") · \(t.date.formatted(date: .abbreviated, time: .omitted))") { showResult = true }
+                        #if os(macOS)
                         .buttonStyle(.link)
+                        #endif
                 }
-                Spacer()
+                if !compactLayout { Spacer() }
                 if let p = model.personalThresholdKmh {
                     Text(String(format: "Zones use your threshold speed: %.1f km/h", p)).font(.callout).foregroundStyle(.secondary)
                 }
@@ -51,27 +68,44 @@ struct LibraryView: View {
                     }
                 }
             }
+            #if os(macOS)
             HStack(spacing: 16) {
                 Button("Open Workouts Folder") { model.openWorkoutsFolder() }
                 Button("Reload") { model.reload() }
                 Button("Show FIT Files") { model.openFitFolder() }
                 Spacer()
-                Text("Threshold (.zwo 100%) =")
-                TextField("", value: $model.thresholdKmh, format: .number.precision(.fractionLength(1)))
-                    .frame(width: 50)
-                Text("km/h")
-                Text("· HR strap name").padding(.leading, 8)
-                TextField("any", text: $model.hrName).frame(width: 110)
+                settings
             }
             .font(.callout)
-            Text("Add workouts as .txt (one step per line, e.g. \"5m 3.0-5.0 Warm up\", \"10x\" then indented \"30s 6.0\" and \"15s 3.5\") or Zwift .zwo files.")
+            #else
+            VStack(alignment: .leading, spacing: 8) {
+                HStack { settings }
+                Button("Reload Workouts") { model.reload() }
+            }
+            .font(.callout)
+            #endif
+            Text("Add workouts as .txt (one step per line, e.g. \"5m 3.0-5.0 Warm up\", \"10x\" then indented \"30s 6.0\" and \"15s 3.5\") or Zwift .zwo files" + (compactLayout ? ", in the Files app under On My iPhone › Walking Pad › Workouts." : "."))
                 .font(.footnote).foregroundStyle(.secondary)
         }
-        .padding(24)
+        .padding(compactLayout ? 16 : 24)
         .sheet(isPresented: $showTest) { FitnessTestSetup(model: model, isPresented: $showTest) }
         .sheet(isPresented: $showResult) {
             if let t = model.latestTest { FitnessTestResultView(model: model, result: t) { showResult = false } }
         }
+    }
+}
+
+extension LibraryView {
+    @ViewBuilder var settings: some View {
+        Text("Threshold (.zwo 100%)")
+        TextField("", value: $model.thresholdKmh, format: .number.precision(.fractionLength(1)))
+            .frame(width: 50)
+            #if os(iOS)
+            .keyboardType(.decimalPad)
+            #endif
+        Text("km/h")
+        if !compactLayout { Text("· HR strap name").padding(.leading, 8) }
+        TextField("HR strap (any)", text: $model.hrName).frame(width: 110)
     }
 }
 

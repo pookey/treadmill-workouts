@@ -111,6 +111,31 @@ final class HealthImporter: ObservableObject {
         status = parts.isEmpty ? "Nothing new to save." : parts.joined(separator: " ")
     }
 
+    /// Saves one session now: a workout this app just ran, or one the Mac sent over the local network.
+    /// Returns a note for the run screen.
+    @discardableResult
+    func saveNow(_ s: HealthSession) async -> String? {
+        guard HKHealthStore.isHealthDataAvailable() else { return "Apple Health isn't available on this device." }
+        guard !imported.contains(s.id) else { return "Saved to Apple Health" }
+        do {
+            try await store.requestAuthorization(toShare: shareTypes, read: [HKObjectType.workoutType()])
+            let note: String
+            if try await alreadyInHealth(s) {
+                note = "Recorded by Apple Watch"
+            } else {
+                try await save(s)
+                note = "Saved to Apple Health"
+            }
+            imported.insert(s.id)
+            UserDefaults.standard.set(imported.map(\.uuidString), forKey: "imported")
+            status = "\(s.name): \(note.lowercased())."
+            return note
+        } catch {
+            status = "Couldn't save \(s.name): \(error.localizedDescription)"
+            return "Couldn't save to Apple Health: \(error.localizedDescription)"
+        }
+    }
+
     /// True if the Watch app recorded this session, or Health already has a walk or run covering most of it
     /// (from the Watch app, Apple's Workout app or anything else), so saving it would count it twice.
     private func alreadyInHealth(_ s: HealthSession) async throws -> Bool {

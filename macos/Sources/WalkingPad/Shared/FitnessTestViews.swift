@@ -8,6 +8,14 @@ struct FitnessTestSetup: View {
     @State private var mode: FitnessTest.Mode = .submaximal
 
     var body: some View {
+        #if os(iOS)
+        ScrollView { sheet }
+        #else
+        sheet
+        #endif
+    }
+
+    private var sheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Fitness test").font(.title.bold())
             Text("About 20 minutes: 3 minutes' easy walking, then the speed rises 0.5 km/h every minute from 5 km/h to 12 km/h, then a 2-minute cool-down. Wear your heart-rate strap. Lift the handle so the pad can go above 6 km/h.")
@@ -15,19 +23,32 @@ struct FitnessTestSetup: View {
             Picker("Mode", selection: $mode) {
                 ForEach(FitnessTest.Mode.allCases) { Text($0.title).tag($0) }
             }
+            #if os(macOS)
             .pickerStyle(.radioGroup)
+            #else
+            .pickerStyle(.segmented)
+            #endif
             Text(mode == .submaximal
                  ? "Stops the ramp automatically once your heart rate reaches 85% of your predicted maximum. Max heart rate comes from your age."
                  : "Keep going until you can't comfortably hold the pace, then press Stop Test. Also measures your real max heart rate. Only do this if you're used to hard exercise.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Form {
-                TextField("Age", value: $model.age, format: .number)
-                TextField("Resting heart rate (optional)", value: $model.restingHR, format: .number)
+            VStack(alignment: .leading, spacing: 8) {
+                LabeledContent("Age") {
+                    TextField("Age", value: $model.age, format: .number).frame(width: 80)
+                }
+                LabeledContent("Resting heart rate (optional)") {
+                    TextField("bpm", value: $model.restingHR, format: .number).frame(width: 80)
+                }
             }
-            HStack {
-                if !model.hr.connected { Label("No heart-rate strap connected", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            .textFieldStyle(.roundedBorder)
+            #if os(iOS)
+            .keyboardType(.numberPad)
+            #endif
+            let buttonsRow = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
+            buttonsRow {
+                if !model.hr.connected, model.hr.current == nil { Label("No heart-rate strap connected", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                 if model.pad.maxSpeedKmh < 7 { Label("Handle is down (max 6 km/h)", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-                Spacer()
+                if !compactLayout { Spacer() }
                 Button("Cancel") { isPresented = false }
                 Button("Begin") {
                     isPresented = false
@@ -40,7 +61,11 @@ struct FitnessTestSetup: View {
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(24)
+        #if os(macOS)
         .frame(width: 520)
+        #else
+        .frame(maxHeight: .infinity, alignment: .top)
+        #endif
     }
 }
 
@@ -51,9 +76,17 @@ struct FitnessTestResultView: View {
     var onClose: () -> Void
 
     var body: some View {
+        #if os(iOS)
+        ScrollView { sheet }
+        #else
+        sheet
+        #endif
+    }
+
+    private var sheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Fitness test results").font(.title.bold())
-            HStack(spacing: 14) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: compactLayout ? 140 : 180), spacing: 14)], spacing: 14) {
                 Tile(title: "VO2max estimate", value: result.vo2max.map { String(format: "%.0f", $0) } ?? "–", big: true)
                 Tile(title: result.maxHRMeasured ? "Max HR (measured)" : "Max HR (age-predicted)", value: "\(result.maxHR)", big: true,
                      valueColour: Color(red: 1, green: 0.22, blue: 0.37))
@@ -62,7 +95,7 @@ struct FitnessTestResultView: View {
             Text("VO2max in ml/kg/min, from your heart rate across \(result.stages.count) stages (ACSM equations, extrapolated to max HR). Expect ±10–15%. Threshold speed is where your heart rate reaches about 88% of max.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text("Heart-rate zones" + (result.restingHR != nil ? " (heart-rate reserve)" : " (% of max)")).font(.headline)
-            HStack(spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
                 ForEach(Array(result.hrZones.enumerated()), id: \.offset) { i, z in
                     VStack(alignment: .leading) {
                         Text(z.name).font(.caption.bold())
@@ -83,6 +116,8 @@ struct FitnessTestResultView: View {
             }
         }
         .padding(24)
+        #if os(macOS)
         .frame(width: 640)
+        #endif
     }
 }

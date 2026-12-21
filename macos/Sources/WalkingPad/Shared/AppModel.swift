@@ -1,6 +1,8 @@
-import AppKit
 import Foundation
 import PadKit
+#if os(macOS)
+import AppKit
+#endif
 
 struct LibraryItem: Identifiable {
     let url: URL
@@ -10,14 +12,23 @@ struct LibraryItem: Identifiable {
     var title: String { workout?.name ?? url.deletingPathExtension().lastPathComponent }
 }
 
+/// App state shared by the Mac and iPhone apps.
+///
+/// Either app can run a workout. The pad takes one Bluetooth connection, so the app that starts a workout
+/// tells the other one, which lets go of the pad and shows a mirror of the workout instead (with
+/// pause/resume/skip/end buttons that act on the running device).
 @MainActor
 final class AppModel: ObservableObject {
     let pad = PadClient()
     let hr = HeartRateMonitor()
-    let watch = WatchLink()
+    let link: SessionLink
 
     @Published var library: [LibraryItem] = []
     @Published var runner: WorkoutRunner?
+    /// A workout running on the other device.
+    @Published private(set) var remote: LiveStatus?
+    @Published private(set) var remoteTrace: [(t: Double, speed: Double, hr: Int?)] = []
+    @Published private(set) var peerName: String?
     @Published var thresholdKmh: Double {
         didSet { UserDefaults.standard.set(thresholdKmh, forKey: "zwoThresholdKmh"); reload() }
     }
@@ -32,10 +43,24 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(hrName, forKey: "hrName"); hr.preferredName = hrName }
     }
 
-    let baseDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Walking pad")
-    var workoutsDir: URL { baseDir.appendingPathComponent("Workouts") }
+    /// Saves a finished session to Apple Health, or hands it over. Returns a note for the run screen.
+    /// Set by each app (the iPhone saves directly; the Mac sends it to the iPhone).
+    var saveSession: ((HealthSession) async -> String?)?
+    /// The iPhone app: a session from the Mac to save to Apple Health.
+    var onRemoteSession: ((HealthSession) -> Void)?
 
-    init() {
+    let baseDir: URL
+    var workoutsDir: URL { baseDir.appendingPathComponent("Workouts") }
+    private var remoteSeen = Date.distantPast
+
+    init(link: SessionLink) {
+        self.link = link
+        #if os(macOS)
+        baseDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Walking pad")
+        #else
+        // Shown in the Files app under On My iPhone › Walking Pad.
+        baseDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        #endif
         let t = UserDefaults.standard.double(forKey: "zwoThresholdKmh")
         thresholdKmh = t > 0 ? t : 6.0
         hrName = UserDefaults.standard.string(forKey: "hrName") ?? ""
@@ -45,10 +70,81 @@ final class AppModel: ObservableObject {
         personalThresholdKmh = p > 0 ? p : nil
         latestTest = loadTests().first
         hr.preferredName = hrName
-        watch.onHeartRate = { [weak hr] bpm in hr?.watchReading(bpm) }
+        link.onMessage = { [weak self] m in self?.handle(m) }
+        link.onPeerChange = { [weak self] in self?.peerChanged() }
+        peerName = link.peerName
         seedWorkouts()
         reload()
+        // A mirror with no news for a while: the other device went away mid-workout.
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.remote != nil, Date().timeIntervalSince(self.remoteSeen) > 20 else { return }
+                self.remoteGone()
+            }
+        }
     }
+
+    /// True while a workout runs here (the belt has been started and it hasn't finished).
+    var localActive: Bool { runner?.active ?? false }
+
+    // MARK: - Link
+
+    private func handle(_ m: LiveMessage) {
+        switch m {
+        case let .heartRate(bpm, _):
+            hr.watchReading(bpm)
+        case let .controller(_, sessionID):
+            if sessionID == nil {
+                remoteGone()
+            } else if !localActive {
+                pad.release(true)
+            }
+        case .releasePad:
+            if !localActive { pad.release(true, for: 120) }
+        case let .status(s):
+            guard !localActive else { return }
+            pad.release(true)
+            if remote?.sessionID != s.sessionID { remoteTrace = [] }
+            if s.state == "running" { remoteTrace.append((s.clock, s.speedKmh, s.heartRate)) }
+            remote = s
+            remoteSeen = Date()
+            if s.state == "done" { remoteGone(keep: true) }
+        case let .command(c):
+            if let r = runner, r.active { Task { await r.perform(c) } }
+        case let .healthSession(s):
+            onRemoteSession?(s)
+        default:
+            break
+        }
+    }
+
+    private func peerChanged() {
+        peerName = link.peerName
+        if peerName == nil, remote != nil { remoteGone() }
+    }
+
+    /// The other device's workout finished or it went away: show it no more, and look for the pad again.
+    private func remoteGone(keep: Bool = false) {
+        if !keep { remote = nil; remoteTrace = [] }
+        pad.release(false)
+    }
+
+    /// Close the finished mirror screen.
+    func dismissRemote() {
+        remote = nil
+        remoteTrace = []
+    }
+
+    /// A button on the mirror screen: carried out by the device running the workout.
+    func sendCommand(_ c: LiveCommand) { link.send(.command(c)) }
+
+    /// Ask the other device to let go of the pad, and look for it here.
+    func takePad() {
+        link.send(.releasePad(device: link.deviceName))
+        pad.release(false)
+    }
+
+    // MARK: - Workouts
 
     /// First launch: copy the starter workouts into the workouts folder, where they can be edited.
     private func seedWorkouts() {
@@ -76,8 +172,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func makeRunner(_ w: Workout) -> WorkoutRunner {
+        dismissRemote()
+        let r = WorkoutRunner(workout: w, pad: pad, hr: hr, link: link, outDir: baseDir)
+        r.onSession = { [weak self] s in await self?.saveSession?(s) }
+        if !pad.connected, peerName != nil { takePad() } else { pad.release(false) }
+        return r
+    }
+
     func choose(_ w: Workout) {
-        runner = WorkoutRunner(workout: w, pad: pad, hr: hr, watch: watch, outDir: baseDir)
+        runner = makeRunner(w)
     }
 
     var testsDir: URL { baseDir.appendingPathComponent("Fitness tests") }
@@ -85,7 +189,7 @@ final class AppModel: ObservableObject {
     func startFitnessTest(mode: FitnessTest.Mode) {
         var w = FitnessTest.protocolWorkout(maxKmh: pad.maxSpeedKmh)
         w.thresholdKmh = personalThresholdKmh
-        let r = WorkoutRunner(workout: w, pad: pad, hr: hr, watch: watch, outDir: baseDir)
+        let r = makeRunner(w)
         r.test = .init(mode: mode, age: age, restingHR: restingHR > 0 ? restingHR : nil)
         r.onTestResult = { [weak self] result in self?.saveTest(result) }
         runner = r
@@ -114,13 +218,18 @@ final class AppModel: ObservableObject {
 
     func back() {
         guard let r = runner, [.ready, .done, .error].contains(r.state) else { return }
-        watch.workoutEnded(sessionID: r.sessionID)
+        if r.state != .done, r.active || r.state == .error {
+            link.send(.workoutEnded(sessionID: r.sessionID))
+            link.send(.controller(device: link.deviceName, sessionID: nil))
+        }
         pad.onData = nil
         pad.onDisconnect = nil
         runner = nil
         reload()
     }
 
+    #if os(macOS)
     func openWorkoutsFolder() { NSWorkspace.shared.open(workoutsDir) }
     func openFitFolder() { NSWorkspace.shared.open(baseDir) }
+    #endif
 }

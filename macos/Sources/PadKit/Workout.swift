@@ -1,7 +1,7 @@
 import Foundation
 
 /// One workout step: a steady speed, or a linear ramp from `speedFrom` to `speedTo`.
-public struct Step: Equatable, Hashable {
+public struct Step: Equatable, Hashable, Codable, Sendable {
     public var duration: Int
     public var speedFrom: Double
     public var speedTo: Double?
@@ -35,7 +35,7 @@ public func formatDuration(_ s: Double) -> String {
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
 }
 
-public struct Workout: Equatable, Identifiable {
+public struct Workout: Equatable, Identifiable, Codable, Sendable {
     public var id: String { name + "#\(steps.count)#\(duration)" }
     public var name: String
     public var steps: [Step]

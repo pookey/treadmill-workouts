@@ -11,7 +11,10 @@ import PadKit
 /// - The pad sometimes ignores notification subscriptions, so telemetry is checked and resubscribed.
 @MainActor
 final class PadClient: NSObject, ObservableObject {
-    enum Status: String { case bluetoothOff = "Bluetooth off", searching = "searching", connecting = "connecting", connected = "connected" }
+    enum Status: String {
+        case bluetoothOff = "Bluetooth off", searching = "searching", connecting = "connecting", connected = "connected"
+        case released = "in use on another device"
+    }
 
     @Published private(set) var status: Status = .bluetoothOff
     @Published private(set) var data = TreadmillData()
@@ -31,7 +34,9 @@ final class PadClient: NSObject, ObservableObject {
     private var suppWaiter: (match: (R3.SuppFrame) -> Bool, cont: CheckedContinuation<R3.SuppFrame?, Never>)?
     private var startSentAt: Date?
     private var subscribeAttempt = 0
-    private var wantConnection = true
+    /// Let go of the pad for another device (it only takes one Bluetooth connection).
+    private(set) var held = false
+    private var heldUntil: Date?
 
     var connected: Bool { status == .connected }
 
@@ -43,7 +48,33 @@ final class PadClient: NSObject, ObservableObject {
     private func uuid(_ s: String) -> CBUUID { CBUUID(string: s) }
     private func key(_ c: CBUUID) -> String { c.uuidString.uppercased() }
 
+    /// Disconnect and stop looking for the pad, so another device can use it. With `seconds`, look again
+    /// after that long unless `release(false)` or another `release(true)` comes first.
+    func release(_ on: Bool, for seconds: Double? = nil) {
+        if on {
+            held = true
+            let until = seconds.map { Date().addingTimeInterval($0) }
+            heldUntil = until
+            central.stopScan()
+            if let p = peripheral { central.cancelPeripheralConnection(p) }
+            if peripheral == nil { status = .released }
+            if let seconds {
+                DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.1) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.held, let u = self.heldUntil, u == until, Date() >= u else { return }
+                        self.release(false)
+                    }
+                }
+            }
+        } else if held {
+            held = false
+            heldUntil = nil
+            if central.state == .poweredOn { scan() } else { status = .bluetoothOff }
+        }
+    }
+
     private func scan() {
+        guard !held else { status = .released; return }
         guard central.state == .poweredOn, peripheral == nil || status != .connected else { return }
         status = .searching
         // Prefer a pad macOS already knows about, otherwise scan by name.
@@ -215,7 +246,7 @@ extension PadClient: CBCentralManagerDelegate, CBPeripheralDelegate {
     nonisolated func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData adv: [String: Any], rssi: NSNumber) {
         MainActor.assumeIsolated {
             let name = (adv[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? ""
-            guard name.hasPrefix(R3.namePrefix), peripheral == nil else { return }
+            guard name.hasPrefix(R3.namePrefix), peripheral == nil, !held else { return }
             c.stopScan()
             peripheral = p
             p.delegate = self
@@ -247,7 +278,7 @@ extension PadClient: CBCentralManagerDelegate, CBPeripheralDelegate {
         cpWaiters = [:]
         if let w = suppWaiter { suppWaiter = nil; w.cont.resume(returning: nil) }
         data = TreadmillData()
-        status = .searching
+        status = held ? .released : .searching
         if wasConnected { onDisconnect?() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             MainActor.assumeIsolated { self?.scan() }

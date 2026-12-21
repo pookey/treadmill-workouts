@@ -13,13 +13,14 @@ final class WorkoutRunner: ObservableObject {
     let workout: Workout
     let pad: PadClient
     let hr: HeartRateMonitor
-    let watch: WatchLink
+    let link: SessionLink
     let outDir: URL
-    /// Shared with the Apple Watch so its Health workout and this session's handoff file match.
+    /// Shared with the Apple Watch so its Health workout and this session's Health save match.
     let sessionID = UUID()
     /// The Watch recorded a workout for this session at some point, so it's already in Apple Health.
     private var watchRecorded = false
     private var lastWatchSend = Date.distantPast
+    private var lastStatusSend = Date.distantPast
 
     @Published private(set) var state: State = .ready
     @Published private(set) var message = ""
@@ -27,7 +28,10 @@ final class WorkoutRunner: ObservableObject {
     @Published private(set) var cadence = 0
     @Published private(set) var savedURL: URL?
     @Published private(set) var trace: [(t: Double, speed: Double, hr: Int?)] = []
-    @Published private(set) var healthExported: URL?
+    /// What happened about Apple Health, e.g. "Saved to Apple Health" or "Sent to iPhone for Apple Health".
+    @Published private(set) var healthNote: String?
+    /// Saves the finished session to Apple Health (iPhone) or hands it over (Mac). Returns a note to show.
+    var onSession: ((HealthSession) async -> String?)?
     @Published private(set) var testResult: FitnessTest.Result?
 
     struct TestConfig { let mode: FitnessTest.Mode; let age: Int; let restingHR: Int? }
@@ -49,11 +53,11 @@ final class WorkoutRunner: ObservableObject {
     private var distanceAtStart = 0
     private var kcalAtStart = 0
 
-    init(workout: Workout, pad: PadClient, hr: HeartRateMonitor, watch: WatchLink, outDir: URL) {
+    init(workout: Workout, pad: PadClient, hr: HeartRateMonitor, link: SessionLink, outDir: URL) {
         self.workout = workout.clamped(min: pad.minSpeedKmh, max: pad.maxSpeedKmh)
         self.pad = pad
         self.hr = hr
-        self.watch = watch
+        self.link = link
         self.outDir = outDir
         pad.onData = { [weak self] d in self?.onData(d) }
         pad.onDisconnect = { [weak self] in self?.padLost() }
@@ -75,6 +79,33 @@ final class WorkoutRunner: ObservableObject {
     var distanceM: Int { activity == nil ? 0 : max(0, pad.data.distanceM - distanceAtStart) }
     var steps: Int { activity == nil ? 0 : max(0, pad.data.steps - stepsAtStart) }
     var kcal: Int { activity == nil ? 0 : max(0, pad.data.kcal - kcalAtStart) }
+    /// The workout has begun (the belt was started at least once) and hasn't finished.
+    var active: Bool { activity != nil && state != .done }
+
+    /// For the other app's mirror screen.
+    var liveStatus: LiveStatus {
+        LiveStatus(sessionID: sessionID, device: link.deviceName, workout: workout, isTest: test != nil,
+                   state: state.rawValue, message: message, clock: clock, speedKmh: pad.data.speedKmh,
+                   distanceM: distanceM, steps: steps, kcal: kcal, cadence: cadence, heartRate: hr.current)
+    }
+
+    private func sendStatus(force: Bool = false) {
+        guard activity != nil, force || Date().timeIntervalSince(lastStatusSend) >= 1 else { return }
+        lastStatusSend = Date()
+        link.send(.status(liveStatus))
+    }
+
+    /// A button pressed on the other app's mirror screen.
+    func perform(_ c: LiveCommand) async {
+        switch c {
+        case .pause: await pause()
+        case .resume: await start()
+        case .skip: skip()
+        case .stopTest: stopTest()
+        case .end: await end()
+        }
+        sendStatus(force: true)
+    }
 
     // MARK: - Data
 
@@ -84,13 +115,15 @@ final class WorkoutRunner: ObservableObject {
         a.samples.append(Fit.Sample(time: Date(), distanceM: Double(max(0, d.distanceM - distanceAtStart)),
                                     speedKmh: d.speedKmh, cadenceSpm: cadence, heartRate: hr.current))
         activity = a
-        if watch.watchRecording(sessionID) { watchRecorded = true }
+        if link.watchRecording(sessionID) { watchRecorded = true }
         if Date().timeIntervalSince(lastWatchSend) >= 1 {
             lastWatchSend = Date()
-            watch.pad(.init(sessionID: sessionID, speedKmh: d.speedKmh, distanceM: Double(distanceM),
-                            kcal: kcal, steps: steps, at: Date()))
+            link.send(.pad(.init(sessionID: sessionID, speedKmh: d.speedKmh, distanceM: Double(distanceM),
+                                 kcal: kcal, steps: steps, at: Date())))
         }
         if let l = lap { lap = (l.start, l.distance, l.kcal, max(l.maxSpeed, d.speedKmh)) }
+        // In the background (iPhone) timers stall, but pad notifications still arrive about once a second.
+        if let t = lastTick, Date().timeIntervalSince(t) > 1.5 { _ = Task { await tick() } }
     }
 
     private func openLap() {
@@ -130,7 +163,8 @@ final class WorkoutRunner: ObservableObject {
             distanceAtStart = pad.data.distanceM
             kcalAtStart = pad.data.kcal
             openLap()
-            watch.workoutStarted(sessionID: sessionID, name: workout.name, run: workout.meanSpeedKmh >= 7)
+            link.send(.controller(device: link.deviceName, sessionID: sessionID))
+            link.send(.workoutStarted(sessionID: sessionID, name: workout.name, run: workout.meanSpeedKmh >= 7))
         }
         state = .starting
         message = "Belt starting (3-2-1)…"
@@ -141,6 +175,7 @@ final class WorkoutRunner: ObservableObject {
             state = .running
             message = ""
             try await applyTarget(force: true)
+            sendStatus(force: true)
         } catch {
             state = .paused
             message = "Couldn't start the belt: \(error.localizedDescription)"
@@ -214,6 +249,7 @@ final class WorkoutRunner: ObservableObject {
            let bpm = recentHR, bpm >= FitnessTest.submaxStopFraction * FitnessTest.predictedMaxHR(age: cfg.age) {
             stopTest(reason: "Reached \(Int(bpm)) bpm (85% of your predicted max). Cooling down.")
         }
+        sendStatus()
         let before = stepIndex
         clock += dt
         trace.append((clock, pad.data.speedKmh, hr.current))
@@ -238,7 +274,7 @@ final class WorkoutRunner: ObservableObject {
             do { try await pad.pause() } catch { message = "Couldn't pause the belt. Use the remote." }
         }
         save()
-        watch.workoutEnded(sessionID: sessionID)
+        link.send(.workoutEnded(sessionID: sessionID))
         if let cfg = test {
             let r = FitnessTest.analyse(workout: workout, trace: trace, mode: cfg.mode, age: cfg.age, restingHR: cfg.restingHR)
             testResult = r
@@ -247,7 +283,15 @@ final class WorkoutRunner: ObservableObject {
         if pad.connected { try? await pad.stop() }
         state = .done
         if let u = savedURL { message = "Saved \(u.lastPathComponent)" }
+        sendStatus(force: true)
+        link.send(.controller(device: link.deviceName, sessionID: nil))
+        if let s = pendingSession, let onSession {
+            pendingSession = nil
+            healthNote = await onSession(s)
+        }
     }
+
+    private var pendingSession: HealthSession?
 
     /// Writes the FIT file (once). Also used when quitting mid-workout.
     @discardableResult
@@ -261,7 +305,10 @@ final class WorkoutRunner: ObservableObject {
         guard !a.samples.isEmpty else { return nil }
         do {
             savedURL = try Fit.save(a, to: outDir, name: workout.name)
-            healthExported = exportForHealth(a)
+            if a.timerSeconds ?? 0 >= 60 {
+                pendingSession = HealthSession(activity: a, name: workout.name, id: sessionID,
+                                               watchRecorded: watchRecorded || link.watchRecording(sessionID))
+            }
         } catch {
             message = "Couldn't save the FIT file: \(error.localizedDescription)"
         }
@@ -272,34 +319,11 @@ final class WorkoutRunner: ObservableObject {
     func shutdown() async {
         timer?.invalidate()
         if pad.connected, pad.data.moving || pad.starting { try? await pad.pause() }
-        if state != .done { save(); watch.workoutEnded(sessionID: sessionID) }
-    }
-}
-
-extension WorkoutRunner {
-    /// iCloud Drive folder that the iPhone app reads to save sessions to Apple Health.
-    static var healthHandoffDir: URL? {
-        let icloud = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
-        guard FileManager.default.fileExists(atPath: icloud.path) else { return nil }
-        return icloud.appendingPathComponent("Walking pad/Sessions")
-    }
-
-    /// Writes the session as JSON to iCloud Drive for the iPhone app. Returns the file, or nil.
-    func exportForHealth(_ a: Fit.Activity) -> URL? {
-        guard let dir = Self.healthHandoffDir, a.timerSeconds ?? 0 >= 60 else { return nil }
-        let session = HealthSession(activity: a, name: workout.name, id: sessionID,
-                                    watchRecorded: watchRecorded || watch.watchRecording(sessionID))
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let f = DateFormatter()
-            f.dateFormat = "yyyy-MM-dd-HHmmss"
-            let url = dir.appendingPathComponent("\(f.string(from: a.start)).json")
-            try HealthSession.encoder.encode(session).write(to: url)
-            return url
-        } catch {
-            message = "Couldn't write the Apple Health handoff file: \(error.localizedDescription)"
-            return nil
+        if state != .done {
+            save()
+            link.send(.workoutEnded(sessionID: sessionID))
+            link.send(.controller(device: link.deviceName, sessionID: nil))
+            if let s = pendingSession, let onSession { pendingSession = nil; _ = await onSession(s) }
         }
     }
 }

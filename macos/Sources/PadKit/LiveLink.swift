@@ -1,12 +1,14 @@
 import Foundation
 
-/// Messages between the Mac app, the iPhone app and the Apple Watch app while a workout runs.
+/// Messages between the Mac app, the iPhone app and the Apple Watch app.
 ///
 ///     Watch ──(HealthKit workout mirroring)── iPhone ──(local network, Bonjour)── Mac
 ///
-/// The Watch records the workout (HKWorkoutSession) and sends its heart rate; the Mac sends the pad's
-/// speed and distance so the Watch can show them and save the pad's distance instead of its own guess.
-/// The iPhone only relays. The same JSON messages are used on both hops.
+/// Either the iPhone or the Mac runs a workout (the "controller": it holds the pad's single Bluetooth
+/// connection). The other app, if open, mirrors it and can send pause/resume/skip/end. The Watch records
+/// the workout (HKWorkoutSession) and sends its heart rate; the controller sends the pad's speed and
+/// distance so the Watch can show them. When the Mac is the controller, the iPhone relays to the Watch.
+/// The same JSON messages are used on both hops; only `forWatch` messages go to the Watch.
 public enum LiveMessage: Codable, Equatable, Sendable {
     /// Mac to Watch: a pad workout started. `sessionID` becomes the Mac session's id, so the Watch's
     /// Health workout and the Mac's session file can be matched (and not saved twice).
@@ -19,6 +21,24 @@ public enum LiveMessage: Codable, Equatable, Sendable {
     case heartRate(bpm: Int, at: Date)
     /// Watch to Mac: the Watch workout is running (sent on start and every few seconds) or has ended.
     case watchWorkout(running: Bool, sessionID: UUID?)
+    /// App to app: this device now controls the pad for a workout (`sessionID`), or has let go (nil).
+    case controller(device: String, sessionID: UUID?)
+    /// App to app: please disconnect from the pad so I can use it (ignored while running a workout).
+    case releasePad(device: String)
+    /// Controller to the other app: the workout as it runs, about once a second, for a mirror screen.
+    case status(LiveStatus)
+    /// Mirror to controller: a button pressed on the mirror screen.
+    case command(LiveCommand)
+    /// Mac to iPhone: a finished session, for the iPhone to save to Apple Health straight away.
+    case healthSession(HealthSession)
+
+    /// Messages the Watch understands; the others stay between the iPhone and the Mac.
+    public var forWatch: Bool {
+        switch self {
+        case .workoutStarted, .pad, .workoutEnded: true
+        default: false
+        }
+    }
 
     public struct PadSample: Codable, Equatable, Sendable {
         public var sessionID: UUID
@@ -35,6 +55,32 @@ public enum LiveMessage: Codable, Equatable, Sendable {
 
     public func encoded() throws -> Data { try LiveLink.encoder.encode(self) }
     public static func decode(_ data: Data) throws -> LiveMessage { try LiveLink.decoder.decode(LiveMessage.self, from: data) }
+}
+
+public enum LiveCommand: String, Codable, Sendable { case pause, resume, skip, stopTest, end }
+
+/// A running workout, as the controller shows it, for the other app's mirror screen.
+public struct LiveStatus: Codable, Equatable, Sendable {
+    public var sessionID: UUID
+    public var device: String
+    public var workout: Workout
+    public var isTest: Bool
+    /// WorkoutRunner.State raw value: ready, starting, running, paused, finishing, done, error.
+    public var state: String
+    public var message: String
+    public var clock: Double
+    public var speedKmh: Double
+    public var distanceM: Int
+    public var steps: Int
+    public var kcal: Int
+    public var cadence: Int
+    public var heartRate: Int?
+    public init(sessionID: UUID, device: String, workout: Workout, isTest: Bool, state: String, message: String,
+                clock: Double, speedKmh: Double, distanceM: Int, steps: Int, kcal: Int, cadence: Int, heartRate: Int?) {
+        self.sessionID = sessionID; self.device = device; self.workout = workout; self.isTest = isTest
+        self.state = state; self.message = message; self.clock = clock; self.speedKmh = speedKmh
+        self.distanceM = distanceM; self.steps = steps; self.kcal = kcal; self.cadence = cadence; self.heartRate = heartRate
+    }
 }
 
 public enum LiveLink {

@@ -1,6 +1,10 @@
-import AppKit
 import PadKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct RunView: View {
     @ObservedObject var model: AppModel
@@ -35,19 +39,56 @@ struct RunView: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        ScrollView { content }
+            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+            .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        #else
+        content
+        #endif
+    }
+
+    private var header: some View {
+        Group {
+            Text(runner.workout.name).font(.title.bold())
+            Text(stateText + (runner.message.isEmpty ? "" : " · \(runner.message)")).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(runner.workout.name).font(.title.bold())
-                Text(stateText + (runner.message.isEmpty ? "" : " · \(runner.message)")).foregroundStyle(.secondary)
-                Spacer()
-                DeviceStatus(pad: pad, hr: hr)
+            if compactLayout {
+                header
+                DeviceStatus(pad: pad, hr: hr, peer: model.peerName)
+            } else {
+                HStack(alignment: .firstTextBaseline) {
+                    header
+                    Spacer()
+                    DeviceStatus(pad: pad, hr: hr, peer: model.peerName)
+                }
+            }
+            if !pad.connected, model.peerName != nil, !runner.active {
+                Button { model.takePad() } label: { Label("Use the pad on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
+                    .buttonStyle(.bordered)
             }
             ProfileChart(workout: runner.workout, clock: runner.clock, trace: runner.trace, showAxes: true)
-                .frame(height: 230)
+                .frame(height: compactLayout ? 170 : 230)
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
 
-            HStack(spacing: 14) {
+            tiles
+            buttons
+        }
+        .padding(compactLayout ? 16 : 24)
+        .sheet(item: Binding(get: { runner.testResult.map(ResultBox.init) }, set: { _ in })) { box in
+            FitnessTestResultView(model: model, result: box.result) { model.back() }
+        }
+        .confirmationDialog("End the workout and save it?", isPresented: $confirmEnd) {
+            Button("End & Save", role: .destructive) { Task { await runner.end() } }
+        }
+    }
+
+    private var stepTile: some View {
                 Tile(title: runner.currentStep.map { _ in "Step \(runner.stepIndex + 1)/\(runner.workout.steps.count) · time left" } ?? "Finished",
                      value: formatDuration(runner.stepRemaining), big: true, accent: zoneColour) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -61,18 +102,37 @@ struct RunView: View {
                         Text(runner.nextStep.map { "Next: \($0.summary)" } ?? "").font(.callout).foregroundStyle(.secondary)
                     }
                 }
+    }
+
+    private var targetTile: some View {
                 Tile(title: "Target km/h", value: runner.target.map { String(format: "%.1f", $0) } ?? "–", big: true, valueColour: zoneColour)
+    }
+
+    private var beltTile: some View {
                 Tile(title: "Belt km/h", value: String(format: "%.1f", pad.data.speedKmh), big: true,
                      valueColour: runner.target.map { abs(pad.data.speedKmh - $0) < 0.15 ? .green : (runner.state == .running ? .orange : .primary) } ?? .primary)
-            }
-            HStack(spacing: 14) {
+    }
+
+    @ViewBuilder private var smallTiles: some View {
                 Tile(title: "Elapsed / total", value: "\(formatDuration(runner.clock)) / \(formatDuration(Double(runner.workout.duration)))")
                 Tile(title: "Distance", value: String(format: "%.2f km", Double(runner.distanceM) / 1000))
                 Tile(title: "Steps · cadence", value: "\(runner.steps) · \(runner.cadence)")
                 Tile(title: "kcal", value: "\(runner.kcal)")
                 Tile(title: hrZoneTitle, value: hr.current.map(String.init) ?? "–", valueColour: hrColour)
-            }
-            HStack(spacing: 10) {
+    }
+
+    @ViewBuilder private var tiles: some View {
+        if compactLayout {
+            stepTile
+            HStack(spacing: 12) { targetTile; beltTile }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) { smallTiles }
+        } else {
+            HStack(spacing: 14) { stepTile; targetTile; beltTile }
+            HStack(spacing: 14) { smallTiles }
+        }
+    }
+
+    @ViewBuilder private var buttonItems: some View {
                 Button(runner.state == .paused ? "Resume" : "Start") { Task { await runner.start() } }
                     .keyboardShortcut(.space, modifiers: [])
                     .disabled(!(runner.state == .ready || runner.state == .paused) || !pad.connected)
@@ -94,21 +154,26 @@ struct RunView: View {
                     Button("Choose Another Workout") { model.back() }
                 }
                 if let url = runner.savedURL {
+                    #if os(macOS)
                     Button("Show FIT File") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    #else
+                    ShareLink("Share FIT File", item: url)
+                    #endif
                 }
-                if runner.healthExported != nil {
-                    Label("Sent to iPhone for Apple Health", systemImage: "heart.text.square").foregroundStyle(.secondary)
-                }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Group {
+            if compactLayout {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) { buttonItems }
+            } else {
+                HStack(spacing: 10) { buttonItems }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
         }
-        .padding(24)
-        .sheet(item: Binding(get: { runner.testResult.map(ResultBox.init) }, set: { _ in })) { box in
-            FitnessTestResultView(model: model, result: box.result) { model.back() }
-        }
-        .confirmationDialog("End the workout and save it?", isPresented: $confirmEnd) {
-            Button("End & Save", role: .destructive) { Task { await runner.end() } }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        if let note = runner.healthNote {
+            Label(note, systemImage: "heart.text.square").foregroundStyle(.secondary)
         }
     }
 }

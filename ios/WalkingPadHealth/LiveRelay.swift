@@ -3,18 +3,41 @@ import HealthKit
 import Network
 import PadKit
 
-/// Relays live messages between the Apple Watch app and the Mac app while a workout runs.
+/// This app's live link to the Apple Watch app and the Mac app.
 ///
 /// Watch side: the Watch mirrors its HKWorkoutSession to this app (watchOS 10 / iOS 17), which launches this
 /// app in the background if needed. Mac side: the Mac app advertises a Bonjour service on the local network.
-/// The Mac can also start the Watch app (`startWatchApp`) when a pad workout starts while this app is open.
+/// When this app runs a workout it talks to both directly; when the Mac runs one, this app relays between
+/// the Mac and the Watch, and shows a mirror of it. Starting a pad workout (here or on the Mac) opens the
+/// Watch app on a matching workout (`startWatchApp`) if it isn't running one.
 @MainActor
-final class LiveRelay: NSObject, ObservableObject {
+final class LiveRelay: NSObject, ObservableObject, SessionLink {
     static let shared = LiveRelay()
 
-    @Published private(set) var macName: String?
+    @Published private(set) var macName: String? { didSet { if macName != oldValue { onPeerChange?() } } }
     @Published private(set) var watchLinked = false
     @Published private(set) var lastHeartRate: Int?
+
+    // SessionLink
+    let deviceName = "iPhone"
+    var peerName: String? { macName }
+    var onMessage: ((LiveMessage) -> Void)?
+    var onPeerChange: (() -> Void)?
+    private var watchWorkoutRunning = false
+    private var watchSessionID: UUID?
+    private var watchSeen = Date.distantPast
+
+    func watchRecording(_ sessionID: UUID) -> Bool {
+        watchWorkoutRunning && Date().timeIntervalSince(watchSeen) < 15 && (watchSessionID == nil || watchSessionID == sessionID)
+    }
+
+    /// From this app's own workout: to the Mac (for its mirror) and to the Watch.
+    func send(_ m: LiveMessage) {
+        sendToMac(m)
+        guard m.forWatch else { return }
+        if case let .workoutStarted(_, _, run) = m { startWatchIfNeeded(run: run) }
+        sendToWatch(m)
+    }
 
     private let store = HKHealthStore()
     private var mirrored: HKWorkoutSession?
@@ -68,6 +91,12 @@ final class LiveRelay: NSObject, ObservableObject {
         for d in data {
             guard let m = try? LiveMessage.decode(d) else { continue }
             if case let .heartRate(bpm, _) = m { lastHeartRate = bpm }
+            if case let .watchWorkout(running, id) = m {
+                watchWorkoutRunning = running
+                watchSessionID = id
+                watchSeen = Date()
+            }
+            onMessage?(m)
             sendToMac(m)
         }
     }
@@ -132,6 +161,8 @@ final class LiveRelay: NSObject, ObservableObject {
     }
 
     private func fromMac(_ m: LiveMessage) {
+        onMessage?(m)
+        guard m.forWatch else { return }
         if case let .workoutStarted(_, _, run) = m { startWatchIfNeeded(run: run) }
         sendToWatch(m)
     }

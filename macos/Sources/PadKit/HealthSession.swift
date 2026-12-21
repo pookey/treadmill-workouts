@@ -2,14 +2,14 @@ import Foundation
 
 /// A finished session as the Mac hands it to the iPhone app, which writes it to Apple Health.
 /// Saved as JSON in the iCloud Drive folder "Walking pad/Sessions".
-public struct HealthSession: Codable, Identifiable, Equatable {
-    public struct Point: Codable, Equatable {
+public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
+    public struct Point: Codable, Equatable, Sendable {
         public var t: Date
         public var value: Double
         public init(t: Date, value: Double) { self.t = t; self.value = value }
     }
 
-    public struct Lap: Codable, Equatable {
+    public struct Lap: Codable, Equatable, Sendable {
         public var start: Date
         public var end: Date
         public init(start: Date, end: Date) { self.start = start; self.end = end }

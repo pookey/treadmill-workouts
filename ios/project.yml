@@ -12,7 +12,8 @@ targets:
   WalkingPadHealth:
     type: application
     platform: iOS
-    sources: [WalkingPadHealth]
+    # The workout screens, pad and heart-rate code are shared with the Mac app.
+    sources: [WalkingPadHealth, ../macos/Sources/WalkingPad/Shared]
     dependencies:
       - package: PadKit
       - target: WalkingPadWatch
@@ -29,7 +30,11 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSHealthShareUsageDescription: Walking Pad checks which sessions are already in Apple Health.
         NSHealthUpdateUsageDescription: Walking Pad saves your walking pad sessions to Apple Health as workouts, with distance, calories and heart rate.
-        NSLocalNetworkUsageDescription: Walking Pad finds the Mac app on your network to send it your Apple Watch heart rate.
+        NSLocalNetworkUsageDescription: Walking Pad links up with the Mac app on your network, so either can run a workout and the other shows it, with your Apple Watch heart rate.
+        NSBluetoothAlwaysUsageDescription: Walking Pad connects to your walking pad to set its speed, and to your heart-rate strap.
+        UIBackgroundModes: [bluetooth-central]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         NSBonjourServices: [_walkingpad._tcp]
     settings:
       base:
