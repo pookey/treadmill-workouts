@@ -44,11 +44,15 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
     public var steps: [Step]
     /// What 100% means (Zwift .zwo files). Without it, zones are relative to the fastest step.
     public var thresholdKmh: Double?
+    /// Heart-rate mode workouts: the heart-rate zone (1–5) its "Heart rate" step holds. Zones then follow
+    /// heart rate, not speed: that step shows this zone and the warm-up and cool-down show zone 1.
+    public var heartRateZone: Int?
 
-    public init(name: String, steps: [Step], thresholdKmh: Double? = nil) {
+    public init(name: String, steps: [Step], thresholdKmh: Double? = nil, heartRateZone: Int? = nil) {
         self.name = name
         self.steps = steps
         self.thresholdKmh = thresholdKmh
+        self.heartRateZone = heartRateZone
     }
 
     public var duration: Int { steps.reduce(0) { $0 + $1.duration } }
@@ -79,7 +83,7 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
         func c(_ v: Double) -> Double { (Swift.min(Swift.max(v, lo), hi) * 10).rounded() / 10 }
         return Workout(name: name,
                        steps: steps.map { Step($0.duration, c($0.speedFrom), $0.speedTo.map(c), $0.label) },
-                       thresholdKmh: thresholdKmh)
+                       thresholdKmh: thresholdKmh, heartRateZone: heartRateZone)
     }
 
     // Zones, easiest to hardest: grey, blue, green, yellow, orange, red.
@@ -87,7 +91,21 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
     static let boundsPeak = [0.50, 0.65, 0.80, 0.90, 0.97]
 
     /// Zone 1–6 for a speed.
+    /// Zone 1–6 for a speed in step `step`. Heart-rate mode workouts go by the step, not the speed.
+    public func zone(_ kmh: Double, step: Int) -> Int {
+        if let z = heartRateZone {
+            return steps.indices.contains(step) && steps[step].label == HeartRateWorkout.stepLabel ? z : 1
+        }
+        return zone(kmh)
+    }
+
+    /// Zone 1–6 at workout time `t` (for a heart-rate mode workout, whatever speed heart rate has set).
+    public func zone(at t: Double, kmh: Double? = nil) -> Int {
+        zone(kmh ?? target(at: t) ?? 0, step: locate(t).0)
+    }
+
     public func zone(_ kmh: Double) -> Int {
+        if let z = heartRateZone { return z }
         let (ref, bounds) = thresholdKmh.map { ($0, Self.boundsThreshold) } ?? (peakKmh, Self.boundsPeak)
         guard ref > 0 else { return 1 }
         let f = kmh / ref

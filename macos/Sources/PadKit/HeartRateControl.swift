@@ -164,7 +164,7 @@ public enum HeartRateWorkout {
             Step(warmupSeconds, min(3.0, warm), warm, "Warm up"),
             Step(minutes * 60, start, nil, stepLabel),
             Step(cooldownSeconds, min(3.5, start), nil, "Cool down"),
-        ])
+        ], heartRateZone: zoneIndex + 1)
     }
 
     /// A speed to start the zone at: from a fitness test's heart rate vs speed, else a default. Starts a

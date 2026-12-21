@@ -25,7 +25,7 @@ struct MirrorView: View {
     private var target: Double? { status.workout.target(at: status.clock) }
     private var located: (Int, Double) { status.workout.locate(status.clock) }
     private var step: Step? { located.0 < status.workout.steps.count ? status.workout.steps[located.0] : nil }
-    private var zoneColour: Color { target.map { Zones.colour(status.workout.zone($0)) } ?? Zones.colour(1) }
+    private var zoneColour: Color { target.map { Zones.colour(status.workout.zone(at: status.clock, kmh: $0)) } ?? Zones.colour(1) }
     private var done: Bool { status.state == "done" }
 
     var body: some View {
