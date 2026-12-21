@@ -29,7 +29,8 @@ extension AppModel {
             let linked = link?.phoneConnected ?? false
             if linked { link?.send(.healthSession(s)) }
             if s.watchRecorded == true { return "Recorded by Apple Watch" }
-            return linked || file != nil ? "Sent to iPhone for Apple Health" : nil
+            if linked { return "Sent to iPhone for Apple Health" }
+            return file != nil ? "Saved to iCloud Drive: the iPhone app adds it to Apple Health next time it opens" : nil
         }
         return m
     }

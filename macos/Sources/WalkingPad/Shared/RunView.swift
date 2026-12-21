@@ -101,7 +101,31 @@ struct RunView: View {
         }
     }
 
-    private var stepTile: some View {
+    @ViewBuilder private var stepTile: some View {
+        if runner.state == .done || runner.currentStep == nil {
+            summaryTile
+        } else {
+            currentStepTile
+        }
+    }
+
+    /// After the workout: the totals instead of an empty step.
+    private var summaryTile: some View {
+        let hrs = runner.trace.compactMap(\.hr)
+        let avgHR = hrs.isEmpty ? nil : hrs.reduce(0, +) / hrs.count
+        let km = Double(runner.distanceM) / 1000
+        let pace = runner.clock > 0 && km > 0 ? km / (runner.clock / 3600) : nil
+        return Tile(title: "Finished · moving time", value: formatDuration(runner.clock), big: true, accent: .green) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(String(format: "%.2f km", km) + (pace.map { String(format: " · avg %.1f km/h", $0) } ?? ""))
+                    .font(.title3.bold())
+                Text("\(runner.steps) steps · \(runner.kcal) kcal" + (avgHR.map { " · avg \($0) bpm" } ?? "") + (hrs.max().map { " · max \($0)" } ?? ""))
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var currentStepTile: some View {
                 Tile(title: runner.currentStep.map { _ in "Step \(runner.stepIndex + 1)/\(runner.workout.steps.count) · time left" } ?? "Finished",
                      value: formatDuration(runner.stepRemaining), big: true, accent: zoneColour) {
                     VStack(alignment: .leading, spacing: 2) {
