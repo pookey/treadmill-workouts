@@ -1,0 +1,76 @@
+import XCTest
+@testable import PadKit
+
+final class PadKitTests: XCTestCase {
+    func testTreadmillDataFromRealPad() {
+        // flags 0x2484: speed 3.50, distance 0x000102 m, energy 12 kcal (+ per hour/min), elapsed 100 s, steps 0x000203
+        let d = Data([0x84, 0x24, 0x5E, 0x01, 0x02, 0x01, 0x00, 0x0C, 0x00, 0xF0, 0x00, 0x04, 0x64, 0x00, 0x03, 0x02, 0x00])
+        let td = TreadmillData.parse(d)!
+        XCTAssertEqual(td.speedKmh, 3.5)
+        XCTAssertEqual(td.distanceM, 258)
+        XCTAssertEqual(td.kcal, 12)
+        XCTAssertEqual(td.elapsedS, 100)
+        XCTAssertEqual(td.steps, 515)
+    }
+
+    func testCommands() {
+        XCTAssertEqual([UInt8](R3.cmdSetSpeed(2.0)), [0x02, 0xC8, 0x00])
+        XCTAssertEqual([UInt8](R3.cmdPause()), [0x08, 0x02])
+        XCTAssertEqual([UInt8](R3.cmdHandshake()), [0x71, 0x00, 0x05, 0x87, 0xB4, 0x52, 0x51, 0x33, UInt8((0x71 + 5 + 0x87 + 0xB4 + 0x52 + 0x51 + 0x33) & 0xFF)])
+        XCTAssertEqual(R3.parseControlResponse(Data([0x80, 0x07, 0x01])), R3.ControlResponse(request: 7, result: 1))
+        XCTAssertEqual(parseHeartRate(Data([0x10, 150, 0x00, 0x04])), 150)
+    }
+
+    func testTextWorkout() throws {
+        let w = try parseWorkoutText("""
+        name: Test
+        5m 3-5 Warm up   # comment
+        2x
+          3x
+            30s 6.0 Hard
+            15s 3.5
+          1m 3.0
+        1:00 2.5
+        """)
+        XCTAssertEqual(w.name, "Test")
+        XCTAssertEqual(w.steps.count, 1 + 2 * 7 + 1)
+        XCTAssertEqual(w.steps[0], Step(300, 3, 5, "Warm up"))
+        XCTAssertEqual(w.steps[0].speed(at: 150), 4.0)
+        XCTAssertEqual(w.duration, 300 + 2 * (3 * 45 + 60) + 60)
+        XCTAssertEqual(w.locate(331).0, 2)
+        XCTAssertEqual(try parseDuration("1m30s"), 90)
+        XCTAssertThrowsError(try parseWorkoutText("2x\n5m 3"))
+        XCTAssertThrowsError(try parseWorkoutText("5m"))
+    }
+
+    func testBuiltinsParse() throws {
+        for (name, text) in BuiltinWorkouts.files { XCTAssertNoThrow(try parseWorkoutText(text), name) }
+    }
+
+    func testZwo() throws {
+        let xml = """
+        <workout_file><name>Run</name><workout>
+          <Warmup Duration="300" PowerLow="0.5" PowerHigh="0.8"/>
+          <IntervalsT Repeat="3" OnDuration="30" OffDuration="15" OnPower="1.0" OffPower="0.6"/>
+          <SteadyState Duration="120" Power="0.7"/>
+        </workout></workout_file>
+        """
+        let w = try parseZwo(Data(xml.utf8), thresholdKmh: 10)
+        XCTAssertEqual(w.name, "Run")
+        XCTAssertEqual(w.steps.count, 8)
+        XCTAssertEqual(w.steps[0], Step(300, 5, 8, "Warmup"))
+        XCTAssertEqual(w.steps[1].speedFrom, 10)
+        XCTAssertEqual(w.zone(10), 4)
+    }
+
+    func testFitStructureAndCrc() {
+        let t0 = Date(timeIntervalSince1970: 1_766_000_000)
+        var a = Fit.Activity(start: t0)
+        a.samples = (0...60).map { Fit.Sample(time: t0.addingTimeInterval(Double($0)), distanceM: Double($0) * 1.2, speedKmh: 4.32, cadenceSpm: 110, heartRate: 120) }
+        let d = [UInt8](Fit.encode(a))
+        XCTAssertEqual(Array(d[8..<12]), Array(".FIT".utf8))
+        let dataSize = Int(d[4]) | Int(d[5]) << 8 | Int(d[6]) << 16 | Int(d[7]) << 24
+        XCTAssertEqual(d.count, 14 + dataSize + 2)
+        XCTAssertEqual(Fit.crc16(d), 0)  // CRC over the whole file including its CRC is zero
+    }
+}

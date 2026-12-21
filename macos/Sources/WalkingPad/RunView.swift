@@ -1,0 +1,126 @@
+import AppKit
+import PadKit
+import SwiftUI
+
+struct RunView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var runner: WorkoutRunner
+    @ObservedObject var pad: PadClient
+    @ObservedObject var hr: HeartRateMonitor
+    @State private var confirmEnd = false
+
+    private var zoneColour: Color {
+        guard let t = runner.target else { return Zones.colour(1) }
+        return Zones.colour(runner.workout.zone(t))
+    }
+
+    private var stateText: String {
+        switch runner.state {
+        case .ready: "Ready. Press Start; the belt counts down 3-2-1."
+        case .starting: "Starting…"
+        case .running: "Running"
+        case .paused: "Paused"
+        case .finishing: "Finishing…"
+        case .done: "Done"
+        case .error: "Problem"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(runner.workout.name).font(.title.bold())
+                Text(stateText + (runner.message.isEmpty ? "" : " · \(runner.message)")).foregroundStyle(.secondary)
+                Spacer()
+                DeviceStatus(pad: pad, hr: hr)
+            }
+            ProfileChart(workout: runner.workout, clock: runner.clock, trace: runner.trace, showAxes: true)
+                .frame(height: 230)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
+
+            HStack(spacing: 14) {
+                Tile(title: runner.currentStep.map { "Step \(runner.stepIndex + 1)/\(runner.workout.steps.count) · time left" } ?? "Finished",
+                     value: formatDuration(runner.stepRemaining), big: true, accent: zoneColour) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(runner.currentStep?.summary ?? "").font(.title3.bold())
+                            if let t = runner.target {
+                                Text("Z\(runner.workout.zone(t))").font(.caption.bold()).padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(RoundedRectangle(cornerRadius: 5).fill(zoneColour)).foregroundStyle(.black)
+                            }
+                        }
+                        Text(runner.nextStep.map { "Next: \($0.summary)" } ?? "").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                Tile(title: "Target km/h", value: runner.target.map { String(format: "%.1f", $0) } ?? "–", big: true, valueColour: zoneColour)
+                Tile(title: "Belt km/h", value: String(format: "%.1f", pad.data.speedKmh), big: true,
+                     valueColour: runner.target.map { abs(pad.data.speedKmh - $0) < 0.15 ? .green : (runner.state == .running ? .orange : .primary) } ?? .primary)
+            }
+            HStack(spacing: 14) {
+                Tile(title: "Elapsed / total", value: "\(formatDuration(runner.clock)) / \(formatDuration(Double(runner.workout.duration)))")
+                Tile(title: "Distance", value: String(format: "%.2f km", Double(runner.distanceM) / 1000))
+                Tile(title: "Steps · cadence", value: "\(runner.steps) · \(runner.cadence)")
+                Tile(title: "kcal", value: "\(runner.kcal)")
+                Tile(title: "Heart rate", value: hr.current.map(String.init) ?? "–", valueColour: Color(red: 1, green: 0.22, blue: 0.37))
+            }
+            HStack(spacing: 10) {
+                Button(runner.state == .paused ? "Resume" : "Start") { Task { await runner.start() } }
+                    .keyboardShortcut(.space, modifiers: [])
+                    .disabled(!(runner.state == .ready || runner.state == .paused) || !pad.connected)
+                    .tint(.green)
+                Button("Pause") { Task { await runner.pause() } }
+                    .disabled(runner.state != .running)
+                Button("Skip Step") { runner.skip() }
+                    .disabled(!(runner.state == .running || runner.state == .paused))
+                Button("End & Save") { confirmEnd = true }
+                    .disabled([.done, .finishing, .ready].contains(runner.state))
+                    .tint(.red)
+                if [.ready, .done, .error].contains(runner.state) {
+                    Button("Choose Another Workout") { model.back() }
+                }
+                if let url = runner.savedURL {
+                    Button("Show FIT File") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+        .padding(24)
+        .confirmationDialog("End the workout and save it?", isPresented: $confirmEnd) {
+            Button("End & Save", role: .destructive) { Task { await runner.end() } }
+        }
+    }
+}
+
+struct Tile<Extra: View>: View {
+    let title: String
+    let value: String
+    var big = false
+    var accent: Color? = nil
+    var valueColour: Color = .primary
+    @ViewBuilder var extra: () -> Extra
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let accent { Rectangle().fill(accent).frame(width: 8) }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title.uppercased()).font(.caption).foregroundStyle(.secondary)
+                Text(value).font(.system(size: big ? 56 : 26, weight: .heavy)).monospacedDigit().foregroundStyle(valueColour)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                extra()
+            }
+            .padding(14)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+extension Tile where Extra == EmptyView {
+    init(title: String, value: String, big: Bool = false, accent: Color? = nil, valueColour: Color = .primary) {
+        self.init(title: title, value: value, big: big, accent: accent, valueColour: valueColour) { EmptyView() }
+    }
+}
