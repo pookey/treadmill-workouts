@@ -51,6 +51,7 @@ final class WorkoutRunner: ObservableObject {
     @Published private(set) var hrControl: HeartRateControl?
     var inHeartRateStep: Bool { heartRateMode != nil && currentStep?.label == HeartRateWorkout.stepLabel }
 
+    private var cues: CuePlayer { .shared }
     private var commanded: Double?
     private var lastCommandAt = Date.distantPast
     private var lastTick: Date?
@@ -184,6 +185,7 @@ final class WorkoutRunner: ObservableObject {
             openLap()
             link.send(.controller(device: link.deviceName, sessionID: sessionID))
             link.send(.workoutStarted(sessionID: sessionID, name: workout.name, run: workout.meanSpeedKmh >= 7))
+            if let first = workout.steps.first { cues.play([.say("First: " + CuePlanner.describe(first))], workout: workout) }
         }
         state = .starting
         message = "Belt starting (3-2-1)…"
@@ -213,7 +215,9 @@ final class WorkoutRunner: ObservableObject {
     func skip() {
         guard state == .running || state == .paused, let s = currentStep else { return }
         let (_, into) = workout.locate(clock)
+        let was = clock
         clock += Double(s.duration) - into
+        cue(from: was)
         closeLap()
         if stepIndex < workout.steps.count { openLap() }
         lastCommandAt = .distantPast
@@ -234,7 +238,9 @@ final class WorkoutRunner: ObservableObject {
               let cool = workout.steps.lastIndex(where: { $0.label == "Cool down" }) else { return }
         testStopped = true
         closeLap()
+        let was = clock
         clock = Double(workout.steps[..<cool].reduce(0) { $0 + $1.duration })
+        cue(from: was)
         openLap()
         lastCommandAt = .distantPast
         message = reason
@@ -271,7 +277,9 @@ final class WorkoutRunner: ObservableObject {
             stopTest(reason: "Reached \(Int(bpm)) bpm (85% of your predicted max). Cooling down.")
         }
         let before = stepIndex
+        let was = clock
         clock += dt
+        cue(from: was)
         trace.append((clock, pad.data.speedKmh, hr.current))
         let after = stepIndex
         if after != before {
@@ -307,6 +315,11 @@ final class WorkoutRunner: ObservableObject {
         c.update(t: clock, hr: hr.current)
         hrControl = c
         message = c.describe(zoneName: cfg.zoneName)
+    }
+
+    /// Beeps and spoken cues for the clock moving on from `was` (see CuePlanner).
+    private func cue(from was: Double) {
+        cues.play(CuePlanner.cues(for: workout, from: was, to: clock), workout: workout)
     }
 
     private func finish() async {
@@ -361,6 +374,7 @@ final class WorkoutRunner: ObservableObject {
     /// For quitting: pause the belt if it's moving and keep what was recorded.
     func shutdown() async {
         timer?.invalidate()
+        cues.stop()
         if pad.connected, pad.data.moving || pad.starting { try? await pad.pause() }
         if state != .done {
             save()

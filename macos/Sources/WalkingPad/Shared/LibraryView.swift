@@ -112,6 +112,7 @@ extension LibraryView {
         Text("km/h")
         if !compactLayout { Text("· HR strap name").padding(.leading, 8) }
         TextField("HR strap (any)", text: $model.hrName).frame(width: 110)
+        CueSettings()
     }
 }
 
