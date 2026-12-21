@@ -54,7 +54,8 @@ struct RunView: View {
             HStack(spacing: 6) {
                 if runner.state == .finishing || runner.state == .starting { ProgressView().controlSize(.small) }
                 Text(stateText + (runner.message.isEmpty ? "" : " · \(runner.message)")).foregroundStyle(.secondary)
-                    .lineLimit(compactLayout ? 3 : 1)
+                    .lineLimit(compactLayout ? 3 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -120,7 +121,9 @@ struct RunView: View {
         let hrs = runner.trace.compactMap(\.hr)
         let avgHR = hrs.isEmpty ? nil : hrs.reduce(0, +) / hrs.count
         let km = Double(runner.distanceM) / 1000
-        let pace = runner.clock > 0 && km > 0 ? km / (runner.clock / 3600) : nil
+        // Mean belt speed while moving (distance / clock overstates it if the clock was held).
+        let moving = runner.trace.map(\.speed).filter { $0 > 0 }
+        let pace = moving.isEmpty ? nil : moving.reduce(0, +) / Double(moving.count)
         return Tile(title: "Finished · moving time", value: formatDuration(runner.clock), big: true, accent: .green) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(format: "%.2f km", km) + (pace.map { String(format: " · avg %.1f km/h", $0) } ?? ""))
