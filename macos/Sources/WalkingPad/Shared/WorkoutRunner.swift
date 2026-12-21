@@ -45,6 +45,12 @@ final class WorkoutRunner: ObservableObject {
     var onTestResult: ((FitnessTest.Result) -> Void)?
     private var testStopped = false
 
+    /// Heart-rate mode: the "Heart rate" steps take their speed from the wearer's heart rate.
+    struct HeartRateConfig { let control: HeartRateControl.Config; let zoneName: String }
+    var heartRateMode: HeartRateConfig?
+    @Published private(set) var hrControl: HeartRateControl?
+    var inHeartRateStep: Bool { heartRateMode != nil && currentStep?.label == HeartRateWorkout.stepLabel }
+
     private var commanded: Double?
     private var lastCommandAt = Date.distantPast
     private var lastTick: Date?
@@ -80,7 +86,10 @@ final class WorkoutRunner: ObservableObject {
     }
     var currentStep: Step? { stepIndex < workout.steps.count ? workout.steps[stepIndex] : nil }
     var nextStep: Step? { stepIndex + 1 < workout.steps.count ? workout.steps[stepIndex + 1] : nil }
-    var target: Double? { workout.target(at: clock) }
+    var target: Double? {
+        if inHeartRateStep, let c = hrControl { return c.speed }
+        return workout.target(at: clock)
+    }
     var distanceM: Int { totals?.distanceM ?? (activity == nil ? 0 : max(0, pad.data.distanceM - distanceAtStart)) }
     var steps: Int { totals?.steps ?? (activity == nil ? 0 : max(0, pad.data.steps - stepsAtStart)) }
     var kcal: Int { totals?.kcal ?? (activity == nil ? 0 : max(0, pad.data.kcal - kcalAtStart)) }
@@ -261,7 +270,6 @@ final class WorkoutRunner: ObservableObject {
            let bpm = recentHR, bpm >= FitnessTest.submaxStopFraction * FitnessTest.predictedMaxHR(age: cfg.age) {
             stopTest(reason: "Reached \(Int(bpm)) bpm (85% of your predicted max). Cooling down.")
         }
-        sendStatus()
         let before = stepIndex
         clock += dt
         trace.append((clock, pad.data.speedKmh, hr.current))
@@ -270,6 +278,8 @@ final class WorkoutRunner: ObservableObject {
             closeLap()
             if after < workout.steps.count { openLap() }
         }
+        updateHeartRateMode(stepChanged: after != before)
+        sendStatus()
         if after >= workout.steps.count {
             await finish()
             return
@@ -277,6 +287,26 @@ final class WorkoutRunner: ObservableObject {
         busy = true
         defer { busy = false }
         do { try await applyTarget(force: after != before) } catch { message = "Speed command failed: \(error.localizedDescription)" }
+    }
+
+    private func updateHeartRateMode(stepChanged: Bool) {
+        guard let cfg = heartRateMode else { return }
+        guard inHeartRateStep, let step = currentStep else {
+            if hrControl != nil { hrControl = nil; message = "" }
+            return
+        }
+        if hrControl == nil || stepChanged {
+            hrControl = HeartRateControl(config: cfg.control, startKmh: step.speedFrom)
+        }
+        guard var c = hrControl else { return }
+        // The remote's +/- changed the belt: carry on from the new speed.
+        if let cmd = commanded, abs(pad.data.speedKmh - cmd) >= 0.25, Date().timeIntervalSince(lastCommandAt) > 8 {
+            c.adopt(pad.data.speedKmh, at: clock)
+            commanded = pad.data.speedKmh  // above the cap, the next speed command brings it back down
+        }
+        c.update(t: clock, hr: hr.current)
+        hrControl = c
+        message = c.describe(zoneName: cfg.zoneName)
     }
 
     private func finish() async {

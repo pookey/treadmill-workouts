@@ -1,0 +1,76 @@
+import PadKit
+import SwiftUI
+
+/// Set-up sheet for heart-rate mode: pick a zone, a duration and a top speed.
+struct HeartRateModeSetup: View {
+    @ObservedObject var model: AppModel
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        #if os(iOS)
+        ScrollView { sheet }
+        #else
+        sheet
+        #endif
+    }
+
+    private var zones: [FitnessTest.Zone]? { model.hrZones }
+
+    private var sheet: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Heart-rate mode").font(.title.bold())
+            Text("The app sets the belt speed to keep your heart rate in the zone you pick. It changes speed in small steps and waits for your heart rate to catch up, slows down sooner than it speeds up, and never goes above your top speed. 5 minutes' warm-up first and 3 minutes' cool-down after.")
+                .fixedSize(horizontal: false, vertical: true)
+            if let zones {
+                Picker("Zone", selection: $model.hrModeZone) {
+                    ForEach(zones.indices, id: \.self) { i in
+                        Text("\(zones[i].name) · \(zones[i].low)–\(zones[i].high) bpm").tag(i)
+                    }
+                }
+                #if os(macOS)
+                .pickerStyle(.radioGroup)
+                #endif
+                Text(model.latestTest != nil ? "Zones from your last fitness test." : "Zones from your age. Do the fitness test for zones and starting speeds that fit you.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                LabeledContent("Age") {
+                    TextField("Age", value: $model.age, format: .number).frame(width: 80)
+                        .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                }
+                Text("Enter your age, or do the fitness test, to work out your heart-rate zones.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Stepper("Heart-rate part: \(model.hrModeMinutes) min", value: $model.hrModeMinutes, in: 5...120, step: 5)
+            Stepper(String(format: "Top speed: %.1f km/h", min(model.hrModeTopKmh, model.pad.maxSpeedKmh)),
+                    value: $model.hrModeTopKmh, in: 3...12, step: 0.5)
+            let buttonsRow = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
+            buttonsRow {
+                if !model.hr.connected, model.hr.current == nil {
+                    Label("No heart rate yet: connect your strap or start a workout on the Watch", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                if model.hrModeTopKmh > model.pad.maxSpeedKmh {
+                    Label(String(format: "Capped at %.0f km/h by the pad", model.pad.maxSpeedKmh), systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+                if !compactLayout { Spacer() }
+                Button("Cancel") { isPresented = false }
+                Button("Open") {
+                    isPresented = false
+                    model.startHeartRateMode()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(zones == nil)
+            }
+            Text("Without a heart-rate reading the speed holds and never rises. The remote's +/- and pause always work; heart-rate mode carries on from the speed you set.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(24)
+        #if os(macOS)
+        .frame(width: 520)
+        #else
+        .frame(maxHeight: .infinity, alignment: .top)
+        #endif
+    }
+}

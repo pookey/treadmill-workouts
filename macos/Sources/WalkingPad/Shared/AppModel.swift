@@ -234,6 +234,46 @@ final class AppModel: ObservableObject {
         runner = r
     }
 
+    // MARK: - Heart-rate mode
+
+    /// Fastest speed heart-rate mode may set.
+    @Published var hrModeTopKmh: Double = {
+        let v = UserDefaults.standard.double(forKey: "hrModeTopKmh"); return v > 0 ? v : 8.0
+    }() { didSet { UserDefaults.standard.set(hrModeTopKmh, forKey: "hrModeTopKmh") } }
+    @Published var hrModeMinutes: Int = {
+        let v = UserDefaults.standard.integer(forKey: "hrModeMinutes"); return v > 0 ? v : 30
+    }() { didSet { UserDefaults.standard.set(hrModeMinutes, forKey: "hrModeMinutes") } }
+    @Published var hrModeZone: Int = UserDefaults.standard.object(forKey: "hrModeZone") as? Int ?? 1 {
+        didSet { UserDefaults.standard.set(hrModeZone, forKey: "hrModeZone") }
+    }
+
+    /// Max heart rate: measured or predicted in the last fitness test, else from age. Nil without either.
+    var maxHR: Int? {
+        if let t = latestTest { return t.maxHR }
+        return (10...100).contains(age) ? Int(FitnessTest.predictedMaxHR(age: age).rounded()) : nil
+    }
+
+    /// Heart-rate zones from the last fitness test, else from age (and resting heart rate, if set).
+    var hrZones: [FitnessTest.Zone]? {
+        if let z = latestTest?.hrZones, z.count == 5 { return z }
+        return maxHR.map { FitnessTest.heartRateZones(maxHR: Double($0), restingHR: restingHR > 0 ? restingHR : nil) }
+    }
+
+    /// Opens a heart-rate mode workout, ready to start: the belt speed follows heart rate to hold the zone.
+    func startHeartRateMode() {
+        guard let zones = hrZones, zones.indices.contains(hrModeZone) else { return }
+        let zone = zones[hrModeZone]
+        let top = min(hrModeTopKmh, pad.maxSpeedKmh)
+        let start = min(HeartRateWorkout.startSpeed(zoneIndex: hrModeZone, zone: zone, test: latestTest), top)
+        var w = HeartRateWorkout.make(zoneIndex: hrModeZone, zone: zone, minutes: hrModeMinutes, startKmh: start, maxKmh: top)
+        w.thresholdKmh = personalThresholdKmh
+        let r = makeRunner(w)
+        r.heartRateMode = .init(control: .init(low: zone.low, high: zone.high, minKmh: max(pad.minSpeedKmh, 2.0),
+                                               maxKmh: top, maxHR: maxHR),
+                                zoneName: "Z\(hrModeZone + 1)")
+        runner = r
+    }
+
     private func saveTest(_ r: FitnessTest.Result) {
         latestTest = r
         try? FileManager.default.createDirectory(at: testsDir, withIntermediateDirectories: true)
