@@ -82,6 +82,9 @@ struct RunView: View {
                 if let url = runner.savedURL {
                     Button("Show FIT File") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 }
+                if runner.healthExported != nil {
+                    Label("Sent to iPhone for Apple Health", systemImage: "heart.text.square").foregroundStyle(.secondary)
+                }
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)

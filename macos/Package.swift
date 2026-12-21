@@ -3,7 +3,8 @@ import PackageDescription
 
 let package = Package(
     name: "WalkingPad",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS(.v14), .iOS(.v17)],
+    products: [.library(name: "PadKit", targets: ["PadKit"])],
     targets: [
         // Pure code (protocol bytes, workouts, FIT): no Bluetooth, unit-tested.
         .target(name: "PadKit", path: "Sources/PadKit"),

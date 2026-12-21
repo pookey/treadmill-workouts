@@ -21,7 +21,7 @@ final class WorkoutRunner: ObservableObject {
     @Published private(set) var cadence = 0
     @Published private(set) var savedURL: URL?
     @Published private(set) var trace: [(t: Double, speed: Double, hr: Int?)] = []
-    private(set) var healthSummary: HealthSummary?
+    @Published private(set) var healthExported: URL?
 
     private var commanded: Double?
     private var lastCommandAt = Date.distantPast
@@ -210,7 +210,7 @@ final class WorkoutRunner: ObservableObject {
         guard !a.samples.isEmpty else { return nil }
         do {
             savedURL = try Fit.save(a, to: outDir, name: workout.name)
-            healthSummary = HealthSummary(activity: a, name: workout.name)
+            healthExported = exportForHealth(a)
         } catch {
             message = "Couldn't save the FIT file: \(error.localizedDescription)"
         }
@@ -225,21 +225,29 @@ final class WorkoutRunner: ObservableObject {
     }
 }
 
-/// What's needed to write the session to Apple Health later.
-struct HealthSummary {
-    let start: Date
-    let end: Date
-    let distanceM: Double
-    let kcal: Int
-    let heartRates: [(Date, Int)]
-    let name: String
+extension WorkoutRunner {
+    /// iCloud Drive folder that the iPhone app reads to save sessions to Apple Health.
+    static var healthHandoffDir: URL? {
+        let icloud = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        guard FileManager.default.fileExists(atPath: icloud.path) else { return nil }
+        return icloud.appendingPathComponent("Walking pad/Sessions")
+    }
 
-    init(activity a: Fit.Activity, name: String) {
-        start = a.start
-        end = a.samples.last?.time ?? a.start
-        distanceM = a.samples.last?.distanceM ?? 0
-        kcal = a.kcal
-        heartRates = a.samples.compactMap { s in s.heartRate.map { (s.time, $0) } }
-        self.name = name
+    /// Writes the session as JSON to iCloud Drive for the iPhone app. Returns the file, or nil.
+    func exportForHealth(_ a: Fit.Activity) -> URL? {
+        guard let dir = Self.healthHandoffDir, a.timerSeconds ?? 0 >= 60 else { return nil }
+        let session = HealthSession(activity: a, name: workout.name)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let f = DateFormatter()
+            f.dateFormat = "yyyy-MM-dd-HHmmss"
+            let url = dir.appendingPathComponent("\(f.string(from: a.start)).json")
+            try HealthSession.encoder.encode(session).write(to: url)
+            return url
+        } catch {
+            message = "Couldn't write the Apple Health handoff file: \(error.localizedDescription)"
+            return nil
+        }
     }
 }

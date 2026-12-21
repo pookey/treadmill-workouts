@@ -73,4 +73,21 @@ final class PadKitTests: XCTestCase {
         XCTAssertEqual(d.count, 14 + dataSize + 2)
         XCTAssertEqual(Fit.crc16(d), 0)  // CRC over the whole file including its CRC is zero
     }
+
+    func testHealthSessionRoundTrip() throws {
+        let t0 = Date(timeIntervalSince1970: 1_766_000_000)
+        var a = Fit.Activity(start: t0)
+        a.samples = (0...60).map { Fit.Sample(time: t0.addingTimeInterval(Double($0)), distanceM: Double($0), speedKmh: 3.6, heartRate: $0 % 2 == 0 ? 100 : nil) }
+        a.timerSeconds = 60
+        a.kcal = 5
+        let s = HealthSession(activity: a, name: "Test")
+        XCTAssertEqual(s.distanceM, 60)
+        XCTAssertEqual(s.distance.count, 7)  // every 10 s
+        XCTAssertEqual(s.heartRate.count, 31)
+        XCTAssertEqual(s.distanceIntervals.reduce(0) { $0 + $1.2 }, 60)
+        XCTAssertFalse(s.isRun)
+        let back = try HealthSession.decoder.decode(HealthSession.self, from: HealthSession.encoder.encode(s))
+        XCTAssertEqual(back.id, s.id)
+        XCTAssertEqual(back.distanceM, 60)
+    }
 }

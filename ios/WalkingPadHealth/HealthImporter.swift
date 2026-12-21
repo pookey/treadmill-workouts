@@ -1,0 +1,144 @@
+import Foundation
+import HealthKit
+import PadKit
+
+/// Writes `HealthSession`s (from the Mac app) to Apple Health as indoor walking/running workouts.
+@MainActor
+final class HealthImporter: ObservableObject {
+    struct Item: Identifiable {
+        let url: URL
+        let session: HealthSession?
+        let error: String?
+        var id: String { url.lastPathComponent }
+    }
+
+    @Published var items: [Item] = []
+    @Published var imported: Set<UUID> = Set((UserDefaults.standard.stringArray(forKey: "imported") ?? []).compactMap(UUID.init))
+    @Published var status = ""
+    @Published var folderName: String?
+
+    private let store = HKHealthStore()
+    private var folderURL: URL?
+
+    init() {
+        restoreFolder()
+    }
+
+    // MARK: Folder (picked once, remembered as a security-scoped bookmark)
+
+    func setFolder(_ url: URL) {
+        guard url.startAccessingSecurityScopedResource() else { status = "Couldn't open that folder."; return }
+        defer { url.stopAccessingSecurityScopedResource() }
+        if let data = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+            UserDefaults.standard.set(data, forKey: "folderBookmark")
+        }
+        folderURL = url
+        folderName = url.lastPathComponent
+        Task { await refresh() }
+    }
+
+    private func restoreFolder() {
+        guard let data = UserDefaults.standard.data(forKey: "folderBookmark") else { return }
+        var stale = false
+        if let url = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) {
+            folderURL = url
+            folderName = url.lastPathComponent
+            if stale { setFolder(url) }
+        }
+    }
+
+    func refresh() async {
+        guard let dir = folderURL else { return }
+        guard dir.startAccessingSecurityScopedResource() else { status = "Lost access to the folder. Choose it again."; return }
+        defer { dir.stopAccessingSecurityScopedResource() }
+        // Ask iCloud to download anything not on the phone yet.
+        let coordinator = NSFileCoordinator()
+        var err: NSError?
+        var urls: [URL] = []
+        coordinator.coordinate(readingItemAt: dir, options: [], error: &err) { d in
+            let all = (try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? []
+            for u in all where u.lastPathComponent.hasSuffix(".icloud") {
+                try? FileManager.default.startDownloadingUbiquitousItem(at: u)
+            }
+            urls = all.filter { $0.pathExtension == "json" }
+        }
+        items = urls.sorted { $0.lastPathComponent > $1.lastPathComponent }.map { u in
+            do {
+                let s = try HealthSession.decoder.decode(HealthSession.self, from: Data(contentsOf: u))
+                return Item(url: u, session: s, error: nil)
+            } catch {
+                return Item(url: u, session: nil, error: error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: Apple Health
+
+    private var shareTypes: Set<HKSampleType> {
+        [HKObjectType.workoutType(), HKQuantityType(.distanceWalkingRunning), HKQuantityType(.activeEnergyBurned),
+         HKQuantityType(.heartRate), HKQuantityType(.stepCount)]
+    }
+
+    func importNew() async {
+        guard HKHealthStore.isHealthDataAvailable() else { status = "Apple Health isn't available on this device."; return }
+        do {
+            try await store.requestAuthorization(toShare: shareTypes, read: [HKObjectType.workoutType()])
+        } catch {
+            status = "Health permission failed: \(error.localizedDescription)"
+            return
+        }
+        var count = 0
+        for item in items {
+            guard let s = item.session, !imported.contains(s.id) else { continue }
+            do {
+                try await save(s)
+                imported.insert(s.id)
+                UserDefaults.standard.set(imported.map(\.uuidString), forKey: "imported")
+                count += 1
+            } catch {
+                status = "Couldn't save \(s.name): \(error.localizedDescription)"
+                return
+            }
+        }
+        status = count == 0 ? "Nothing new to save." : "Saved \(count) workout\(count == 1 ? "" : "s") to Apple Health."
+    }
+
+    private func save(_ s: HealthSession) async throws {
+        let config = HKWorkoutConfiguration()
+        config.activityType = s.isRun ? .running : .walking
+        config.locationType = .indoor
+        let builder = HKWorkoutBuilder(healthStore: store, configuration: config, device: .local())
+        try await builder.beginCollection(at: s.start)
+
+        var samples: [HKSample] = []
+        let meters = HKUnit.meter()
+        for (a, b, d) in s.distanceIntervals {
+            samples.append(HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning),
+                                            quantity: HKQuantity(unit: meters, doubleValue: d), start: a, end: b))
+        }
+        if s.kcal > 0 {
+            samples.append(HKQuantitySample(type: HKQuantityType(.activeEnergyBurned),
+                                            quantity: HKQuantity(unit: .kilocalorie(), doubleValue: s.kcal), start: s.start, end: s.end))
+        }
+        if s.steps > 0 {
+            samples.append(HKQuantitySample(type: HKQuantityType(.stepCount),
+                                            quantity: HKQuantity(unit: .count(), doubleValue: Double(s.steps)), start: s.start, end: s.end))
+        }
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        for p in s.heartRate {
+            samples.append(HKQuantitySample(type: HKQuantityType(.heartRate),
+                                            quantity: HKQuantity(unit: bpm, doubleValue: p.value), start: p.t, end: p.t))
+        }
+        if !samples.isEmpty { try await builder.addSamples(samples) }
+
+        let laps = s.laps.filter { $0.end > $0.start }.map {
+            HKWorkoutEvent(type: .segment, dateInterval: DateInterval(start: $0.start, end: $0.end), metadata: nil)
+        }
+        if !laps.isEmpty { try await builder.addWorkoutEvents(laps) }
+        try await builder.addMetadata([HKMetadataKeyIndoorWorkout: true,
+                                       HKMetadataKeyExternalUUID: s.id.uuidString,
+                                       "WalkingPadWorkout": s.name])
+        try await builder.endCollection(at: s.end)
+        _ = try await builder.finishWorkout()
+    }
+}

@@ -1,0 +1,36 @@
+# Generate the Xcode project with XcodeGen: `xcodegen generate` (brew install xcodegen)
+name: WalkingPadHealth
+options:
+  bundleIdPrefix: io.github.pookey
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  PadKit:
+    path: ../macos
+targets:
+  WalkingPadHealth:
+    type: application
+    platform: iOS
+    sources: [WalkingPadHealth]
+    dependencies:
+      - package: PadKit
+    entitlements:
+      path: WalkingPadHealth/WalkingPadHealth.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+    info:
+      path: WalkingPadHealth/Info.plist
+      properties:
+        CFBundleDisplayName: Walking Pad
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSHealthShareUsageDescription: Walking Pad checks which sessions are already in Apple Health.
+        NSHealthUpdateUsageDescription: Walking Pad saves your walking pad sessions to Apple Health as workouts, with distance, calories and heart rate.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.pookey.walkingpad.health
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
