@@ -64,17 +64,13 @@ struct LibraryView: View {
                         .buttonStyle(.link)
                         #endif
                 }
-                if model.plan == nil, model.latestTest?.thresholdKmh != nil {
-                    Button { showPlanSetup = true } label: { Label("Create Training Plan", systemImage: "calendar.badge.plus") }
-                        .buttonStyle(.bordered)
-                }
                 if !compactLayout { Spacer() }
                 if let p = model.personalThresholdKmh {
                     Text(String(format: "Zones use your threshold speed: %.1f km/h", p)).font(.callout).foregroundStyle(.secondary)
                 }
             }
             ScrollView {
-                TodayCard(model: model, showPlan: $showPlan, showSetup: $showPlanSetup).padding(.bottom, 4)
+                TodayCard(model: model, showPlan: $showPlan, showSetup: $showPlanSetup, showTest: $showTest).padding(.bottom, 4)
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(model.library) { item in
                         WorkoutCard(item: item) { if let w = item.workout { model.choose(w) } }
