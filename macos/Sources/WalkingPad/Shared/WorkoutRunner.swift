@@ -81,9 +81,11 @@ final class WorkoutRunner: ObservableObject {
     var currentStep: Step? { stepIndex < workout.steps.count ? workout.steps[stepIndex] : nil }
     var nextStep: Step? { stepIndex + 1 < workout.steps.count ? workout.steps[stepIndex + 1] : nil }
     var target: Double? { workout.target(at: clock) }
-    var distanceM: Int { activity == nil ? 0 : max(0, pad.data.distanceM - distanceAtStart) }
-    var steps: Int { activity == nil ? 0 : max(0, pad.data.steps - stepsAtStart) }
-    var kcal: Int { activity == nil ? 0 : max(0, pad.data.kcal - kcalAtStart) }
+    var distanceM: Int { totals?.distanceM ?? (activity == nil ? 0 : max(0, pad.data.distanceM - distanceAtStart)) }
+    var steps: Int { totals?.steps ?? (activity == nil ? 0 : max(0, pad.data.steps - stepsAtStart)) }
+    var kcal: Int { totals?.kcal ?? (activity == nil ? 0 : max(0, pad.data.kcal - kcalAtStart)) }
+    /// Frozen at the end, because stopping the pad resets its counters.
+    private var totals: (distanceM: Int, steps: Int, kcal: Int)?
     /// The workout has begun (the belt was started at least once) and hasn't finished.
     var active: Bool { activity != nil && state != .done }
 
@@ -290,6 +292,7 @@ final class WorkoutRunner: ObservableObject {
             testResult = r
             onTestResult?(r)
         }
+        totals = (distanceM, steps, kcal)
         if pad.connected { try? await pad.stop() }
         state = .done
         if let u = savedURL { message = "Saved \(u.lastPathComponent)" }

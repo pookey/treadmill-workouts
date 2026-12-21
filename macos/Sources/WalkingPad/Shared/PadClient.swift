@@ -120,6 +120,13 @@ final class PadClient: NSObject, ObservableObject {
         }
     }
 
+    /// Look for the pad again now (after opening a workout), instead of waiting for the next retry.
+    func lookNow() {
+        guard !simulated, !held, !connected, peripheral == nil, central.state == .poweredOn else { return }
+        central.stopScan()
+        scan()
+    }
+
     private func scan() {
         guard !held else { status = .released; return }
         guard central.state == .poweredOn, peripheral == nil || status != .connected else { return }

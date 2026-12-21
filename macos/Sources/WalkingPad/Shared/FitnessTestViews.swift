@@ -34,7 +34,8 @@ struct FitnessTestSetup: View {
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("Age") {
-                    TextField("Age", value: $model.age, format: .number).frame(width: 80)
+                    TextField("years", value: Binding(get: { model.age > 0 ? model.age : nil }, set: { model.age = $0 ?? 0 }),
+                          format: .number).frame(width: 80)
                 }
                 LabeledContent("Resting heart rate (optional)") {
                     TextField("bpm", value: $model.restingHR, format: .number).frame(width: 80)
@@ -56,6 +57,10 @@ struct FitnessTestSetup: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.age < 10 || model.age > 100)
+            }
+            if model.age < 10 || model.age > 100 {
+                Text("Enter your age to begin: it sets your predicted maximum heart rate.")
+                    .font(.callout).foregroundStyle(.orange)
             }
             Text("Stop at once if you feel dizzy, faint, have chest pain or unusual shortness of breath. The remote's pause always works. This is an estimate, not a medical test.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

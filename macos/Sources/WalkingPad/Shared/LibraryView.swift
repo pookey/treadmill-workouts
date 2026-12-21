@@ -10,7 +10,8 @@ struct DeviceStatus: View {
         let stack = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 14))
         stack {
             Label {
-                Text("Pad" + (pad.simulated ? " (simulated)" : "") + ": \(pad.status.rawValue)" + (pad.connected ? String(format: " · max %.0f km/h", pad.maxSpeedKmh) : ""))
+                Text("Pad" + (pad.simulated ? " (simulated)" : "") + ": \(pad.status.rawValue)" + (pad.connected ? String(format: " · %.0f km/h max", pad.maxSpeedKmh) : ""))
+                    .fixedSize()
             } icon: { Circle().fill(pad.connected ? .green : .orange).frame(width: 8, height: 8) }
             Label {
                 Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : "") } ?? "HR: \(hr.status)")
@@ -19,6 +20,7 @@ struct DeviceStatus: View {
                 Label("Linked to \(peer)", systemImage: "link")
             }
         }
+        .lineLimit(1)
         .font(.callout)
         .foregroundStyle(.secondary)
     }
@@ -70,9 +72,9 @@ struct LibraryView: View {
             }
             #if os(macOS)
             HStack(spacing: 16) {
-                Button("Open Workouts Folder") { model.openWorkoutsFolder() }
-                Button("Reload") { model.reload() }
-                Button("Show FIT Files") { model.openFitFolder() }
+                Button("Workouts Folder") { model.openWorkoutsFolder() }.fixedSize()
+                Button("Reload") { model.reload() }.fixedSize()
+                Button("FIT Files") { model.openFitFolder() }.fixedSize()
                 Spacer()
                 settings
             }

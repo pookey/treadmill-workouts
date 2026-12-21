@@ -71,8 +71,21 @@ struct RunView: View {
                 Button { model.takePad() } label: { Label("Use the pad on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                     .buttonStyle(.bordered)
             }
+            if runner.state == .paused || runner.state == .error {
+                Label(runner.state == .paused ? "Paused" : "Problem", systemImage: runner.state == .paused ? "pause.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.title2.bold())
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.25)))
+            }
+            if !pad.connected, !runner.active {
+                Label(pad.status == .released ? "The pad is in use on another device."
+                      : "Looking for the pad. If it has gone to sleep, switch it on or press a button on its remote.",
+                      systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.callout).foregroundStyle(.orange)
+            }
             ProfileChart(workout: runner.workout, clock: runner.clock, trace: runner.trace, showAxes: true)
-                .frame(height: compactLayout ? 170 : 230)
+                .frame(minHeight: compactLayout ? 170 : 230, maxHeight: compactLayout ? 170 : .infinity)
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
 
@@ -105,7 +118,9 @@ struct RunView: View {
     }
 
     private var targetTile: some View {
-                Tile(title: "Target km/h", value: runner.target.map { String(format: "%.1f", $0) } ?? "–", big: true, valueColour: zoneColour)
+                Tile(title: runner.state == .paused ? "Target km/h · paused" : "Target km/h",
+                     value: runner.target.map { String(format: "%.1f", $0) } ?? "–", big: true,
+                     valueColour: runner.state == .paused ? .secondary : zoneColour)
     }
 
     private var beltTile: some View {
@@ -127,8 +142,8 @@ struct RunView: View {
             HStack(spacing: 12) { targetTile; beltTile }
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) { smallTiles }
         } else {
-            HStack(spacing: 14) { stepTile; targetTile; beltTile }
-            HStack(spacing: 14) { smallTiles }
+            HStack(alignment: .top, spacing: 14) { stepTile; targetTile; beltTile }.fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 14) { smallTiles }.fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -192,18 +207,19 @@ struct Tile<Extra: View>: View {
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
-        HStack(spacing: 0) {
-            if let accent { Rectangle().fill(accent).frame(width: 8) }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title.uppercased()).font(.caption).foregroundStyle(.secondary)
-                Text(value).font(.system(size: big ? 56 : 26, weight: .heavy)).monospacedDigit().foregroundStyle(valueColour)
-                    .lineLimit(1).minimumScaleFactor(0.5)
-                extra()
-            }
-            .padding(14)
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title.uppercased()).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(value).font(.system(size: big ? 56 : 26, weight: .heavy)).monospacedDigit().foregroundStyle(valueColour)
+                .lineLimit(1).minimumScaleFactor(0.5)
+            extra()
         }
+        .padding(14)
+        .padding(.leading, accent == nil ? 0 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The accent bar is a background so it never makes the tile taller than its content.
+        .background(alignment: .leading) {
+            if let accent { Rectangle().fill(accent).frame(width: 8) }
+        }
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
         .clipShape(RoundedRectangle(cornerRadius: 14))
     }

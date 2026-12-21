@@ -215,6 +215,7 @@ final class AppModel: ObservableObject {
         r.onSession = { [weak self] s in await self?.saveSession?(s) }
         r.onStatus = { [weak self] s in self?.onLiveStatus?(s) }
         if !pad.connected, peerName != nil { takePad() } else { pad.release(false) }
+        pad.lookNow()
         return r
     }
 
