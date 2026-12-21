@@ -85,6 +85,7 @@ struct LibraryView: View {
                 Button("Workouts Folder") { model.openWorkoutsFolder() }.fixedSize()
                 Button("Reload") { model.reload() }.fixedSize()
                 Button("FIT Files") { model.openFitFolder() }.fixedSize()
+                CueSettings()
                 Spacer()
                 settings
             }
@@ -92,7 +93,10 @@ struct LibraryView: View {
             #else
             VStack(alignment: .leading, spacing: 8) {
                 HStack { settings }
-                Button("Reload Workouts") { model.reload() }
+                HStack(spacing: 16) {
+                    Button("Reload Workouts") { model.reload() }
+                    CueSettings()
+                }
             }
             .font(.callout)
             #endif
@@ -117,16 +121,15 @@ struct LibraryView: View {
 
 extension LibraryView {
     @ViewBuilder var settings: some View {
-        Text("Threshold (.zwo 100%)")
+        Text(".zwo threshold").fixedSize()
         TextField("", value: $model.thresholdKmh, format: .number.precision(.fractionLength(1)))
             .frame(width: 50)
             #if os(iOS)
             .keyboardType(.decimalPad)
             #endif
-        Text("km/h")
-        if !compactLayout { Text("· HR strap name").padding(.leading, 8) }
+        Text("km/h").fixedSize()
+        if !compactLayout { Text("· HR strap").fixedSize().padding(.leading, 8) }
         TextField("HR strap (any)", text: $model.hrName).frame(width: 110)
-        CueSettings()
     }
 }
 
