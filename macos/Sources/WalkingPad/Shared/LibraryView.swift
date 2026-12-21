@@ -28,6 +28,8 @@ struct LibraryView: View {
     @ObservedObject var model: AppModel
     @State private var showTest = false
     @State private var showResult = false
+    @State private var showPlan = false
+    @State private var showPlanSetup = false
     private let columns = [GridItem(.adaptive(minimum: compactLayout ? 160 : 260), spacing: 14)]
 
     var body: some View {
@@ -56,12 +58,17 @@ struct LibraryView: View {
                         .buttonStyle(.link)
                         #endif
                 }
+                if model.plan == nil, model.latestTest?.thresholdKmh != nil {
+                    Button { showPlanSetup = true } label: { Label("Create Training Plan", systemImage: "calendar.badge.plus") }
+                        .buttonStyle(.bordered)
+                }
                 if !compactLayout { Spacer() }
                 if let p = model.personalThresholdKmh {
                     Text(String(format: "Zones use your threshold speed: %.1f km/h", p)).font(.callout).foregroundStyle(.secondary)
                 }
             }
             ScrollView {
+                TodayCard(model: model, showPlan: $showPlan, showSetup: $showPlanSetup).padding(.bottom, 4)
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(model.library) { item in
                         WorkoutCard(item: item) { if let w = item.workout { model.choose(w) } }
@@ -89,6 +96,13 @@ struct LibraryView: View {
         }
         .padding(compactLayout ? 16 : 24)
         .sheet(isPresented: $showTest) { FitnessTestSetup(model: model, isPresented: $showTest) }
+        .sheet(isPresented: $showPlanSetup) { PlanSetup(model: model, isPresented: $showPlanSetup) }
+        .sheet(isPresented: $showPlan) {
+            PlanView(model: model, onClose: { showPlan = false }, onNewPlan: {
+                showPlan = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showPlanSetup = true }
+            })
+        }
         .sheet(isPresented: $showResult) {
             if let t = model.latestTest { FitnessTestResultView(model: model, result: t) { showResult = false } }
         }
