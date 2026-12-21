@@ -103,7 +103,10 @@ final class HealthImporter: ObservableObject {
         for item in items {
             guard let s = item.session, !imported.contains(s.id) else { continue }
             do {
-                if try await alreadyInHealth(s) {
+                // Files put in Documents/Import are deliberate replacements (e.g. a rebuilt recording):
+                // save them even if another workout overlaps; only skip one this app already saved.
+                let replacement = item.url.deletingLastPathComponent().standardizedFileURL == importDir.standardizedFileURL
+                if try await alreadyInHealth(s, overlapCounts: !replacement) {
                     skipped += 1
                 } else {
                     try await save(s)
@@ -149,7 +152,7 @@ final class HealthImporter: ObservableObject {
 
     /// True if the Watch app recorded this session, or Health already has a walk or run covering most of it
     /// (from the Watch app, Apple's Workout app or anything else), so saving it would count it twice.
-    private func alreadyInHealth(_ s: HealthSession) async throws -> Bool {
+    private func alreadyInHealth(_ s: HealthSession, overlapCounts: Bool = true) async throws -> Bool {
         if s.watchRecorded == true { return true }
         let window = HKQuery.predicateForSamples(withStart: s.start.addingTimeInterval(-3600), end: s.end.addingTimeInterval(3600))
         let kinds = NSCompoundPredicate(orPredicateWithSubpredicates: [
@@ -160,7 +163,7 @@ final class HealthImporter: ObservableObject {
         let session = DateInterval(start: s.start, end: max(s.end, s.start))
         for w in try await descriptor.result(for: store) {
             if w.metadata?[HKMetadataKeyExternalUUID] as? String == s.id.uuidString { return true }
-            if HealthDedup.isDuplicate(session: session, existing: DateInterval(start: w.startDate, end: w.endDate)) { return true }
+            if overlapCounts, HealthDedup.isDuplicate(session: session, existing: DateInterval(start: w.startDate, end: w.endDate)) { return true }
         }
         return false
     }

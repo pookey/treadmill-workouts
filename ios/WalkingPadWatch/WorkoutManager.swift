@@ -12,8 +12,10 @@ import WatchKit
 /// the workouts, asks the iPhone to open one, shows the running workout and sends Start/Pause/Skip/End.
 /// Outside a Watch workout that goes over WatchConnectivity; during one, over the mirrored session.
 ///
-/// Distance comes from the pad, not the Watch: the Watch's own indoor estimate is switched off, and the
-/// pad's distance is added to the workout as it arrives. Heart rate and active calories are the Watch's.
+/// Linked to a pad workout, the iPhone saves that workout to Apple Health (the pad's distance, steps
+/// and calories, and the best heart rate: a strap on the iPhone or Mac, else this Watch's, which may be
+/// a strap paired to the Watch). Ours is then discarded and stops collecting energy so nothing counts
+/// twice. On its own (Walk/Run without the pad) it's a normal Watch workout and is saved.
 @MainActor
 final class WorkoutManager: NSObject, ObservableObject {
     static let shared = WorkoutManager()
@@ -40,6 +42,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     private let store = HKHealthStore()
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
+    private var dataSource: HKLiveWorkoutDataSource?
     /// The Mac's session id, once the Mac has told us; saved on the workout so the iPhone importer skips the Mac's copy.
     private var macSessionID: UUID?
     private var lastPadDistance: (at: Date, m: Double)?
@@ -107,6 +110,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             let source = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: config)
             source.disableCollection(for: HKQuantityType(.distanceWalkingRunning))  // the pad's distance is used instead
             b.dataSource = source
+            dataSource = source
             s.delegate = self
             b.delegate = self
             session = s
@@ -131,6 +135,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             message = "Couldn't start: \(error.localizedDescription)"
             session = nil
             builder = nil
+            dataSource = nil
         }
     }
 
@@ -222,12 +227,13 @@ final class WorkoutManager: NSObject, ObservableObject {
             if session != nil { phoneLinked = true }
             switch m {
             case let .workoutStarted(id, name, _):
+                linkToPadWorkout()
                 macSessionID = id
                 workoutName = name
                 lastPadDistance = nil
                 send(.watchWorkout(running: true, sessionID: id))
             case let .pad(p):
-                if macSessionID == nil { macSessionID = p.sessionID }
+                if macSessionID == nil { linkToPadWorkout(); macSessionID = p.sessionID }
                 guard p.sessionID == macSessionID else { continue }
                 padSpeedKmh = p.speedKmh
                 addPadDistance(p)
@@ -268,23 +274,20 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     nonisolated static let hapticsKey = "cueHaptics"
 
-    /// Adds the pad distance gained since the last sample (batched to about every 10 s).
+    /// Linked to a pad workout: the iPhone saves it with the pad's distance and calories, so stop
+    /// collecting our own energy (samples the live builder collects stay in Health even when the
+    /// workout is discarded, and would count twice). Heart rate is still collected and relayed.
+    private func linkToPadWorkout() {
+        guard macSessionID == nil, let source = dataSource else { return }
+        source.disableCollection(for: HKQuantityType(.activeEnergyBurned))
+        source.disableCollection(for: HKQuantityType(.basalEnergyBurned))
+    }
+
+    /// Tracks the pad distance for the display. It isn't added to our workout: the iPhone saves the
+    /// pad workout with it, and ours is discarded.
     private func addPadDistance(_ p: LiveMessage.PadSample) {
-        guard let b = builder, let started, p.at > started else { return }
-        guard let last = lastPadDistance else {
-            lastPadDistance = (p.at, p.distanceM)
-            padDistanceM = max(padDistanceM, p.distanceM)
-            return
-        }
+        guard builder != nil, let started, p.at > started else { return }
         padDistanceM = max(padDistanceM, p.distanceM)
-        let gained = p.distanceM - last.m
-        guard p.at.timeIntervalSince(last.at) >= 10 || gained < 0 else { return }
-        lastPadDistance = (p.at, p.distanceM)
-        guard gained > 0 else { return }
-        let sample = HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning),
-                                      quantity: HKQuantity(unit: .meter(), doubleValue: gained),
-                                      start: last.at, end: p.at)
-        b.add([sample]) { _, _ in }
     }
 }
 

@@ -47,7 +47,8 @@ final class HeartRateMonitor: NSObject, ObservableObject {
     }
 
     /// Heart rate, or nil when no fresh reading.
-    var current: Int? { Date().timeIntervalSince(updated) <= 5 ? bpm : nil }
+    /// The Watch sends a reading every few seconds, so its readings stay fresh a little longer.
+    var current: Int? { Date().timeIntervalSince(updated) <= (source == .watch ? 10 : 5) ? bpm : nil }
 
     private func matches(_ name: String) -> Bool {
         preferredName.isEmpty || name.localizedCaseInsensitiveContains(preferredName)
