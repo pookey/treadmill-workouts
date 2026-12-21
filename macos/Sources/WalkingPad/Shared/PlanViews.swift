@@ -43,9 +43,12 @@ struct TodayCard: View {
     @ObservedObject var model: AppModel
     @Binding var showPlan: Bool
     @Binding var showSetup: Bool
+    @Binding var showTest: Bool
 
     var body: some View {
-        if let plan = model.plan {
+        if model.plan == nil {
+            unlock
+        } else if let plan = model.plan {
             if let s = plan.next {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
@@ -88,6 +91,37 @@ struct TodayCard: View {
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
             }
         }
+    }
+}
+
+extension TodayCard {
+    /// No plan yet: say how to get one (a fitness test with heart rate, then Create Training Plan).
+    @ViewBuilder var unlock: some View {
+        let hasThreshold = model.latestTest?.thresholdKmh != nil
+        let row = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 16))
+        row {
+            Image(systemName: hasThreshold ? "calendar.badge.plus" : "lock.fill").font(.title).foregroundStyle(hasThreshold ? .green : .pink)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(hasThreshold ? "Your training plan is ready to build" : "Do the fitness test to unlock a training plan").font(.headline)
+                Text(hasThreshold
+                     ? "A 4 to 8 week plan of Norwegian 4×4s, 30/15s and easy sessions, with speeds set from your test."
+                     : model.latestTest != nil
+                        ? "Your last test had no threshold speed. Redo it wearing your heart-rate strap to get a 4 to 8 week plan with speeds set for you."
+                        : "About 20 minutes with your heart-rate strap. It sets your zones and builds a 4 to 8 week plan of Norwegian 4×4s, 30/15s and easy sessions.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if !compactLayout { Spacer() }
+            if hasThreshold {
+                Button { showSetup = true } label: { Label("Create Training Plan", systemImage: "calendar.badge.plus") }
+                    .buttonStyle(.borderedProminent).tint(.green)
+            } else {
+                Button { showTest = true } label: { Label("Fitness Test", systemImage: "heart.text.square") }
+                    .buttonStyle(.borderedProminent).tint(.pink)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
     }
 }
 
