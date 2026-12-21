@@ -108,6 +108,7 @@ struct StartView: View {
                 if !workout.message.isEmpty {
                     Text(workout.message).font(.footnote).foregroundStyle(.secondary)
                 }
+                HapticsToggle().padding(.top, 6)
             }
         }
         .navigationTitle("Walking Pad")
@@ -193,6 +194,7 @@ struct PadWorkoutView: View {
                     }
                     Button(role: .destructive) { confirmEnd = true } label: { Label("End", systemImage: "xmark") }
                 }
+                HapticsToggle()
             }
         }
     }
@@ -241,5 +243,14 @@ struct LiveView: View {
             Button(role: .destructive) { workout.end() } label: { Label("End", systemImage: "xmark") }
             Text("Ending a pad workout on the iPhone or Mac ends it here too.").font(.footnote).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Taps on the wrist before and at each step change of a pad workout.
+struct HapticsToggle: View {
+    @AppStorage(WorkoutManager.hapticsKey) private var haptics = true
+
+    var body: some View {
+        Toggle("Step taps", isOn: $haptics).font(.footnote)
     }
 }

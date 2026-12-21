@@ -225,6 +225,9 @@ final class WorkoutManager: NSObject, ObservableObject {
             case let .workoutEnded(id):
                 if id == macSessionID { endLocal() }
             case let .status(st):
+                if let prev = status, prev.sessionID == st.sessionID, st.state == "running" {
+                    tap(CuePlanner.cues(for: st.workout, from: prev.clock, to: st.clock))
+                }
                 status = st
                 statusSeen = Date()
                 if workoutName == nil, running { workoutName = st.workout.name }
@@ -241,6 +244,20 @@ final class WorkoutManager: NSObject, ObservableObject {
             }
         }
     }
+
+    /// Taps the wrist: a light click at 3, 2 and 1 seconds before a step, a strong tap when it starts.
+    /// The status arrives about once a second, so the clicks land within a second or so of the iPhone's beeps.
+    private func tap(_ cues: [Cue]) {
+        guard UserDefaults.standard.object(forKey: Self.hapticsKey) as? Bool ?? true else { return }
+        // One tap per update: two at once would blur into one anyway.
+        if cues.contains(where: { if case .stepStarted = $0 { true } else { false } }) {
+            WKInterfaceDevice.current().play(.notification)
+        } else if cues.contains(where: { if case .countdown = $0 { true } else { false } }) {
+            WKInterfaceDevice.current().play(.click)
+        }
+    }
+
+    nonisolated static let hapticsKey = "cueHaptics"
 
     /// Adds the pad distance gained since the last sample (batched to about every 10 s).
     private func addPadDistance(_ p: LiveMessage.PadSample) {
