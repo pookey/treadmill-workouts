@@ -22,7 +22,10 @@ final class WorkoutRunner: ObservableObject {
     private var lastWatchSend = Date.distantPast
     private var lastStatusSend = Date.distantPast
 
-    @Published private(set) var state: State = .ready
+    @Published private(set) var state: State = .ready {
+        // Pauses, errors and the finish reach the mirror and the Live Activity straight away.
+        didSet { if state != oldValue { sendStatus(force: true) } }
+    }
     @Published private(set) var message = ""
     @Published private(set) var clock: Double = 0  // workout seconds done (moving time)
     @Published private(set) var cadence = 0
@@ -33,6 +36,8 @@ final class WorkoutRunner: ObservableObject {
     /// Saves the finished session to Apple Health (iPhone) or hands it over (Mac). Returns a note to show.
     var onSession: ((HealthSession) async -> String?)?
     @Published private(set) var testResult: FitnessTest.Result?
+    /// Each status snapshot this workout sends (about once a second while running), for the iPhone's Live Activity.
+    var onStatus: ((LiveStatus) -> Void)?
 
     struct TestConfig { let mode: FitnessTest.Mode; let age: Int; let restingHR: Int? }
     /// Set when this run is the fitness test.
@@ -92,7 +97,9 @@ final class WorkoutRunner: ObservableObject {
     private func sendStatus(force: Bool = false) {
         guard activity != nil, force || Date().timeIntervalSince(lastStatusSend) >= 1 else { return }
         lastStatusSend = Date()
-        link.send(.status(liveStatus))
+        let s = liveStatus
+        link.send(.status(s))
+        onStatus?(s)
     }
 
     /// A button pressed on the other app's mirror screen.
@@ -198,6 +205,7 @@ final class WorkoutRunner: ObservableObject {
         closeLap()
         if stepIndex < workout.steps.count { openLap() }
         lastCommandAt = .distantPast
+        sendStatus(force: true)
     }
 
     var inRamp: Bool { currentStep?.label.hasPrefix("Stage") == true }

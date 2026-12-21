@@ -48,6 +48,9 @@ final class AppModel: ObservableObject {
     var saveSession: ((HealthSession) async -> String?)?
     /// The iPhone app: a session from the Mac to save to Apple Health.
     var onRemoteSession: ((HealthSession) -> Void)?
+    /// The workout running now, here or on the other device (nil when there's none), about once a second.
+    /// The iPhone app shows it as a Live Activity on the Lock Screen and in the Dynamic Island.
+    var onLiveStatus: ((LiveStatus?) -> Void)?
 
     let baseDir: URL
     var workoutsDir: URL { baseDir.appendingPathComponent("Workouts") }
@@ -108,6 +111,7 @@ final class AppModel: ObservableObject {
             if s.state == "running" { remoteTrace.append((s.clock, s.speedKmh, s.heartRate)) }
             remote = s
             remoteSeen = Date()
+            onLiveStatus?(s)
             if s.state == "done" { remoteGone(keep: true) }
         case let .command(c):
             if let r = runner, r.active { Task { await r.perform(c) } }
@@ -125,12 +129,13 @@ final class AppModel: ObservableObject {
 
     /// The other device's workout finished or it went away: show it no more, and look for the pad again.
     private func remoteGone(keep: Bool = false) {
-        if !keep { remote = nil; remoteTrace = [] }
+        if !keep { remote = nil; remoteTrace = []; onLiveStatus?(nil) }
         pad.release(false)
     }
 
     /// Close the finished mirror screen.
     func dismissRemote() {
+        if remote != nil { onLiveStatus?(nil) }
         remote = nil
         remoteTrace = []
     }
@@ -176,6 +181,7 @@ final class AppModel: ObservableObject {
         dismissRemote()
         let r = WorkoutRunner(workout: w, pad: pad, hr: hr, link: link, outDir: baseDir)
         r.onSession = { [weak self] s in await self?.saveSession?(s) }
+        r.onStatus = { [weak self] s in self?.onLiveStatus?(s) }
         if !pad.connected, peerName != nil { takePad() } else { pad.release(false) }
         return r
     }
@@ -225,6 +231,7 @@ final class AppModel: ObservableObject {
         pad.onData = nil
         pad.onDisconnect = nil
         runner = nil
+        onLiveStatus?(nil)
         reload()
     }
 

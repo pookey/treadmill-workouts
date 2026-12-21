@@ -1,0 +1,167 @@
+import ActivityKit
+import SwiftUI
+import WidgetKit
+
+/// The running workout on the Lock Screen (and StandBy, and the Watch's Smart Stack) and in the Dynamic Island:
+/// step, target and actual speed, time left, heart rate, in the target's zone colour.
+struct WorkoutLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
+            LockScreenView(attrs: context.attributes, s: context.state, stale: context.isStale)
+                .activityBackgroundTint(Color.black.opacity(0.75))
+                .activitySystemActionForegroundColor(.white)
+        } dynamicIsland: { context in
+            let s = context.state
+            let colour = ActivityZone.colour(s.zone)
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label { Text(speed(s.targetKmh)) } icon: { Image(systemName: "figure.walk") }
+                            .font(.headline).foregroundStyle(colour)
+                        Text("now \(speed(s.speedKmh))").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.leading, 4)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        HeartRate(bpm: s.heartRate).font(.headline)
+                        StepClock(s: s).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    .padding(.trailing, 4)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    Text(title(s)).font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(spacing: 6) {
+                        HStack {
+                            Text(statusLine(s, stale: context.isStale, device: context.attributes.device))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer()
+                            WorkoutClock(s: s).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                        ProgressView(value: s.progress).tint(colour)
+                    }
+                    .padding(.horizontal, 4)
+                }
+            } compactLeading: {
+                HStack(spacing: 3) {
+                    Image(systemName: s.running ? "figure.walk" : "pause.fill")
+                    Text(shortSpeed(s.targetKmh)).monospacedDigit()
+                }
+                .foregroundStyle(colour)
+            } compactTrailing: {
+                StepClock(s: s).monospacedDigit().frame(maxWidth: 44).foregroundStyle(colour)
+            } minimal: {
+                Image(systemName: s.running ? "figure.walk" : "pause.fill").foregroundStyle(colour)
+            }
+            .keylineTint(colour)
+        }
+    }
+}
+
+private struct LockScreenView: View {
+    let attrs: WorkoutActivityAttributes
+    let s: WorkoutActivityAttributes.ContentState
+    let stale: Bool
+
+    var body: some View {
+        let colour = ActivityZone.colour(s.zone)
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 3).fill(colour).frame(width: 6)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(attrs.workoutName).font(.headline).lineLimit(1)
+                    Spacer()
+                    HeartRate(bpm: s.heartRate).font(.headline)
+                }
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(title(s)).font(.subheadline.weight(.semibold)).foregroundStyle(colour).lineLimit(1)
+                        Text(s.finished ? "\(String(format: "%.2f", Double(s.distanceM) / 1000)) km" : "\(speed(s.targetKmh)) · now \(speed(s.speedKmh))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !s.finished {
+                        StepClock(s: s).font(.system(size: 32, weight: .semibold, design: .rounded).monospacedDigit())
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+                ProgressView(value: s.progress).tint(colour)
+                HStack {
+                    Text(statusLine(s, stale: stale, device: attrs.device)).lineLimit(1)
+                    Spacer()
+                    if !s.finished { WorkoutClock(s: s).monospacedDigit() }
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .foregroundStyle(.white)
+    }
+}
+
+/// Time left in the step: counting down while the belt runs, held while paused.
+private struct StepClock: View {
+    let s: WorkoutActivityAttributes.ContentState
+    var body: some View {
+        if s.running, s.stepRemaining > 0 {
+            Text(timerInterval: s.stepEnds.addingTimeInterval(-s.stepRemaining)...s.stepEnds, countsDown: true)
+        } else {
+            Text(clock(s.stepRemaining))
+        }
+    }
+}
+
+/// Time left in the whole workout.
+private struct WorkoutClock: View {
+    let s: WorkoutActivityAttributes.ContentState
+    var body: some View {
+        if s.running, s.workoutRemaining > 0 {
+            HStack(spacing: 2) {
+                Text(timerInterval: s.workoutEnds.addingTimeInterval(-s.workoutRemaining)...s.workoutEnds, countsDown: true)
+                Text("left")
+            }
+        } else {
+            Text("\(clock(s.workoutRemaining)) left")
+        }
+    }
+}
+
+private struct HeartRate: View {
+    let bpm: Int?
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "heart.fill").foregroundStyle(Color(red: 1, green: 0.22, blue: 0.37))
+            Text(bpm.map(String.init) ?? "--").monospacedDigit()
+        }
+    }
+}
+
+private func title(_ s: WorkoutActivityAttributes.ContentState) -> String {
+    if s.finished { return "Workout done" }
+    return s.stepNumber <= s.stepCount ? "\(s.stepNumber)/\(s.stepCount) · \(s.stepLabel)" : s.stepLabel
+}
+
+private func statusLine(_ s: WorkoutActivityAttributes.ContentState, stale: Bool, device: String) -> String {
+    switch s.state {
+    case "done": return s.message.isEmpty ? "Saved" : s.message
+    case "paused": return "Paused" + (s.message.isEmpty ? "" : " · \(s.message)")
+    case "starting": return "Belt starting…"
+    case "finishing": return "Stopping the belt…"
+    case "error": return s.message.isEmpty ? "Lost the pad" : s.message
+    default: break
+    }
+    if stale { return "Open Walking Pad to update (running on \(device))" }
+    if let n = s.next { return "Next \(n)" }
+    return "Last step · on \(device)"
+}
+
+private func speed(_ kmh: Double?) -> String { kmh.map { String(format: "%.1f km/h", $0) } ?? "--" }
+private func shortSpeed(_ kmh: Double?) -> String { kmh.map { String(format: "%.1f", $0) } ?? "--" }
+
+private func clock(_ seconds: Double) -> String {
+    let t = max(0, Int(seconds.rounded()))
+    let h = t / 3600, m = (t % 3600) / 60, sec = t % 60
+    return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
+}

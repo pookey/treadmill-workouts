@@ -25,3 +25,13 @@ The project also builds a Watch app (`WalkingPadWatch`), installed with the iPho
 - **No double saving.** The Watch stores the Mac's session id on its workout, and the Mac marks the session file as recorded by the Watch. The iPhone importer skips a session that is marked, that has a Health workout with the same id, or that a walk or run already in Health covers for at least half its time (from this app, Apple's Workout app or anything else).
 
 Allow Local Network access on the iPhone and the Mac when asked. The iPhone and the Mac must be on the same Wi-Fi network.
+
+## Live Activity (Lock Screen and Dynamic Island)
+
+While a workout runs, the iPhone shows it as a Live Activity on the Lock Screen, in the Dynamic Island, in StandBy and, on watchOS 11 or later, in the Apple Watch's Smart Stack. It shows the step (number, name and time left), the target and actual speed, the time left in the workout, your heart rate (Polar strap or Watch) and the target's zone colour.
+
+- **Run on this iPhone:** stays up to date with the phone locked, because the app keeps running in the background for the pad's Bluetooth.
+- **Run on the Mac:** the iPhone app shows it while it's open or recently opened. The local network link sleeps when the app is in the background, so after 30 seconds without news the activity says to open the app. The countdowns keep running on their own in the meantime.
+- The finished workout stays on the Lock Screen for 10 minutes.
+
+Live Activities are on by default; they can be turned off in Settings › Walking Pad. The widget extension is `WalkingPadLive`, embedded in the iPhone app.

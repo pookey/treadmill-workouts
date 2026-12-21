@@ -13,10 +13,12 @@ targets:
     type: application
     platform: iOS
     # The workout screens, pad and heart-rate code are shared with the Mac app.
-    sources: [WalkingPadHealth, ../macos/Sources/WalkingPad/Shared]
+    # The Live Activity's attributes are shared with the widget extension that draws it.
+    sources: [WalkingPadHealth, ../macos/Sources/WalkingPad/Shared, WalkingPadLive/WorkoutActivityAttributes.swift]
     dependencies:
       - package: PadKit
       - target: WalkingPadWatch
+      - target: WalkingPadLive
     entitlements:
       path: WalkingPadHealth/WalkingPadHealth.entitlements
       properties:
@@ -36,9 +38,29 @@ targets:
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSBonjourServices: [_walkingpad._tcp]
+        NSSupportsLiveActivities: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.pookey.walkingpad.health
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+
+  # Live Activity (Lock Screen, Dynamic Island, Watch Smart Stack) for the running workout.
+  WalkingPadLive:
+    type: app-extension
+    platform: iOS
+    sources: [WalkingPadLive]
+    info:
+      path: WalkingPadLive/Info.plist
+      properties:
+        CFBundleDisplayName: Walking Pad
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.pookey.walkingpad.health.live
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
         SWIFT_VERSION: "5.0"

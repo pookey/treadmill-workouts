@@ -26,6 +26,8 @@ struct WalkingPadHealthApp: App {
         model.saveSession = { [weak importer] s in await importer?.saveNow(s) }
         // Workouts run on the Mac arrive over the local network when this app is open.
         model.onRemoteSession = { [weak importer] s in Task { await importer?.saveNow(s) } }
+        // The running workout, here or on the Mac, on the Lock Screen and in the Dynamic Island.
+        model.onLiveStatus = { LiveActivityController.shared.update($0) }
         _importer = StateObject(wrappedValue: importer)
         _model = StateObject(wrappedValue: model)
     }
