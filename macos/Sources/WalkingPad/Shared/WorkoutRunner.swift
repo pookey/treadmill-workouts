@@ -226,7 +226,7 @@ final class WorkoutRunner: ObservableObject {
         sendStatus(force: true)
     }
 
-    var inRamp: Bool { currentStep?.label.hasPrefix("Stage") == true }
+    var inRamp: Bool { currentStep.map { $0.label.hasPrefix("Stage") || $0.label == FitnessTest.holdLabel } == true }
 
     /// Mean heart rate over the last ~10 s.
     private var recentHR: Double? {

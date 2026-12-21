@@ -18,7 +18,7 @@ struct FitnessTestSetup: View {
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Fitness test").font(.title.bold())
-            Text("About 20 minutes: 3 minutes' easy walking, then the speed rises 0.5 km/h every minute from 5 km/h to 12 km/h, then a 2-minute cool-down. Wear your heart-rate strap. Lift the handle so the pad can go above 6 km/h.")
+            Text("3 minutes' easy walking, then the speed rises 0.5 km/h every minute from 5 km/h to 12 km/h (about 20 minutes so far). Then the belt stays at 12 km/h until you press Stop Test, so there's no time limit on reaching your max. A 2-minute cool-down follows. Wear your heart-rate strap. Lift the handle so the pad can go above 6 km/h.")
                 .fixedSize(horizontal: false, vertical: true)
             Picker("Mode", selection: $mode) {
                 ForEach(FitnessTest.Mode.allCases) { Text($0.title).tag($0) }
@@ -30,7 +30,7 @@ struct FitnessTestSetup: View {
             #endif
             Text(mode == .submaximal
                  ? "Stops the ramp automatically once your heart rate reaches 85% of your predicted maximum. Max heart rate comes from your age."
-                 : "Keep going until you can't comfortably hold the pace, then press Stop Test. Also measures your real max heart rate. Only do this if you're used to hard exercise.")
+                 : "Keep going, through the ramp and at 12 km/h after it, until you can't hold the pace, then press Stop Test. Your peak counts as your max only if your heart rate had levelled off. Only do this if you're used to hard exercise.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 8) {
                 LabeledContent("Age") {

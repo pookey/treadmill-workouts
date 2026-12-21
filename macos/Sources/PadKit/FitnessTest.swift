@@ -1,7 +1,8 @@
 import Foundation
 
-/// A 20-minute incremental treadmill test (no incline, up to 12 km/h) with a submaximal
-/// VO2max estimate and personal zones.
+/// An incremental treadmill test (no incline, up to 12 km/h) with a submaximal VO2max estimate
+/// and personal zones. The ramp takes about 20 minutes; after it the belt holds its top speed
+/// until you stop, so a fit runner can still reach their max on a 12 km/h pad.
 ///
 /// Method: each 1-minute stage's oxygen cost comes from the ACSM metabolic equations
 /// (walking VO2 = 0.1·S + 3.5, running VO2 = 0.2·S + 3.5, S in m/min, flat ground). Stage heart
@@ -21,16 +22,23 @@ public enum FitnessTest {
     public static let stepKmh = 0.5
     public static let cooldownSeconds = 120
     public static let submaxStopFraction = 0.85
+    /// After the ramp, the top speed is held until you press Stop Test, for at most this long.
+    public static let holdSeconds = 30 * 60
+    public static let holdLabel = "Hold top speed"
+    /// Heart rate rising faster than this (bpm a minute) at the end means it hadn't reached its max.
+    public static let stillRisingBpmPerMin = 1.5
 
-    /// Warm-up, ramp stages labelled "Stage n", then the cool-down.
+    /// Warm-up, ramp stages labelled "Stage n", the top speed held until you stop, then the cool-down.
     public static func protocolWorkout(maxKmh: Double = 12) -> Workout {
         var steps = [Step(warmupSeconds, 4.0, nil, "Warm up")]
-        var v = startKmh, n = 1
+        var v = startKmh, n = 1, top = startKmh
         while v <= maxKmh + 1e-9 {
             steps.append(Step(stageSeconds, v, nil, "Stage \(n)"))
+            top = v
             v += stepKmh
             n += 1
         }
+        steps.append(Step(holdSeconds, top, nil, holdLabel))
         steps.append(Step(cooldownSeconds, 3.5, nil, "Cool down"))
         return Workout(name: "Fitness test", steps: steps)
     }
@@ -128,15 +136,26 @@ public enum FitnessTest {
         if hrPoints.count >= 10 {
             for i in 9..<hrPoints.count { peak = max(peak, hrPoints[(i - 9)...i].reduce(0, +) / 10) }
         }
-        let measured = mode == .maximal && peak >= 0.9 * predicted
+        // Did heart rate level off before the hard part ended? Slope over its last 2 minutes.
+        let coolStart = Double(workout.steps.prefix { $0.label != "Cool down" }.reduce(0) { $0 + $1.duration })
+        let hard = trace.filter { $0.t < coolStart && $0.speed > 0.5 && $0.hr != nil }
+        let lastT = hard.last?.t ?? 0
+        let tail = hard.filter { $0.t >= lastT - 120 }
+        var risingPerMin = 0.0
+        if tail.count >= 20, let f = linearFit(tail.map(\.t), tail.map { Double($0.hr!) }) { risingPerMin = f.b * 60 }
+        let rising = risingPerMin > stillRisingBpmPerMin
+        let measured = mode == .maximal && peak >= 0.9 * predicted && !rising
         if let k = knownMaxHR, k > 0 {
             if peak > Double(k) + 2 {
                 notes.append("Your heart rate reached \(Int(peak.rounded())) bpm, above the \(k) bpm maximum you entered. Consider raising it.")
             }
+        } else if mode == .maximal && rising {
+            notes.append("Your heart rate was still rising (about \(Int(risingPerMin.rounded())) bpm a minute) when the test ended, so \(Int(peak.rounded())) bpm isn't your max. The higher of that and the age formula was used. Enter your max heart rate if you know it.")
         } else if mode == .maximal && !measured {
             notes.append("Your peak heart rate (\(Int(peak)) bpm) stayed under 90% of the predicted maximum, so the age formula was used.")
         }
-        var r = estimate(stages: stages, maxHR: knownMaxHR.map(Double.init) ?? (measured ? peak : predicted),
+        let fallback = mode == .maximal && rising ? max(peak, predicted) : predicted
+        var r = estimate(stages: stages, maxHR: knownMaxHR.map(Double.init) ?? (measured ? peak : fallback),
                          restingHR: restingHR, notes: notes)
         r.date = date; r.mode = mode; r.age = age
         r.maxHRMeasured = knownMaxHR == nil && measured
@@ -148,7 +167,7 @@ public enum FitnessTest {
     /// The same test worked out again with a max heart rate you know (or nil to drop it and fall
     /// back to the age formula, or the measured peak when the test recorded one).
     public static func reanalysed(_ r: Result, knownMaxHR: Int?, restingHR: Int?) -> Result {
-        let keep = r.notes.filter { !$0.contains("VO2max") && !$0.contains("Threshold speed") && !$0.contains("threshold speed")
+        let keep = r.notes.filter { !$0.contains("VO2max") && !$0.contains("still rising") && !$0.contains("Threshold speed") && !$0.contains("threshold speed")
             && !$0.contains("predicted maximum") && !$0.contains("maximum you entered") }
         let base: Double
         if let k = knownMaxHR, k > 0 { base = Double(k) }
