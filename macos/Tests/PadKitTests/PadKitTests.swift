@@ -16,7 +16,7 @@ final class PadKitTests: XCTestCase {
     func testCommands() {
         XCTAssertEqual([UInt8](R3.cmdSetSpeed(2.0)), [0x02, 0xC8, 0x00])
         XCTAssertEqual([UInt8](R3.cmdPause()), [0x08, 0x02])
-        XCTAssertEqual([UInt8](R3.cmdHandshake()), [0x71, 0x00, 0x05, 0x87, 0xB4, 0x52, 0x51, 0x33, UInt8((0x71 + 5 + 0x87 + 0xB4 + 0x52 + 0x51 + 0x33) & 0xFF)])
+        XCTAssertEqual([UInt8](R3.cmdHandshake()), [0x71, 0x00, 0x05, 0x87, 0xB4, 0x52, 0x51, 0x33, 0x87] as [UInt8])
         XCTAssertEqual(R3.parseControlResponse(Data([0x80, 0x07, 0x01])), R3.ControlResponse(request: 7, result: 1))
         XCTAssertEqual(parseHeartRate(Data([0x10, 150, 0x00, 0x04])), 150)
     }
