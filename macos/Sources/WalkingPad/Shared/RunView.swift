@@ -41,6 +41,13 @@ struct RunView: View {
     var body: some View {
         #if os(iOS)
         ScrollView { content }
+            // Keep Start/Pause/End above the tab bar instead of below the fold.
+            .safeAreaInset(edge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) { buttons }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity)
+                    .background(.bar)
+            }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
             .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         #else
@@ -95,7 +102,9 @@ struct RunView: View {
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
 
             tiles
+            #if !os(iOS)
             buttons
+            #endif
         }
         .padding(compactLayout ? 16 : 24)
         .sheet(item: Binding(get: { runner.testResult.map(ResultBox.init) }, set: { _ in })) { box in
