@@ -40,9 +40,50 @@ final class PadClient: NSObject, ObservableObject {
 
     var connected: Bool { status == .connected }
 
+    /// A pretend pad, for simulators (no Bluetooth) and for trying the apps without the real one:
+    /// always on in the iOS/watchOS Simulator, or set WALKINGPAD_SIMULATE=1 (or the user default
+    /// simulatePad) for the Mac app. Counts down 3-2-1, follows speed commands, and adds up distance,
+    /// steps and kcal as if someone walks on it.
+    static var simulated: Bool {
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE"] == "1" || UserDefaults.standard.bool(forKey: "simulatePad")
+        #endif
+    }
+    let simulated = PadClient.simulated
+    private var simTimer: Timer?
+    private var simDistance = 0.0
+    private var simSteps = 0.0
+    private var simKcal = 0.0
+
     override init() {
         super.init()
-        central = CBCentralManager(delegate: self, queue: .main)
+        if simulated {
+            status = .connected
+            simTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.simTick() }
+            }
+        } else {
+            central = CBCentralManager(delegate: self, queue: .main)
+        }
+    }
+
+    private func simTick() {
+        guard !held else { return }
+        var d = data
+        if d.moving {
+            simDistance += d.speedKmh / 3.6
+            simSteps += d.speedKmh < 7 ? 1.4 + d.speedKmh * 0.06 : 2.4 + (d.speedKmh - 7) * 0.04
+            simKcal += d.speedKmh * 0.018
+            d.elapsedS += 1
+        }
+        d.distanceM = Int(simDistance)
+        d.steps = Int(simSteps)
+        d.kcal = Int(simKcal)
+        data = d
+        dataTime = Date()
+        onData?(d)
     }
 
     private func uuid(_ s: String) -> CBUUID { CBUUID(string: s) }
@@ -51,6 +92,12 @@ final class PadClient: NSObject, ObservableObject {
     /// Disconnect and stop looking for the pad, so another device can use it. With `seconds`, look again
     /// after that long unless `release(false)` or another `release(true)` comes first.
     func release(_ on: Bool, for seconds: Double? = nil) {
+        if simulated {
+            held = on
+            if on { data.speedKmh = 0 }
+            status = on ? .released : .connected
+            return
+        }
         if on {
             held = true
             let until = seconds.map { Date().addingTimeInterval($0) }
@@ -140,6 +187,14 @@ final class PadClient: NSObject, ObservableObject {
     /// Start or resume; returns once the belt moves (~5 s including the countdown).
     func start() async throws {
         startSentAt = Date()
+        if simulated {
+            guard connected else { throw PadError(message: "pad not connected") }
+            trainingState = R3.trainingCountdown
+            try? await Task.sleep(for: .seconds(3.5))
+            trainingState = R3.trainingRunning
+            data.speedKmh = max(minSpeedKmh, 2.0)
+            return
+        }
         try await control(R3.cmdStart(), verify: { self.data.moving }, verifyTimeout: 20)
         if !(await waitFor(20) { self.data.moving }) { throw PadError(message: "belt did not start") }
     }
@@ -149,12 +204,19 @@ final class PadClient: NSObject, ObservableObject {
     func setSpeed(_ kmh: Double) async throws -> Double {
         let v = (min(max(kmh, minSpeedKmh), maxSpeedKmh) * 10).rounded() / 10
         guard data.moving else { return v }
+        if simulated { data.speedKmh = v; return v }
         try await control(R3.cmdSetSpeed(v), verify: { abs(self.data.speedKmh - v) < 0.05 })
         return v
     }
 
     /// Pause: the safe way to halt the belt.
     func pause() async throws {
+        if simulated {
+            if starting { _ = await waitFor(8) { self.data.moving } }
+            data.speedKmh = 0
+            trainingState = nil
+            return
+        }
         do {
             try await control(R3.cmdPause(), verify: { !self.data.moving }, verifyTimeout: 15)
         } catch {
@@ -170,6 +232,11 @@ final class PadClient: NSObject, ObservableObject {
     /// End the pad's session (pauses first). Counters reset.
     func stop() async throws {
         try await pause()
+        if simulated {
+            simDistance = 0; simSteps = 0; simKcal = 0
+            data = TreadmillData()
+            return
+        }
         try await control(R3.cmdStop(), verify: { self.data.elapsedS == 0 && !self.data.moving })
     }
 
@@ -190,7 +257,7 @@ final class PadClient: NSObject, ObservableObject {
 
     /// Handshake and read the speed limit (6.0 km/h with the handle down, 12.0 with it up).
     func refreshLimits() async {
-        guard chars[R3.supplementWrite] != nil else { return }
+        guard !simulated, chars[R3.supplementWrite] != nil else { return }
         _ = await supplement(R3.cmdHandshake()) { $0.cmd == 0x71 && $0.flags == 0x80 }
         if let f = await supplement(R3.getProperties, match: { $0.cmd == 0x72 && $0.flags == 0x80 }),
            let v = R3.parseProperties(f.payload)[R3.propMaxLimitSpeed], v > 0 {

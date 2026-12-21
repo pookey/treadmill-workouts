@@ -10,7 +10,7 @@ struct DeviceStatus: View {
         let stack = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 14))
         stack {
             Label {
-                Text("Pad: \(pad.status.rawValue)" + (pad.connected ? String(format: " · max %.0f km/h", pad.maxSpeedKmh) : ""))
+                Text("Pad" + (pad.simulated ? " (simulated)" : "") + ": \(pad.status.rawValue)" + (pad.connected ? String(format: " · max %.0f km/h", pad.maxSpeedKmh) : ""))
             } icon: { Circle().fill(pad.connected ? .green : .orange).frame(width: 8, height: 8) }
             Label {
                 Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : "") } ?? "HR: \(hr.status)")
