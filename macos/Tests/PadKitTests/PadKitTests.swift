@@ -96,9 +96,12 @@ final class PadKitTests: XCTestCase {
         let t0 = Date(timeIntervalSince1970: 1_766_000_000)
         var a = Fit.Activity(start: t0)
         // 60 s at 100 spm, then 60 s at 160 spm and twice the speed.
-        a.samples = (0...120).map { i in
-            Fit.Sample(time: t0.addingTimeInterval(Double(i)), distanceM: i <= 60 ? Double(i) : 60 + 2 * Double(i - 60),
-                       speedKmh: i <= 60 ? 3.6 : 7.2, cadenceSpm: i <= 60 ? 100 : 160)
+        a.samples = (0...120).map { (i: Int) -> Fit.Sample in
+            let fast = i > 60
+            let d: Double = fast ? 60 + 2 * Double(i - 60) : Double(i)
+            let v: Double = fast ? 7.2 : 3.6
+            let spm: Int = fast ? 160 : 100
+            return Fit.Sample(time: t0.addingTimeInterval(Double(i)), distanceM: d, speedKmh: v, cadenceSpm: spm)
         }
         a.steps = 270  // the pad's own count, a little more than the cadence integrates to (260)
         a.kcal = 18
