@@ -82,13 +82,41 @@ final class PadKitTests: XCTestCase {
         a.kcal = 5
         let s = HealthSession(activity: a, name: "Test")
         XCTAssertEqual(s.distanceM, 60)
-        XCTAssertEqual(s.distance.count, 7)  // every 10 s
+        XCTAssertEqual(s.distance.count, 13)  // every 5 s
         XCTAssertEqual(s.heartRate.count, 31)
         XCTAssertEqual(s.distanceIntervals.reduce(0) { $0 + $1.2 }, 60)
         XCTAssertFalse(s.isRun)
         let back = try HealthSession.decoder.decode(HealthSession.self, from: HealthSession.encoder.encode(s))
         XCTAssertEqual(back.id, s.id)
         XCTAssertEqual(back.distanceM, 60)
+    }
+
+    /// Steps and calories are written per interval, so Health shows them follow the effort.
+    func testHealthSessionStepsAndEnergyFollowTheWorkout() {
+        let t0 = Date(timeIntervalSince1970: 1_766_000_000)
+        var a = Fit.Activity(start: t0)
+        // 60 s at 100 spm, then 60 s at 160 spm and twice the speed.
+        a.samples = (0...120).map { i in
+            Fit.Sample(time: t0.addingTimeInterval(Double(i)), distanceM: i <= 60 ? Double(i) : 60 + 2 * Double(i - 60),
+                       speedKmh: i <= 60 ? 3.6 : 7.2, cadenceSpm: i <= 60 ? 100 : 160)
+        }
+        a.steps = 270  // the pad's own count, a little more than the cadence integrates to (260)
+        a.kcal = 18
+        let s = HealthSession(activity: a, name: "Test")
+        let steps = s.stepIntervals
+        XCTAssertEqual(steps.reduce(0) { $0 + $1.2 }, 270, accuracy: 1)
+        XCTAssertGreaterThan(steps.count, 10)
+        XCTAssertGreaterThan(steps.last!.2, steps.first!.2)  // faster cadence later
+        let kcal = s.energyIntervals
+        XCTAssertEqual(kcal.reduce(0) { $0 + $1.2 }, 18, accuracy: 0.01)
+        XCTAssertGreaterThan(kcal.last!.2, kcal.first!.2)
+        // Old files without step points still decode.
+        let old = try? HealthSession.decoder.decode(HealthSession.self, from: Data("""
+            {"id":"\(UUID().uuidString)","name":"x","start":"2026-01-01T00:00:00Z","end":"2026-01-01T00:10:00Z",
+             "activeSeconds":600,"distanceM":0,"kcal":0,"steps":0,"distance":[],"heartRate":[],"laps":[]}
+            """.utf8))
+        XCTAssertNotNil(old)
+        XCTAssertNil(old?.stepCount)
     }
 
     func testFitnessTestAnalysis() {

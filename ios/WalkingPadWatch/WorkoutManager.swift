@@ -158,6 +158,15 @@ final class WorkoutManager: NSObject, ObservableObject {
     private func finish(_ s: HKWorkoutSession, at date: Date) async {
         guard let b = builder else { return }
         heartbeat?.invalidate()
+        // Linked to a pad workout: the iPhone saves that one to Apple Health with the pad's speed,
+        // distance and steps and the strap's heart rate (or ours, relayed), so don't save a second copy.
+        if macSessionID != nil {
+            try? await b.endCollection(at: date)
+            b.discardWorkout()
+            message = "Saved to Apple Health by the iPhone."
+            s.end()
+            return
+        }
         do {
             var meta: [String: Any] = [HKMetadataKeyIndoorWorkout: true]
             if let id = macSessionID { meta[HKMetadataKeyExternalUUID] = id.uuidString }

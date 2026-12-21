@@ -18,7 +18,6 @@ final class WorkoutRunner: ObservableObject {
     /// Shared with the Apple Watch so its Health workout and this session's Health save match.
     let sessionID = UUID()
     /// The Watch recorded a workout for this session at some point, so it's already in Apple Health.
-    private var watchRecorded = false
     private var lastWatchSend = Date.distantPast
     private var lastStatusSend = Date.distantPast
 
@@ -137,7 +136,6 @@ final class WorkoutRunner: ObservableObject {
         a.samples.append(Fit.Sample(time: Date(), distanceM: Double(max(0, d.distanceM - distanceAtStart)),
                                     speedKmh: d.speedKmh, cadenceSpm: cadence, heartRate: hr.current))
         activity = a
-        if link.watchRecording(sessionID) { watchRecorded = true }
         if Date().timeIntervalSince(lastWatchSend) >= 1 {
             lastWatchSend = Date()
             link.send(.pad(.init(sessionID: sessionID, speedKmh: d.speedKmh, distanceM: Double(distanceM),
@@ -365,8 +363,9 @@ final class WorkoutRunner: ObservableObject {
         do {
             savedURL = try Fit.save(a, to: outDir, name: workout.name)
             if a.timerSeconds ?? 0 >= 60 {
-                pendingSession = HealthSession(activity: a, name: workout.name, id: sessionID,
-                                               watchRecorded: watchRecorded || link.watchRecording(sessionID))
+                // Always saved with the pad's and the strap's full data. A Watch linked to this workout
+                // doesn't save its own copy (see WorkoutManager.finish), so there's no double count.
+                pendingSession = HealthSession(activity: a, name: workout.name, id: sessionID)
             }
         } catch {
             message = "Couldn't save the FIT file: \(error.localizedDescription)"

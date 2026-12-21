@@ -47,8 +47,15 @@ final class HealthImporter: ObservableObject {
         }
     }
 
+    /// Sessions copied into this app's own Documents/Import folder (e.g. a recording re-made on the Mac).
+    var importDir: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Import")
+    }
+
     func refresh() async {
-        guard let dir = folderURL else { return }
+        let own = ((try? FileManager.default.contentsOfDirectory(at: importDir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }
+        guard let dir = folderURL else { items = load(own); return }
         guard dir.startAccessingSecurityScopedResource() else { status = "Lost access to the folder. Choose it again."; return }
         defer { dir.stopAccessingSecurityScopedResource() }
         // Ask iCloud to download anything not on the phone yet.
@@ -62,7 +69,11 @@ final class HealthImporter: ObservableObject {
             }
             urls = all.filter { $0.pathExtension == "json" }
         }
-        items = urls.sorted { $0.lastPathComponent > $1.lastPathComponent }.map { u in
+        items = load(own + urls)
+    }
+
+    private func load(_ urls: [URL]) -> [Item] {
+        urls.sorted { $0.lastPathComponent > $1.lastPathComponent }.map { u in
             do {
                 let s = try HealthSession.decoder.decode(HealthSession.self, from: Data(contentsOf: u))
                 return Item(url: u, session: s, error: nil)
@@ -167,11 +178,17 @@ final class HealthImporter: ObservableObject {
             samples.append(HKQuantitySample(type: HKQuantityType(.distanceWalkingRunning),
                                             quantity: HKQuantity(unit: meters, doubleValue: d), start: a, end: b))
         }
-        if s.kcal > 0 {
+        for (a, b, k) in s.energyIntervals {
             samples.append(HKQuantitySample(type: HKQuantityType(.activeEnergyBurned),
-                                            quantity: HKQuantity(unit: .kilocalorie(), doubleValue: s.kcal), start: s.start, end: s.end))
+                                            quantity: HKQuantity(unit: .kilocalorie(), doubleValue: k), start: a, end: b))
         }
-        if s.steps > 0 {
+        let steps = s.stepIntervals
+        if !steps.isEmpty {
+            for (a, b, n) in steps {
+                samples.append(HKQuantitySample(type: HKQuantityType(.stepCount),
+                                                quantity: HKQuantity(unit: .count(), doubleValue: n), start: a, end: b))
+            }
+        } else if s.steps > 0 {
             samples.append(HKQuantitySample(type: HKQuantityType(.stepCount),
                                             quantity: HKQuantity(unit: .count(), doubleValue: Double(s.steps)), start: s.start, end: s.end))
         }
