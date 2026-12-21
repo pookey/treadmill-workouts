@@ -28,6 +28,7 @@ struct LibraryView: View {
     @ObservedObject var model: AppModel
     @State private var showTest = false
     @State private var showResult = false
+    @State private var showHRMode = false
     private let columns = [GridItem(.adaptive(minimum: compactLayout ? 160 : 260), spacing: 14)]
 
     var body: some View {
@@ -50,6 +51,8 @@ struct LibraryView: View {
             testRow {
                 Button { showTest = true } label: { Label("Fitness Test", systemImage: "heart.text.square") }
                     .buttonStyle(.borderedProminent).tint(.pink)
+                Button { showHRMode = true } label: { Label("Heart-Rate Mode", systemImage: "heart.circle") }
+                    .buttonStyle(.borderedProminent).tint(.red)
                 if let t = model.latestTest {
                     Button("Last test: VO2max \(t.vo2max.map { String(format: "%.0f", $0) } ?? "–") · \(t.date.formatted(date: .abbreviated, time: .omitted))") { showResult = true }
                         #if os(macOS)
@@ -89,6 +92,7 @@ struct LibraryView: View {
         }
         .padding(compactLayout ? 16 : 24)
         .sheet(isPresented: $showTest) { FitnessTestSetup(model: model, isPresented: $showTest) }
+        .sheet(isPresented: $showHRMode) { HeartRateModeSetup(model: model, isPresented: $showHRMode) }
         .sheet(isPresented: $showResult) {
             if let t = model.latestTest { FitnessTestResultView(model: model, result: t) { showResult = false } }
         }
