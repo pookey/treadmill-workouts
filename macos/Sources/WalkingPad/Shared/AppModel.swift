@@ -46,6 +46,9 @@ final class AppModel: ObservableObject {
     /// Saves a finished session to Apple Health, or hands it over. Returns a note for the run screen.
     /// Set by each app (the iPhone saves directly; the Mac sends it to the iPhone).
     var saveSession: ((HealthSession) async -> String?)?
+    /// Called with the workout list whenever it's loaded (the iPhone app hands it to the Watch).
+    var onLibrary: (([Workout]) -> Void)? { didSet { onLibrary?(workouts) } }
+    var workouts: [Workout] { library.compactMap(\.workout) }
     /// The iPhone app: a session from the Mac to save to Apple Health.
     var onRemoteSession: ((HealthSession) -> Void)?
     /// The workout running now, here or on the other device (nil when there's none), about once a second.
@@ -111,10 +114,23 @@ final class AppModel: ObservableObject {
             if s.state == "running" { remoteTrace.append((s.clock, s.speedKmh, s.heartRate)) }
             remote = s
             remoteSeen = Date()
-            onLiveStatus?(s)
+            if s.state != "ready" { onLiveStatus?(s) }
             if s.state == "done" { remoteGone(keep: true) }
         case let .command(c):
-            if let r = runner, r.active { Task { await r.perform(c) } }
+            guard let r = runner else { return }
+            if r.active {
+                Task { await r.perform(c) }
+            } else if c == .resume, r.state == .ready {
+                // Start pressed on the Watch (or the other app's mirror) before the belt first started.
+                Task { await r.perform(c) }
+            }
+        case .hello:
+            link.send(.library(workouts))
+        case let .chooseWorkout(name):
+            // From the Watch: open it here, ready to start, unless a workout is already under way somewhere.
+            guard !localActive, remote == nil || remote?.state == "done" else { return }
+            if runner != nil { back() }
+            if runner == nil, let w = workouts.first(where: { $0.name == name }) { choose(w) }
         case let .healthSession(s):
             onRemoteSession?(s)
         default:
@@ -175,6 +191,7 @@ final class AppModel: ObservableObject {
             }
             catch { return LibraryItem(url: url, workout: nil, error: error.localizedDescription) }
         }
+        onLibrary?(workouts)
     }
 
     private func makeRunner(_ w: Workout) -> WorkoutRunner {
@@ -224,10 +241,8 @@ final class AppModel: ObservableObject {
 
     func back() {
         guard let r = runner, [.ready, .done, .error].contains(r.state) else { return }
-        if r.state != .done, r.active || r.state == .error {
-            link.send(.workoutEnded(sessionID: r.sessionID))
-            link.send(.controller(device: link.deviceName, sessionID: nil))
-        }
+        if r.state != .done, r.active || r.state == .error { link.send(.workoutEnded(sessionID: r.sessionID)) }
+        link.send(.controller(device: link.deviceName, sessionID: nil))
         pad.onData = nil
         pad.onDisconnect = nil
         runner = nil

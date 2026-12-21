@@ -1,11 +1,16 @@
 import Foundation
 import HealthKit
 import PadKit
+import WatchConnectivity
 import WatchKit
 
 /// Runs a pad workout as a real Apple Watch workout (HKWorkoutSession), so it lands in Apple Health with
 /// full Activity ring credit. Mirrors the session to the iPhone app, which relays heart rate to the Mac
 /// app and the pad's speed and distance back here.
+///
+/// The iPhone (or the Mac, through the iPhone) runs the pad workout; this app is a remote for it: it lists
+/// the workouts, asks the iPhone to open one, shows the running workout and sends Start/Pause/Skip/End.
+/// Outside a Watch workout that goes over WatchConnectivity; during one, over the mirrored session.
 ///
 /// Distance comes from the pad, not the Watch: the Watch's own indoor estimate is switched off, and the
 /// pad's distance is added to the workout as it arrives. Heart rate and active calories are the Watch's.
@@ -22,6 +27,14 @@ final class WorkoutManager: NSObject, ObservableObject {
     @Published private(set) var padDistanceM: Double = 0
     @Published private(set) var workoutName: String?
     @Published private(set) var phoneLinked = false
+    /// The iPhone app is reachable over WatchConnectivity.
+    @Published private(set) var phoneReachable = false
+    /// Workouts to choose from, sent by the iPhone app.
+    @Published private(set) var library: [Workout] = []
+    /// The pad workout as the iPhone or Mac runs it (nil when none is open).
+    @Published private(set) var status: LiveStatus?
+    private var statusSeen = Date.distantPast
+    private var statusTimer: Timer?
     @Published var message = ""
 
     private let store = HKHealthStore()
@@ -38,6 +51,36 @@ final class WorkoutManager: NSObject, ObservableObject {
     }
     private var readTypes: Set<HKObjectType> {
         [HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned), HKObjectType.workoutType()]
+    }
+
+    private override init() {
+        super.init()
+        if WCSession.isSupported() {
+            WCSession.default.delegate = self
+            WCSession.default.activate()
+        }
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.status != nil, Date().timeIntervalSince(self.statusSeen) > 10 else { return }
+                self.status = nil
+            }
+        }
+    }
+
+    /// A pad workout is open on the iPhone or Mac, so the buttons act on it (and the belt).
+    var padLinked: Bool { status.map { $0.state != "done" } ?? false }
+
+    /// Ask the iPhone for the workout list (and the running workout, if any).
+    func hello() { send(.hello) }
+
+    /// Open this workout on the iPhone, ready to start.
+    func choose(_ w: Workout) { send(.chooseWorkout(name: w.name)) }
+
+    /// Start, pause, resume, skip or end the pad workout on the iPhone or Mac.
+    func command(_ c: LiveCommand) { send(.command(c)) }
+
+    private func takeContext(_ ctx: [String: Any]) {
+        if let d = ctx["library"] as? Data, case let .library(ws)? = try? LiveMessage.decode(d) { library = ws }
     }
 
     func requestAuthorization() async {
@@ -92,11 +135,21 @@ final class WorkoutManager: NSObject, ObservableObject {
     }
 
     func togglePause() {
+        if padLinked {
+            command(status?.state == "running" ? .pause : .resume)  // the pad's state then pauses or resumes ours
+            return
+        }
         guard let s = session else { return }
         if paused { s.resume() } else { s.pause() }
     }
 
+    /// Ends the pad workout too, if one is linked (that pauses the belt and saves it); ours ends when it has.
     func end() {
+        if padLinked { command(.end) }
+        endLocal()
+    }
+
+    private func endLocal() {
         guard let s = session, s.state != .ended, s.state != .stopped else { return }
         send(.watchWorkout(running: false, sessionID: macSessionID))
         s.stopActivity(with: Date())
@@ -144,16 +197,20 @@ final class WorkoutManager: NSObject, ObservableObject {
     }
 
     private func send(_ m: LiveMessage) {
-        guard let s = session, let d = try? m.encoded() else { return }
-        s.sendToRemoteWorkoutSession(data: d) { [weak self] ok, _ in
-            Task { @MainActor in self?.phoneLinked = ok }
+        guard let d = try? m.encoded() else { return }
+        if let s = session {
+            s.sendToRemoteWorkoutSession(data: d) { [weak self] ok, _ in
+                Task { @MainActor in self?.phoneLinked = ok }
+            }
+        } else if WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable {
+            WCSession.default.sendMessageData(d, replyHandler: nil, errorHandler: nil)
         }
     }
 
     private func received(_ data: [Data]) {
         for d in data {
             guard let m = try? LiveMessage.decode(d) else { continue }
-            phoneLinked = true
+            if session != nil { phoneLinked = true }
             switch m {
             case let .workoutStarted(id, name, _):
                 macSessionID = id
@@ -166,7 +223,19 @@ final class WorkoutManager: NSObject, ObservableObject {
                 padSpeedKmh = p.speedKmh
                 addPadDistance(p)
             case let .workoutEnded(id):
-                if id == macSessionID { end() }
+                if id == macSessionID { endLocal() }
+            case let .status(st):
+                status = st
+                statusSeen = Date()
+                if workoutName == nil, running { workoutName = st.workout.name }
+                // Keep our workout's pause state in step with the belt's.
+                if let s = session {
+                    if st.state == "paused", !paused { s.pause() }
+                    if st.state == "running", paused { s.resume() }
+                }
+                if st.state == "done", st.sessionID == macSessionID { endLocal() }
+            case let .library(ws):
+                library = ws
             default:
                 break
             }
@@ -233,5 +302,33 @@ extension WorkoutManager: HKLiveWorkoutBuilderDelegate {
                 self.send(.heartRate(bpm: Int(hr.rounded()), at: Date()))
             }
         }
+    }
+}
+
+extension WorkoutManager: WCSessionDelegate {
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+        let reachable = session.isReachable
+        let ctx = session.receivedApplicationContext
+        Task { @MainActor in
+            self.phoneReachable = reachable
+            self.takeContext(ctx)
+            if reachable { self.hello() }
+        }
+    }
+
+    nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+        let reachable = session.isReachable
+        Task { @MainActor in
+            self.phoneReachable = reachable
+            if reachable { self.hello() }
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext ctx: [String: Any]) {
+        Task { @MainActor in self.takeContext(ctx) }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveMessageData data: Data) {
+        Task { @MainActor in self.received([data]) }
     }
 }

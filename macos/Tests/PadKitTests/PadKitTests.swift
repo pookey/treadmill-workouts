@@ -160,7 +160,12 @@ final class PadKitTests: XCTestCase {
         for m in messages { buf += try LiveLink.frame(m) }
         XCTAssertEqual(LiveLink.unframe(&buf), messages)
         XCTAssertTrue(LiveMessage.workoutEnded(sessionID: id).forWatch)
-        XCTAssertFalse(LiveMessage.status(st).forWatch)
+        XCTAssertTrue(LiveMessage.status(st).forWatch)
+        XCTAssertFalse(LiveMessage.command(.end).forWatch)
+        var b2 = Data()
+        let more: [LiveMessage] = [.hello, .library([w]), .chooseWorkout(name: "30-15s")]
+        for m in more { b2 += try LiveLink.frame(m) }
+        XCTAssertEqual(LiveLink.unframe(&b2), more)
         XCTAssertEqual(w.target(at: 312), 9.0)
     }
 }

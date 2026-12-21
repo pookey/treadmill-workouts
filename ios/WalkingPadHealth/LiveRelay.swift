@@ -2,6 +2,7 @@ import Foundation
 import HealthKit
 import Network
 import PadKit
+import WatchConnectivity
 
 /// This app's live link to the Apple Watch app and the Mac app.
 ///
@@ -10,12 +11,18 @@ import PadKit
 /// When this app runs a workout it talks to both directly; when the Mac runs one, this app relays between
 /// the Mac and the Watch, and shows a mirror of it. Starting a pad workout (here or on the Mac) opens the
 /// Watch app on a matching workout (`startWatchApp`) if it isn't running one.
+///
+/// Outside a Watch workout, WatchConnectivity carries the workout list, the Watch's choice of workout,
+/// and Start/Pause/End from the Watch. During one, the mirrored session carries everything.
 @MainActor
 final class LiveRelay: NSObject, ObservableObject, SessionLink {
     static let shared = LiveRelay()
 
     @Published private(set) var macName: String? { didSet { if macName != oldValue { onPeerChange?() } } }
     @Published private(set) var watchLinked = false
+    private var lastLibrary: [Workout] = []
+    /// The Watch app is open and reachable over WatchConnectivity.
+    @Published private(set) var watchReachable = false
     @Published private(set) var lastHeartRate: Int?
 
     // SessionLink
@@ -54,6 +61,18 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
             Task { @MainActor in self?.adopt(session) }
         }
         browse()
+        if WCSession.isSupported() {
+            WCSession.default.delegate = self
+            WCSession.default.activate()
+        }
+    }
+
+    /// The workout list for the Watch, also left in the application context for when the Watch app opens later.
+    func publishLibrary(_ workouts: [Workout]) {
+        lastLibrary = workouts
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated,
+              let d = try? LiveMessage.library(workouts).encoded() else { return }
+        try? WCSession.default.updateApplicationContext(["library": d])
     }
 
     // MARK: Watch (mirrored workout session)
@@ -69,13 +88,17 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     }
 
     private func sendToWatch(_ m: LiveMessage) {
-        guard let s = mirrored, let data = try? m.encoded() else {
-            // Keep only what's still useful once the Watch shows up.
-            if case .workoutStarted = m { pendingForWatch = [m] }
-            if case .workoutEnded = m { pendingForWatch = [] }
+        guard let data = try? m.encoded() else { return }
+        if let s = mirrored {
+            s.sendToRemoteWorkoutSession(data: data) { _, _ in }
             return
         }
-        s.sendToRemoteWorkoutSession(data: data) { _, _ in }
+        if WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable {
+            WCSession.default.sendMessageData(data, replyHandler: nil, errorHandler: nil)
+        }
+        // Keep only what's still useful once the Watch's workout shows up.
+        if case .workoutStarted = m { pendingForWatch = [m] }
+        if case .workoutEnded = m { pendingForWatch = [] }
     }
 
     /// The Mac started a pad workout: open the Watch app on a matching workout if it isn't running one.
@@ -97,7 +120,10 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
                 watchSeen = Date()
             }
             onMessage?(m)
-            sendToMac(m)
+            switch m {
+            case .hello, .chooseWorkout: break  // for this iPhone only
+            default: sendToMac(m)  // heart rate, Watch state, and commands for a workout the Mac runs
+            }
         }
     }
 
@@ -191,5 +217,28 @@ extension LiveRelay: HKWorkoutSessionDelegate {
         Task { @MainActor in
             if self.mirrored === s { self.mirrored = nil; self.watchLinked = false }
         }
+    }
+}
+
+extension LiveRelay: WCSessionDelegate {
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+        let reachable = session.isReachable
+        Task { @MainActor in
+            self.watchReachable = reachable
+            self.publishLibrary(self.lastLibrary)
+        }
+    }
+
+    nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}
+
+    nonisolated func sessionDidDeactivate(_ session: WCSession) { session.activate() }
+
+    nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
+        let reachable = session.isReachable
+        Task { @MainActor in self.watchReachable = reachable }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
+        Task { @MainActor in self.fromWatch([messageData]) }
     }
 }

@@ -94,12 +94,13 @@ final class WorkoutRunner: ObservableObject {
                    distanceM: distanceM, steps: steps, kcal: kcal, cadence: cadence, heartRate: hr.current)
     }
 
+    /// Also sent before the belt first starts, so the Watch can show the workout and a Start button.
     private func sendStatus(force: Bool = false) {
-        guard activity != nil, force || Date().timeIntervalSince(lastStatusSend) >= 1 else { return }
+        guard force || Date().timeIntervalSince(lastStatusSend) >= 1 else { return }
         lastStatusSend = Date()
         let s = liveStatus
         link.send(.status(s))
-        onStatus?(s)
+        if activity != nil { onStatus?(s) }
     }
 
     /// A button pressed on the other app's mirror screen.
@@ -246,6 +247,7 @@ final class WorkoutRunner: ObservableObject {
         let now = Date()
         let dt = lastTick.map { now.timeIntervalSince($0) } ?? 0
         lastTick = now
+        if state != .running, state != .done { sendStatus() }  // keep the mirror and the Watch up to date
         guard state == .running, !busy else { return }
         if !pad.connected { return }
         if !pad.data.moving {

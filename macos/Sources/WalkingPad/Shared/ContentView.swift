@@ -54,10 +54,11 @@ struct MirrorView: View {
                     if done {
                         Button("Close") { model.dismissRemote() }
                     } else {
-                        Button(status.state == "paused" ? "Resume" : "Pause") {
-                            model.sendCommand(status.state == "paused" ? .resume : .pause)
+                        let waiting = status.state == "paused" || status.state == "ready"
+                        Button(status.state == "ready" ? "Start" : (waiting ? "Resume" : "Pause")) {
+                            model.sendCommand(waiting ? .resume : .pause)
                         }
-                        .tint(status.state == "paused" ? .green : .orange)
+                        .tint(waiting ? .green : .orange)
                         Button(status.isTest ? "Stop Test" : "Skip Step") { model.sendCommand(status.isTest ? .stopTest : .skip) }
                         Button("End & Save") { model.sendCommand(.end) }.tint(.red)
                     }

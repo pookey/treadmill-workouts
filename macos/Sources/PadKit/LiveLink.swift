@@ -31,11 +31,17 @@ public enum LiveMessage: Codable, Equatable, Sendable {
     case command(LiveCommand)
     /// Mac to iPhone: a finished session, for the iPhone to save to Apple Health straight away.
     case healthSession(HealthSession)
+    /// Watch to iPhone: the Watch app opened; please send the workout list (and status, if one is running).
+    case hello
+    /// iPhone to Watch: the workouts to choose from.
+    case library([Workout])
+    /// Watch to iPhone: open this workout (by name) on the iPhone, ready to start.
+    case chooseWorkout(name: String)
 
     /// Messages the Watch understands; the others stay between the iPhone and the Mac.
     public var forWatch: Bool {
         switch self {
-        case .workoutStarted, .pad, .workoutEnded: true
+        case .workoutStarted, .pad, .workoutEnded, .status, .library: true
         default: false
         }
     }
