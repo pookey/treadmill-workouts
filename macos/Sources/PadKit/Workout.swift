@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// One workout step: a steady speed, or a linear ramp from `speedFrom` to `speedTo`.
 public struct Step: Equatable, Hashable, Codable, Sendable {

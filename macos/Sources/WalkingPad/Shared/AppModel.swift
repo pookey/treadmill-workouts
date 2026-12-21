@@ -39,6 +39,8 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(personalThresholdKmh ?? 0, forKey: "personalThresholdKmh"); reload() }
     }
     @Published var latestTest: FitnessTest.Result?
+    /// The training plan built from a fitness test, with what's been done so far.
+    @Published private(set) var plan: TrainingPlan?
     @Published var hrName: String {
         didSet { UserDefaults.standard.set(hrName, forKey: "hrName"); hr.preferredName = hrName }
     }
@@ -48,7 +50,11 @@ final class AppModel: ObservableObject {
     var saveSession: ((HealthSession) async -> String?)?
     /// Called with the workout list whenever it's loaded (the iPhone app hands it to the Watch).
     var onLibrary: (([Workout]) -> Void)? { didSet { onLibrary?(workouts) } }
-    var workouts: [Workout] { library.compactMap(\.workout) }
+    /// The library, with the plan's next session first (so the Watch can start it too).
+    var workouts: [Workout] {
+        let next = plan?.next.flatMap { $0.kind == .retest ? nil : $0.workout }
+        return (next.map { [$0] } ?? []) + library.compactMap(\.workout)
+    }
     /// The iPhone app: a session from the Mac to save to Apple Health.
     var onRemoteSession: ((HealthSession) -> Void)?
     /// The workout running now, here or on the other device (nil when there's none), about once a second.
@@ -75,6 +81,7 @@ final class AppModel: ObservableObject {
         let p = UserDefaults.standard.double(forKey: "personalThresholdKmh")
         personalThresholdKmh = p > 0 ? p : nil
         latestTest = loadTests().first
+        plan = loadPlan()
         hr.preferredName = hrName
         link.onMessage = { [weak self] m in self?.handle(m) }
         link.onPeerChange = { [weak self] in self?.peerChanged() }
@@ -147,6 +154,7 @@ final class AppModel: ObservableObject {
             if runner != nil { back() }
             if runner == nil, let w = workouts.first(where: { $0.name == name }) { choose(w) }
         case let .healthSession(s):
+            recordPlan(s)
             onRemoteSession?(s)
         default:
             break
@@ -212,7 +220,10 @@ final class AppModel: ObservableObject {
     private func makeRunner(_ w: Workout) -> WorkoutRunner {
         dismissRemote()
         let r = WorkoutRunner(workout: w, pad: pad, hr: hr, link: link, outDir: baseDir)
-        r.onSession = { [weak self] s in await self?.saveSession?(s) }
+        r.onSession = { [weak self] s in
+            self?.recordPlan(s)
+            return await self?.saveSession?(s)
+        }
         r.onStatus = { [weak self] s in self?.onLiveStatus?(s) }
         if !pad.connected, peerName != nil { takePad() } else { pad.release(false) }
         pad.lookNow()
@@ -276,6 +287,7 @@ final class AppModel: ObservableObject {
 
     private func saveTest(_ r: FitnessTest.Result) {
         latestTest = r
+        if var p = plan, p.record(test: r) != nil { savePlan(p) }
         try? FileManager.default.createDirectory(at: testsDir, withIntermediateDirectories: true)
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
         try? FitnessTest.encoder.encode(r).write(to: testsDir.appendingPathComponent("\(f.string(from: r.date)).json"))
@@ -293,6 +305,52 @@ final class AppModel: ObservableObject {
         guard let t = r.thresholdKmh else { return }
         personalThresholdKmh = t
         thresholdKmh = t
+    }
+
+    // MARK: - Training plan
+
+    var planURL: URL { baseDir.appendingPathComponent("Training plan.json") }
+
+    private func loadPlan() -> TrainingPlan? {
+        guard let d = try? Data(contentsOf: planURL) else { return nil }
+        return try? TrainingPlan.decoder.decode(TrainingPlan.self, from: d)
+    }
+
+    private func savePlan(_ p: TrainingPlan?) {
+        plan = p
+        if let p {
+            try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+            try? TrainingPlan.encoder.encode(p).write(to: planURL, options: .atomic)
+        } else {
+            try? FileManager.default.removeItem(at: planURL)
+        }
+        onLibrary?(workouts)
+    }
+
+    /// Builds a plan from the latest fitness test. Replaces any plan there was.
+    func createPlan(weeks: Int, sessionsPerWeek: Int, start: Date) throws {
+        guard let t = latestTest else { throw TrainingPlan.PlanError.noThreshold }
+        savePlan(try TrainingPlan(test: t, weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start))
+    }
+
+    func deletePlan() { savePlan(nil) }
+
+    /// A finished plan workout (here, or sent over from the other device) ticks off its session.
+    private func recordPlan(_ s: HealthSession) {
+        guard var p = plan, p.record(s) != nil else { return }
+        savePlan(p)
+    }
+
+    func markPlan(_ id: String, _ outcome: TrainingPlan.Outcome?) {
+        guard var p = plan else { return }
+        if let outcome { p.mark(id, outcome) } else { p.unmark(id) }
+        savePlan(p)
+    }
+
+    /// Opens a plan session, ready to start. The retest is the fitness test itself.
+    func startPlanSession(_ s: TrainingPlan.Session) {
+        guard runner == nil, !localActive else { return }
+        if s.kind == .retest { startFitnessTest(mode: .submaximal) } else { choose(s.workout) }
     }
 
     func back() {
