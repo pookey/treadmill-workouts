@@ -15,9 +15,10 @@ struct DeviceStatus: View {
             } icon: { Circle().fill(pad.connected ? .green : .orange).frame(width: 8, height: 8) }
             Label {
                 Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : "") } ?? "HR: \(hr.status)")
+                    .fixedSize()
             } icon: { Image(systemName: "heart.fill").foregroundStyle(hr.bpm != nil ? .red : .secondary) }
             if let peer {
-                Label("Linked to \(peer)", systemImage: "link")
+                Label("Linked to \(peer)", systemImage: "link").fixedSize()
             }
         }
         .lineLimit(1)

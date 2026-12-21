@@ -96,6 +96,8 @@ final class WorkoutRunner: ObservableObject {
     var kcal: Int { totals?.kcal ?? (activity == nil ? 0 : max(0, pad.data.kcal - kcalAtStart)) }
     /// Frozen at the end, because stopping the pad resets its counters.
     private var totals: (distanceM: Int, steps: Int, kcal: Int)?
+    /// While the End & Save question is open, the workout doesn't move on to the next step.
+    var holdClock = false
     /// The workout has begun (the belt was started at least once) and hasn't finished.
     var active: Bool { activity != nil && state != .done }
 
@@ -278,7 +280,7 @@ final class WorkoutRunner: ObservableObject {
         }
         let before = stepIndex
         let was = clock
-        clock += dt
+        if !holdClock { clock += dt }
         cue(from: was)
         trace.append((clock, pad.data.speedKmh, hr.current))
         let after = stepIndex

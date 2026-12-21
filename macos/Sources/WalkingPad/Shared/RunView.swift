@@ -50,8 +50,12 @@ struct RunView: View {
 
     private var header: some View {
         Group {
-            Text(runner.workout.name).font(.title.bold())
-            Text(stateText + (runner.message.isEmpty ? "" : " · \(runner.message)")).foregroundStyle(.secondary)
+            Text(runner.workout.name).font(.title.bold()).lineLimit(1).layoutPriority(1)
+            HStack(spacing: 6) {
+                if runner.state == .finishing || runner.state == .starting { ProgressView().controlSize(.small) }
+                Text(stateText + (runner.message.isEmpty ? "" : " · \(runner.message)")).foregroundStyle(.secondary)
+                    .lineLimit(compactLayout ? 3 : 1)
+            }
         }
     }
 
@@ -99,6 +103,8 @@ struct RunView: View {
         .confirmationDialog("End the workout and save it?", isPresented: $confirmEnd) {
             Button("End & Save", role: .destructive) { Task { await runner.end() } }
         }
+        // The workout clock waits while you decide (the belt keeps its speed).
+        .onChange(of: confirmEnd) { _, open in runner.holdClock = open }
     }
 
     @ViewBuilder private var stepTile: some View {
@@ -143,8 +149,9 @@ struct RunView: View {
 
     private var targetTile: some View {
                 Tile(title: runner.state == .paused ? "Target km/h · paused" : "Target km/h",
-                     value: runner.target.map { String(format: "%.1f", $0) } ?? "–", big: true,
-                     valueColour: runner.state == .paused ? .secondary : zoneColour)
+                     value: runner.state == .done || runner.state == .finishing ? "–" : (runner.target.map { String(format: "%.1f", $0) } ?? "–"),
+                     big: true,
+                     valueColour: [.paused, .done, .finishing].contains(runner.state) ? .secondary : zoneColour)
     }
 
     private var beltTile: some View {
