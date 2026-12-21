@@ -81,11 +81,26 @@ final class AppModel: ObservableObject {
         peerName = link.peerName
         seedWorkouts()
         reload()
+        startDemoIfAsked()
         // A mirror with no news for a while: the other device went away mid-workout.
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.remote != nil, Date().timeIntervalSince(self.remoteSeen) > 20 else { return }
                 self.remoteGone()
+            }
+        }
+    }
+
+    /// For screenshots and tests, with the simulated pad only: WALKINGPAD_DEMO=<workout name> opens that
+    /// workout at launch; WALKINGPAD_DEMO_START=1 also starts it.
+    private func startDemoIfAsked() {
+        let env = ProcessInfo.processInfo.environment
+        guard pad.simulated, let name = env["WALKINGPAD_DEMO"] else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let w = self.workouts.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) else { return }
+                self.choose(w)
+                if env["WALKINGPAD_DEMO_START"] == "1", let r = self.runner { Task { await r.start() } }
             }
         }
     }
