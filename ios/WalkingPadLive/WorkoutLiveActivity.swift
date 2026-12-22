@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -7,7 +8,7 @@ import WidgetKit
 struct WorkoutLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
-            LockScreenView(attrs: context.attributes, s: context.state, stale: context.isStale)
+            BannerView(attrs: context.attributes, s: context.state, stale: context.isStale)
                 .activityBackgroundTint(Color.black.opacity(0.75))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
@@ -39,6 +40,7 @@ struct WorkoutLiveActivity: Widget {
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             Spacer()
                             WorkoutClock(s: s).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            PauseButton(s: s)
                         }
                         ProgressView(value: s.progress).tint(colour)
                     }
@@ -57,6 +59,71 @@ struct WorkoutLiveActivity: Widget {
             }
             .keylineTint(colour)
         }
+        .ownWatchLayout()
+    }
+}
+
+private extension WidgetConfiguration {
+    /// Our own layout in the Watch's Smart Stack, instead of the Dynamic Island's two compact pieces.
+    func ownWatchLayout() -> some WidgetConfiguration {
+        if #available(iOS 18.0, *) { return supplementalActivityFamilies([.small]) } else { return self }
+    }
+}
+
+/// The Lock Screen's layout, or the small one for the Watch's Smart Stack.
+private struct BannerView: View {
+    let attrs: WorkoutActivityAttributes
+    let s: WorkoutActivityAttributes.ContentState
+    let stale: Bool
+
+    var body: some View {
+        if #available(iOS 18.0, *) {
+            BySize(attrs: attrs, s: s, stale: stale)
+        } else {
+            LockScreenView(attrs: attrs, s: s, stale: stale)
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private struct BySize: View {
+        let attrs: WorkoutActivityAttributes
+        let s: WorkoutActivityAttributes.ContentState
+        let stale: Bool
+        @Environment(\.activityFamily) private var family
+
+        var body: some View {
+            if family == .small { SmartStackView(s: s, stale: stale, device: attrs.device) } else { LockScreenView(attrs: attrs, s: s, stale: stale) }
+        }
+    }
+}
+
+private struct SmartStackView: View {
+    let s: WorkoutActivityAttributes.ContentState
+    let stale: Bool
+    let device: String
+
+    var body: some View {
+        let colour = ActivityZone.colour(s.zone)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title(s)).font(.caption.weight(.semibold)).foregroundStyle(colour).lineLimit(1)
+            HStack(alignment: .firstTextBaseline) {
+                if s.finished {
+                    Text(String(format: "%.2f km", Double(s.distanceM) / 1000)).font(.title3.weight(.semibold))
+                } else {
+                    StepClock(s: s).font(.title3.weight(.semibold).monospacedDigit())
+                    Spacer()
+                    Text(speed(s.targetKmh)).font(.caption)
+                }
+            }
+            HStack {
+                Text(statusLine(s, stale: stale, device: device)).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                HeartRate(bpm: s.heartRate)
+            }
+            .font(.caption2)
+        }
+        .padding(8)
+        .foregroundStyle(.white)
     }
 }
 
@@ -92,12 +159,27 @@ private struct LockScreenView: View {
                     Text(statusLine(s, stale: stale, device: attrs.device)).lineLimit(1)
                     Spacer()
                     if !s.finished { WorkoutClock(s: s).monospacedDigit() }
+                    PauseButton(s: s)
                 }
                 .font(.caption2).foregroundStyle(.secondary)
             }
         }
         .padding(14)
         .foregroundStyle(.white)
+    }
+}
+
+/// Pauses the belt. Resuming is done in the app or on the Watch (see PauseBeltIntent).
+private struct PauseButton: View {
+    let s: WorkoutActivityAttributes.ContentState
+    var body: some View {
+        if s.running {
+            Button(intent: PauseBeltIntent()) {
+                Label("Pause", systemImage: "pause.fill").font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.bordered)
+            .tint(.orange)
+        }
     }
 }
 

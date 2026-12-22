@@ -44,6 +44,11 @@ struct WalkingPadHealthApp: App {
         model.onRemoteSession = { [weak importer] s in Task { await importer?.saveNow(s) } }
         // The running workout, here or on the Mac, on the Lock Screen and in the Dynamic Island.
         model.onLiveStatus = { LiveActivityController.shared.update($0) }
+        // Its Pause button, on the workout wherever it runs.
+        PauseBeltIntent.pause = { [weak model] in
+            guard let model else { return }
+            if let r = model.runner, r.active { await r.perform(.pause) } else if model.remote != nil { model.sendCommand(.pause) }
+        }
         model.onLibrary = { LiveRelay.shared.publishLibrary($0) }
         // Create the controller now so it ends any Live Activity left over from a killed run.
         _ = LiveActivityController.shared
@@ -65,11 +70,25 @@ struct WalkingPadHealthApp: App {
 struct RootView: View {
     @ObservedObject var model: AppModel
     let importer: HealthImporter
+    @ObservedObject private var relay = LiveRelay.shared
 
     var body: some View {
         // A workout takes the whole screen, without the tab bar.
         if WorkoutScreen.showing(model) {
             WorkoutScreen(model: model)
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let note = relay.watchNote {
+                        Button { relay.watchNote = nil } label: {
+                            Label(note, systemImage: "applewatch.slash").font(.footnote).multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .background(.bar)
+                        .accessibilityHint("Hides this message")
+                    }
+                }
         } else {
             TabView {
                 NavigationStack { LibraryView(model: model).navigationTitle("Walking Pad") }

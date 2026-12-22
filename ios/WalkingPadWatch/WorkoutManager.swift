@@ -45,6 +45,14 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var dataSource: HKLiveWorkoutDataSource?
     /// The Mac's session id, once the Mac has told us; saved on the workout so the iPhone importer skips the Mac's copy.
     private var macSessionID: UUID?
+    /// The iPhone opened this workout for a pad workout, so it's never ours to save, even before we hear which one.
+    private var openedByPhone = false
+    private var starting = false
+    /// When we last asked for the session to be mirrored to the iPhone. Nil: not yet, or the link was lost.
+    private var mirrorAsked: Date?
+    /// Data has gone through the mirrored session, so the iPhone really has it. (`phoneLinked` can also be
+    /// WatchConnectivity, which stops when our app isn't in front.)
+    private var mirrored = false
     private var lastPadDistance: (at: Date, m: Double)?
     private var heartbeat: Timer?
 
@@ -119,17 +127,32 @@ final class WorkoutManager: NSObject, ObservableObject {
     // MARK: Start / stop
 
     func start(run: Bool) async {
-        guard session == nil else { return }
-        await requestAuthorization()
+        guard session == nil, !starting else { return }
+        // Left from a pad workout we never joined: this one is ours to save.
+        macSessionID = nil
+        workoutName = nil
+        openedByPhone = false
         let config = HKWorkoutConfiguration()
         config.activityType = run ? .running : .walking
         config.locationType = .indoor
         await start(config)
     }
 
-    /// Also called when the iPhone app opens us for a pad workout the Mac started.
-    func start(_ config: HKWorkoutConfiguration) async {
-        guard session == nil else { return }
+    /// The iPhone app opened us for a pad workout that started there or on the Mac. It asks again when it
+    /// hasn't heard from us.
+    func openedForPad(_ config: HKWorkoutConfiguration) async {
+        guard session == nil else { mirror(); return }
+        guard !starting else { return }
+        openedByPhone = true
+        await start(config)
+        if session == nil { openedByPhone = false } else { WKInterfaceDevice.current().play(.start) }
+    }
+
+    private func start(_ config: HKWorkoutConfiguration) async {
+        guard session == nil, !starting else { return }
+        starting = true
+        defer { starting = false }
+        await requestAuthorization()
         do {
             let s = try HKWorkoutSession(healthStore: store, configuration: config)
             let b = s.associatedWorkoutBuilder()
@@ -137,6 +160,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             source.disableCollection(for: HKQuantityType(.distanceWalkingRunning))  // the pad's distance is used instead
             b.dataSource = source
             dataSource = source
+            if openedByPhone || macSessionID != nil { leaveEnergyToPhone() }
             s.delegate = self
             b.delegate = self
             session = s
@@ -152,11 +176,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             running = true
             message = ""
             startHeartbeat()
-            do {
-                try await s.startMirroringToCompanionDevice()
-            } catch {
-                message = "iPhone not reachable: no heart rate for the Mac."
-            }
+            mirror()
         } catch {
             message = "Couldn't start: \(error.localizedDescription)"
             session = nil
@@ -164,6 +184,27 @@ final class WorkoutManager: NSObject, ObservableObject {
             dataSource = nil
         }
     }
+
+    /// Mirrors our session to the iPhone app, which is how it joins. Tried again with the heartbeat until the
+    /// iPhone answers: since iOS 26 the request can fail without ever returning, above all when it's made
+    /// before the session runs (https://developer.apple.com/forums/thread/804276).
+    private func mirror() {
+        guard let s = session, s.state == .running || s.state == .paused, !mirrored,
+              mirrorAsked.map({ Date().timeIntervalSince($0) > 9 }) ?? true else { return }
+        mirrorAsked = Date()
+        Task {
+            do {
+                try await s.startMirroringToCompanionDevice()
+                if message == Self.notMirrored { message = "" }
+            } catch {
+                guard session === s, !mirrored else { return }
+                mirrorAsked = nil
+                message = Self.notMirrored
+            }
+        }
+    }
+
+    private static let notMirrored = "iPhone not reachable: no heart rate for the iPhone or Mac."
 
     func togglePause() {
         if padLinked {
@@ -191,7 +232,7 @@ final class WorkoutManager: NSObject, ObservableObject {
         heartbeat?.invalidate()
         // Linked to a pad workout: the iPhone saves that one to Apple Health with the pad's speed,
         // distance and steps and the strap's heart rate (or ours, relayed), so don't save a second copy.
-        if macSessionID != nil {
+        if openedByPhone || macSessionID != nil {
             try? await b.endCollection(at: date)
             b.discardWorkout()
             message = "Saved to Apple Health by the iPhone."
@@ -221,6 +262,9 @@ final class WorkoutManager: NSObject, ObservableObject {
         padSpeedKmh = nil
         workoutName = nil
         macSessionID = nil
+        openedByPhone = false
+        mirrorAsked = nil
+        mirrored = false
         phoneLinked = false
     }
 
@@ -231,6 +275,7 @@ final class WorkoutManager: NSObject, ObservableObject {
         heartbeat = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.running else { return }
+                self.mirror()
                 self.send(.watchWorkout(running: true, sessionID: self.macSessionID))
             }
         }
@@ -245,7 +290,7 @@ final class WorkoutManager: NSObject, ObservableObject {
         guard let s = session else { deliverDirect(d, done: done); return }
         s.sendToRemoteWorkoutSession(data: d) { [weak self] ok, _ in
             Task { @MainActor in
-                self?.phoneLinked = ok
+                if self?.session === s { self?.mirrored = ok; self?.phoneLinked = ok }
                 if ok { done(true) } else if case .command = m { self?.deliverDirect(d, done: done) } else { done(false) }
             }
         }
@@ -266,18 +311,19 @@ final class WorkoutManager: NSObject, ObservableObject {
             if session != nil { phoneLinked = true }
             switch m {
             case let .workoutStarted(id, name, _):
-                linkToPadWorkout()
+                leaveEnergyToPhone()
                 macSessionID = id
                 workoutName = name
                 lastPadDistance = nil
-                send(.watchWorkout(running: true, sessionID: id))
+                if running { send(.watchWorkout(running: true, sessionID: id)) }
             case let .pad(p):
-                if macSessionID == nil { linkToPadWorkout(); macSessionID = p.sessionID }
+                if macSessionID == nil { leaveEnergyToPhone(); macSessionID = p.sessionID }
                 guard p.sessionID == macSessionID else { continue }
                 padSpeedKmh = p.speedKmh
                 addPadDistance(p)
             case let .workoutEnded(id):
-                if id == macSessionID { endLocal() }
+                guard id == macSessionID else { continue }
+                if session != nil { endLocal() } else { macSessionID = nil; workoutName = nil }  // we never joined it
             case let .status(st):
                 if let prev = status, prev.sessionID == st.sessionID, st.state == "running" {
                     tap(CuePlanner.cues(for: st.workout, from: prev.clock, to: st.clock))
@@ -316,8 +362,8 @@ final class WorkoutManager: NSObject, ObservableObject {
     /// Linked to a pad workout: the iPhone saves it with the pad's distance and calories, so stop
     /// collecting our own energy (samples the live builder collects stay in Health even when the
     /// workout is discarded, and would count twice). Heart rate is still collected and relayed.
-    private func linkToPadWorkout() {
-        guard macSessionID == nil, let source = dataSource else { return }
+    private func leaveEnergyToPhone() {
+        guard let source = dataSource else { return }
         source.disableCollection(for: HKQuantityType(.activeEnergyBurned))
         source.disableCollection(for: HKQuantityType(.basalEnergyBurned))
     }
@@ -335,6 +381,7 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
         Task { @MainActor in
             self.paused = to == .paused
             switch to {
+            case .running: self.mirror()
             case .stopped: await self.finish(s, at: date)
             case .ended: self.reset()
             default: break
@@ -347,11 +394,19 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
     }
 
     nonisolated func workoutSession(_ s: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]) {
-        Task { @MainActor in self.received(data) }
+        Task { @MainActor in
+            if self.session === s { self.mirrored = true }
+            self.received(data)
+        }
     }
 
     nonisolated func workoutSession(_ s: HKWorkoutSession, didDisconnectFromRemoteDeviceWithError error: Error?) {
-        Task { @MainActor in self.phoneLinked = false }
+        Task { @MainActor in
+            guard self.session === s else { return }
+            self.phoneLinked = false
+            self.mirrorAsked = nil
+            self.mirrored = false
+        }
     }
 }
 

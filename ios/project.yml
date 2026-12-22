@@ -13,8 +13,8 @@ targets:
     type: application
     platform: iOS
     # The workout screens, pad and heart-rate code are shared with the Mac app.
-    # The Live Activity's attributes are shared with the widget extension that draws it.
-    sources: [WalkingPadHealth, ../macos/Sources/WalkingPad/Shared, WalkingPadLive/WorkoutActivityAttributes.swift]
+    # The Live Activity's attributes and Pause button are shared with the widget extension that draws it.
+    sources: [WalkingPadHealth, ../macos/Sources/WalkingPad/Shared, WalkingPadLive/WorkoutActivityAttributes.swift, WalkingPadLive/PauseBeltIntent.swift]
     dependencies:
       - package: PadKit
       - target: WalkingPadWatch
@@ -85,6 +85,8 @@ targets:
         WKApplication: true
         WKCompanionAppBundleIdentifier: io.github.pookey.walkingpad.health
         WKBackgroundModes: [workout-processing]
+        # Tapping the iPhone's Live Activity in the Smart Stack opens this app (watchOS 11.1).
+        WKSupportsLiveActivityLaunchAttributeTypes: [WorkoutActivityAttributes]
         NSHealthShareUsageDescription: Walking Pad reads your heart rate and calories during pad workouts.
         NSHealthUpdateUsageDescription: Walking Pad saves your walking pad workouts to Apple Health.
     settings:

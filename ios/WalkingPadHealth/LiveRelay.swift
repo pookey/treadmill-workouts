@@ -24,6 +24,8 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     /// The Watch app is open and reachable over WatchConnectivity.
     @Published private(set) var watchReachable = false
     @Published private(set) var lastHeartRate: Int?
+    /// Said on the workout screen when the Watch hasn't joined the workout it was opened for.
+    @Published var watchNote: String?
 
     // SessionLink
     let deviceName = "iPhone"
@@ -34,8 +36,7 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     func send(_ m: LiveMessage) {
         sendToMac(m)
         guard m.forWatch else { return }
-        if case let .workoutStarted(_, _, run) = m { startWatchIfNeeded(run: run) }
-        sendToWatch(m)
+        toWatch(m)
     }
 
     private let store = HKHealthStore()
@@ -43,8 +44,9 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     private var browser: NWBrowser?
     private var connection: NWConnection?
     private var buffer = Data()
-    /// Messages for the Watch that arrived before its session was mirrored here.
-    private var pendingForWatch: [LiveMessage] = []
+    /// What to tell the Watch once its session is mirrored here.
+    private var handoff = WatchHandoff()
+    private var opening: Task<Void, Never>?
 
     private override init() {
         super.init()
@@ -73,10 +75,26 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
         mirrored = session
         session.delegate = self
         watchLinked = true
+        watchNote = nil
+        opening?.cancel()
         if connection == nil { browse() }
-        let pending = pendingForWatch
-        pendingForWatch = []
-        pending.forEach(sendToWatch)
+        handoff.joined(at: Date()).forEach(sendToWatch)
+    }
+
+    /// From a pad workout, run here or on the Mac: opens the Watch app when it starts.
+    private func toWatch(_ m: LiveMessage) {
+        switch m {
+        case let .workoutStarted(_, _, run) where mirrored == nil:
+            let canOpen = !watchMissing
+            handoff.workoutStarted(m, opening: canOpen)
+            if canOpen { openWatchApp(run: run) }
+        case .workoutEnded:
+            opening?.cancel()
+            watchNote = nil
+            if mirrored == nil { handoff.workoutEnded(m, at: Date()) }
+        default: break
+        }
+        sendToWatch(m)
     }
 
     private func sendToWatch(_ m: LiveMessage) {
@@ -88,18 +106,37 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
         if WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable {
             WCSession.default.sendMessageData(data, replyHandler: nil, errorHandler: nil)
         }
-        // Keep only what's still useful once the Watch's workout shows up.
-        if case .workoutStarted = m { pendingForWatch = [m] }
-        if case .workoutEnded = m { pendingForWatch = [] }
     }
 
-    /// The Mac started a pad workout: open the Watch app on a matching workout if it isn't running one.
-    private func startWatchIfNeeded(run: Bool) {
-        guard mirrored == nil else { return }
+    /// No Watch is paired with this iPhone, as far as it knows.
+    private var watchMissing: Bool {
+        !WCSession.isSupported() || (WCSession.default.activationState == .activated && !WCSession.default.isPaired)
+    }
+
+    /// A pad workout started: open the Watch app on a matching workout. The Watch can miss it (just put on,
+    /// out of reach for a moment), so ask up to three times, and say so if it still hasn't joined.
+    private func openWatchApp(run: Bool) {
+        opening?.cancel()
+        watchNote = nil
+        opening = Task { [weak self] in
+            for _ in 0..<3 {
+                self?.askWatchToOpen(run: run)
+                try? await Task.sleep(for: .seconds(8))
+                guard !Task.isCancelled, self?.mirrored == nil else { return }
+            }
+            self?.watchNote = "Your Apple Watch hasn't joined. If you're wearing it, open Walking Pad on it."
+            try? await Task.sleep(for: .seconds(20))
+            if !Task.isCancelled { self?.watchNote = nil }
+        }
+    }
+
+    private func askWatchToOpen(run: Bool) {
         let config = HKWorkoutConfiguration()
         config.activityType = run ? .running : .walking
         config.locationType = .indoor
-        store.startWatchApp(with: config) { _, _ in }
+        store.startWatchApp(with: config) { ok, error in
+            if !ok { NSLog("Watch app didn't open: %@", error?.localizedDescription ?? "no reason given") }
+        }
     }
 
     private func fromWatch(_ data: [Data]) {
@@ -194,8 +231,7 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     private func fromMac(_ m: LiveMessage) {
         onMessage?(m)
         guard m.forWatch else { return }
-        if case let .workoutStarted(_, _, run) = m { startWatchIfNeeded(run: run) }
-        sendToWatch(m)
+        toWatch(m)
     }
 
     private func sendToMac(_ m: LiveMessage) {

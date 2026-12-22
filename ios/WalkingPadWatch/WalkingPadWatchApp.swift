@@ -3,10 +3,11 @@ import PadKit
 import SwiftUI
 import WatchKit
 
-/// Opens a workout when the iPhone app starts us for a pad workout the Mac began (`startWatchApp`).
+/// Opens a workout when the iPhone app starts us for a pad workout begun there or on the Mac
+/// (`startWatchApp`). The app is then in front when you raise your wrist, for as long as the workout runs.
 final class WatchDelegate: NSObject, WKApplicationDelegate {
     func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
-        Task { @MainActor in await WorkoutManager.shared.start(workoutConfiguration) }
+        Task { @MainActor in await WorkoutManager.shared.openedForPad(workoutConfiguration) }
     }
 }
 
