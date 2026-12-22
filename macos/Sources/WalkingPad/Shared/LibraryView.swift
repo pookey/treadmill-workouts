@@ -5,20 +5,38 @@ struct DeviceStatus: View {
     @ObservedObject var pad: PadClient
     @ObservedObject var hr: HeartRateMonitor
     var peer: String? = nil
+    /// What the linked device has connected.
+    var peerHas = AppModel.Holding()
+    /// The device this one is paired with, for when it isn't connected.
+    var paired: String? = nil
+    /// Offered when this device isn't paired yet.
+    var pair: (() -> Void)? = nil
+    private var other: String { compactLayout ? "Mac" : "iPhone" }
 
     var body: some View {
         let stack = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 14))
         stack {
             Label {
-                Text("Pad" + (pad.simulated ? " (simulated)" : "") + ": \(pad.status.rawValue)" + (pad.connected ? String(format: " · %.0f km/h max", pad.maxSpeedKmh) : ""))
-                    .fixedSize()
-            } icon: { Circle().fill(pad.connected ? .green : .orange).frame(width: 8, height: 8) }
+                if !pad.connected, peerHas.pad, let peer {
+                    Text("Pad: connected to \(peer)").fixedSize()
+                } else {
+                    Text("Pad" + (pad.simulated ? " (simulated)" : "") + ": \(pad.status.rawValue)" + (pad.connected ? String(format: " · %.0f km/h max", pad.maxSpeedKmh) : ""))
+                        .fixedSize()
+                }
+            } icon: { Circle().fill(pad.connected ? .green : peerHas.pad ? .blue : .orange).frame(width: 8, height: 8) }
             Label {
-                Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : "") } ?? "HR: \(hr.status)")
+                Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : "") }
+                     ?? (!hr.connected && peerHas.strap ? "HR: connected to \(peer ?? other)" : "HR: \(hr.status)"))
                     .fixedSize()
             } icon: { Image(systemName: "heart.fill").foregroundStyle(hr.bpm != nil ? .red : .secondary) }
             if let peer {
                 Label("Linked to \(peer)", systemImage: "link").fixedSize()
+            } else if let paired {
+                Label("\(paired): not connected", systemImage: "link").fixedSize()
+                    .help("Open Walking Pad on it, on the same network.")
+            } else if let pair {
+                Button(action: pair) { Label("Not linked to your \(other). Pair…", systemImage: "link.badge.plus").fixedSize() }
+                    .buttonStyle(.borderless)
             }
         }
         .lineLimit(1)
@@ -58,14 +76,14 @@ struct NoticeBanner: View {
 struct LibraryView: View {
     @ObservedObject var model: AppModel
     @State private var sheet: Sheet?
-    enum Sheet: String, Identifiable { case test, result, heartRate, freeWalk, plan, planSetup, settings, history; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case test, result, heartRate, freeWalk, plan, planSetup, settings, history, pairing; var id: String { rawValue } }
     private let columns = [GridItem(.adaptive(minimum: compactLayout ? 300 : 260), spacing: 12)]
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if compactLayout {
-                    DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName)
+                    DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName, peerHas: model.peerHas, paired: model.link.pairedName) { sheet = .pairing }
                 } else {
                     HStack(spacing: 14) {
                         Text("Workouts").font(.largeTitle.bold()).lineLimit(1).fixedSize()
@@ -74,11 +92,11 @@ struct LibraryView: View {
                         Button { sheet = .settings } label: { Label("Settings", systemImage: "gearshape") }
                             .keyboardShortcut(",", modifiers: .command)
                     }
-                    DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName)
+                    DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName, peerHas: model.peerHas, paired: model.link.pairedName) { sheet = .pairing }
                 }
                 NoticeBanner(model: model, pad: model.pad)
-                if model.pad.status == .released {
-                    Button { model.takePad() } label: { Label("Pad in use on another device. Use it here", systemImage: "arrow.triangle.2.circlepath") }
+                if model.pad.status == .released || (model.peerHas.pad && !model.pad.connected) {
+                    Button { model.takePad() } label: { Label("Use the pad on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                         .buttonStyle(.bordered)
                 }
                 TodayCard(model: model, showPlan: showing(.plan), showSetup: showing(.planSetup), showTest: showing(.test))
@@ -144,6 +162,7 @@ struct LibraryView: View {
             PlanView(model: model, onClose: { sheet = nil }, onNewPlan: { sheet = .planSetup })
         case .result:
             if let t = model.latestTest { FitnessTestResultView(model: model, result: t) { sheet = nil } }
+        case .pairing: PairingView(link: model.link) { model.link.pairingChanged(); model.objectWillChange.send() }
         case .settings: closable("Settings") { SettingsView(model: model) }.frame(width: 520, height: 640)
         case .history: closable("History") { HistoryView(model: model, history: model.history) }.frame(width: 860, height: 680)
         }

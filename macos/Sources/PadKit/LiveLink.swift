@@ -31,6 +31,9 @@ public enum LiveMessage: Codable, Equatable, Sendable {
     case command(LiveCommand)
     /// Mac to iPhone: a finished session, for the iPhone to save to Apple Health straight away.
     case healthSession(HealthSession)
+    /// App to app: whether this device has the pad and a heart-rate strap connected, so the other one doesn't
+    /// look as if it's searching for them in vain.
+    case holding(pad: Bool, strap: Bool)
     /// App to app: settings, tests, plan, workout files and history (see `Sync`). Only over the paired, encrypted link.
     case sync(SyncPacket)
     /// Watch to iPhone: the Watch app opened; please send the workout list (and status, if one is running).

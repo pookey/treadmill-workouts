@@ -31,6 +31,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var remote: LiveStatus?
     @Published private(set) var remoteTrace: [(t: Double, speed: Double, hr: Int?)] = []
     @Published private(set) var peerName: String?
+    /// What the other device has connected.
+    struct Holding: Equatable { var pad = false, strap = false }
+    @Published private(set) var peerHas = Holding()
+    private var holding = Holding()
+    private var holdingWatch: AnyCancellable?
     /// Your threshold speed as you entered it; used when there's no fitness test, or you'd rather use your own.
     @Published var manualThresholdKmh: Double {
         didSet { UserDefaults.standard.set(manualThresholdKmh, forKey: "manualThresholdKmh"); reload() }
@@ -120,6 +125,15 @@ final class AppModel: ObservableObject {
             .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.stampSettings() } }
         peerName = link.peerName
+        holdingWatch = pad.$status.combineLatest(hr.$status)
+            .map { Holding(pad: $0 == .connected, strap: $1 == "connected") }
+            .removeDuplicates()
+            .sink { [weak self] h in
+                MainActor.assumeIsolated {
+                    self?.holding = h
+                    self?.link.send(.holding(pad: h.pad, strap: h.strap))
+                }
+            }
         seedWorkouts()
         reload()
         recoverRecording()
@@ -199,6 +213,8 @@ final class AppModel: ObservableObject {
             onRemoteSession?(s)
         case let .sync(p):
             takeSync(p)
+        case let .holding(pad, strap):
+            peerHas = Holding(pad: pad, strap: strap)
         default:
             break
         }
@@ -207,7 +223,12 @@ final class AppModel: ObservableObject {
     private func peerChanged() {
         peerName = link.peerName
         if peerName == nil, remote != nil { remoteGone() }
-        if peerName != nil { sendSync() }
+        if peerName != nil {
+            link.send(.holding(pad: holding.pad, strap: holding.strap))
+            sendSync()
+        } else {
+            peerHas = Holding()
+        }
     }
 
     /// The other device's workout finished or it went away: show it no more, and look for the pad again.

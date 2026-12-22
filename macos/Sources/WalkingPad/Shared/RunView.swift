@@ -130,7 +130,7 @@ struct RunScreen: View {
                 }
             }
             if let runner, state == .ready || !runner.pad.connected {
-                DeviceStatus(pad: runner.pad, hr: model.hr, peer: model.peerName)
+                DeviceStatus(pad: runner.pad, hr: model.hr, peer: model.peerName, peerHas: model.peerHas)
             }
             if !stateText.isEmpty {
                 HStack(spacing: 6) {
@@ -155,6 +155,7 @@ struct RunScreen: View {
     private var stateText: String {
         if state == .ready, let runner, !runner.pad.connected {
             return runner.pad.status == .released ? "The pad is in use on another device."
+                : model.peerHas.pad ? "Asking \(model.peerName ?? "the other device") to let go of the pad…"
                 : "Looking for the pad. If it doesn't show up, wake it with its remote" + (model.link.pairedName == nil ? ", and check that Walking Pad isn't open on your \(compactLayout ? "Mac" : "iPhone")." : ".")
         }
         if !status.message.isEmpty { return status.message }
