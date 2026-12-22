@@ -141,6 +141,11 @@ struct RunScreen: View {
                 .font(state == .paused || state == .error ? .headline : .callout)
                 .foregroundStyle(state == .paused || state == .error ? Color.orange : .secondary)
             }
+            if let test = runner?.test, [.ready, .starting, .running, .paused].contains(state) {
+                Label(test.ending, systemImage: test.mode == .maximal ? "flag.checkered" : "heart.fill")
+                    .font(.callout.bold()).foregroundStyle(test.mode.colour)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let runner, !runner.pad.connected, model.peerName != nil, !runner.active {
                 Button { model.takePad() } label: { Label("Use the pad on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                     .buttonStyle(.bordered)

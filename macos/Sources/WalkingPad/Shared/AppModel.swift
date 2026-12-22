@@ -365,6 +365,7 @@ final class AppModel: ObservableObject {
 
     func startFitnessTest(mode: FitnessTest.Mode) {
         var w = FitnessTest.protocolWorkout(maxKmh: pad.topSpeedKmh)
+        w.name = "Fitness test (\(mode == .maximal ? "full" : "gentle"))"
         w.thresholdKmh = thresholdKnown ? thresholdKmh : nil
         let r = makeRunner(w)
         r.test = .init(mode: mode, age: age, restingHR: restingHR > 0 ? restingHR : nil, knownMaxHR: knownMax)

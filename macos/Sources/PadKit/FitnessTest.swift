@@ -13,7 +13,9 @@ public enum FitnessTest {
     public enum Mode: String, Codable, CaseIterable, Identifiable, Sendable {
         case submaximal, maximal
         public var id: String { rawValue }
-        public var title: String { self == .submaximal ? "Submaximal (stops at 85% of max HR)" : "Maximal (until you press Stop)" }
+        public var title: String { self == .submaximal ? "Gentle test" : "Full test" }
+        /// The name sports science uses.
+        public var technicalName: String { self == .submaximal ? "Submaximal" : "Maximal" }
     }
 
     public static let warmupSeconds = 180
@@ -27,6 +29,8 @@ public enum FitnessTest {
     public static let stepKmh = 0.5
     public static let cooldownSeconds = 120
     public static let submaxStopFraction = 0.85
+    /// The heart rate that ends a submaximal test.
+    public static func stopHeartRate(maxHR: Double) -> Int { Int((submaxStopFraction * maxHR - 1e-6).rounded(.up)) }
     /// After the ramp, the top speed is held until you press Stop Test, for at most this long.
     public static let holdSeconds = 30 * 60
     public static let holdLabel = "Hold top speed"

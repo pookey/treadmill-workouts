@@ -1,78 +1,255 @@
 import PadKit
 import SwiftUI
 
-/// Set-up sheet for the fitness test.
+extension FitnessTest.Mode {
+    var colour: Color { self == .maximal ? .orange : Color(red: 0.35, green: 0.68, blue: 1) }
+}
+
+/// Set-up sheet for the fitness test. The two tests run the same speeds and differ in what ends them, so
+/// that's what the cards show. Neither is picked for you: it's easy to miss that
+/// the wrong one is on until it stops you early.
 struct FitnessTestSetup: View {
     @ObservedObject var model: AppModel
     @Binding var isPresented: Bool
-    @State private var mode: FitnessTest.Mode = .submaximal
+    @State private var mode: FitnessTest.Mode?
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var ageValid: Bool { (10...100).contains(model.age) }
+
+    /// The heart rate that ends the gentle test, once there's a max to work it out from.
+    private var stopBpm: Int? {
+        if let k = model.knownMax { return FitnessTest.stopHeartRate(maxHR: Double(k)) }
+        return ageValid ? FitnessTest.stopHeartRate(maxHR: FitnessTest.predictedMaxHR(age: model.age)) : nil
+    }
 
     var body: some View {
         #if os(iOS)
-        ScrollView { sheet }
+        VStack(spacing: 0) {
+            ScrollView { sheet.padding(20) }
+            buttons.padding(.horizontal, 20).padding(.vertical, 12).background(.bar)
+        }
         #else
-        sheet
+        VStack(spacing: 18) { sheet; buttons }.padding(24).frame(width: 580)
         #endif
     }
 
     private var sheet: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Fitness test").font(.title.bold())
-            Text("3 minutes' easy walking, then the speed rises 0.5 km/h a minute from 5 to 7 km/h, then 0.5 km/h every 2 minutes from 7.5 to 12 km/h (about 28 minutes in all). Then the belt stays at 12 km/h until you press Stop Test, so there's no time limit on reaching your max. A 2-minute cool-down follows. Wear your heart-rate strap. Lift the handle so the pad can go above 6 km/h.")
-                .fixedSize(horizontal: false, vertical: true)
-            Picker("Mode", selection: $mode) {
-                ForEach(FitnessTest.Mode.allCases) { Text($0.title).tag($0) }
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Fitness test").font(.title.bold())
+                Text("The belt gets faster in steps. Choose when it stops.").foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            #if os(macOS)
-            .pickerStyle(.radioGroup)
-            #else
-            .pickerStyle(.segmented)
-            #endif
-            Text(mode == .submaximal
-                 ? (model.knownMax.map { "Stops the ramp automatically once your heart rate reaches 85% of the max heart rate you entered (\(Int((0.85 * Double($0)).rounded())) bpm)." }
-                    ?? "Stops the ramp automatically once your heart rate reaches 85% of your predicted maximum. Max heart rate comes from your age, unless you enter it below.")
-                 : "Keep going, through the ramp and at 12 km/h after it, until you can't hold the pace, then press Stop Test. Your peak counts as your max only if your heart rate had levelled off. Only do this if you're used to hard exercise.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 8) {
-                LabeledContent("Age") {
-                    TextField("years", value: Binding(get: { model.age > 0 ? model.age : nil }, set: { model.age = $0 ?? 0 }),
-                          format: .number).frame(width: 80)
-                }
-                LabeledContent("Resting heart rate (optional)") {
-                    TextField("bpm", value: $model.restingHR, format: .number).frame(width: 80)
-                }
-                KnownMaxHRField(model: model)
+            let cards = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+            cards {
+                card(.maximal, ends: "You stop it", detail: "Keeps going until you press Stop Test. Only if you're used to hard exercise.")
+                card(.submaximal, ends: stopBpm.map { "Stops at \($0) bpm" } ?? "Stops at 85%",
+                     detail: "Ends by itself at 85% of your max heart rate, with plenty left in the tank.")
             }
-            .textFieldStyle(.roundedBorder)
-            #if os(iOS)
-            .keyboardType(.numberPad)
-            #endif
-            let buttonsRow = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
-            buttonsRow {
-                if !model.hr.connected, model.hr.current == nil { Label("No heart-rate strap connected", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-                if model.pad.limited { Label("Handle is down (max 6 km/h)", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-                if !compactLayout { Spacer() }
-                Button("Cancel") { isPresented = false }
-                Button("Begin") {
-                    isPresented = false
-                    model.startFitnessTest(mode: mode)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(model.age < 10 || model.age > 100)
-            }
-            if model.age < 10 || model.age > 100 {
-                Text("Enter your age to begin: it sets your predicted maximum heart rate.")
-                    .font(.callout).foregroundStyle(.orange)
-            }
+            .fixedSize(horizontal: false, vertical: true)
+            TestReadiness(pad: model.pad, hr: model.hr)
+            details
             Text("Stop at once if you feel dizzy, faint, have chest pain or unusual shortness of breath. The remote's pause always works. This is an estimate, not a medical test.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(24)
-        #if os(macOS)
-        .frame(width: 520)
-        #else
-        .frame(maxHeight: .infinity, alignment: .top)
-        #endif
+    }
+
+    private func card(_ m: FitnessTest.Mode, ends: String, detail: String) -> some View {
+        let picked = mode == m
+        return Button { mode = m } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(m.title).font(.headline)
+                    Spacer(minLength: 4)
+                    Image(systemName: picked ? "checkmark.circle.fill" : "circle").font(.title3)
+                        .foregroundStyle(picked ? m.colour : .secondary)
+                }
+                TestShape(mode: m, topKmh: model.pad.topSpeedKmh).frame(height: 96)
+                Label(ends, systemImage: m == .maximal ? "flag.checkered" : "heart.fill")
+                    .font(.subheadline.bold()).foregroundStyle(m.colour).lineLimit(1).minimumScaleFactor(0.7)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Text(m.technicalName).font(.caption2).foregroundStyle(.secondary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 16).fill(picked ? m.colour.opacity(0.16) : Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(picked ? m.colour : .white.opacity(0.12), lineWidth: picked ? 2.5 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var age: Binding<Int?> { Binding(get: { model.age > 0 ? model.age : nil }, set: { model.age = $0 ?? 0 }) }
+    private var resting: Binding<Int?> { Binding(get: { model.restingHR > 0 ? model.restingHR : nil }, set: { model.restingHR = $0 ?? 0 }) }
+
+    #if os(iOS)
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LabeledContent("Age") { TextField("years", value: age, format: .number).frame(width: 80) }
+            LabeledContent("Resting heart rate (optional)") { TextField("bpm", value: resting, format: .number).frame(width: 80) }
+            KnownMaxHRField(model: model)
+        }
+        .textFieldStyle(.roundedBorder)
+        .keyboardType(.numberPad)
+    }
+    #else
+    /// Side by side, so the sheet fits the smallest window.
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 12) {
+                field("Age", "years", age)
+                field("Resting heart rate (optional)", "bpm", resting)
+                field("Max heart rate, if you know it", "bpm", KnownMaxHRField.value(model))
+            }
+            Text(KnownMaxHRField.explanation(model)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+
+    private func field(_ title: String, _ prompt: String, _ value: Binding<Int?>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.callout).lineLimit(1).minimumScaleFactor(0.8)
+            TextField(prompt, value: value, format: .number).accessibilityLabel(title)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    #endif
+
+    private var buttons: some View {
+        VStack(spacing: 8) {
+            if mode == nil || !ageValid {
+                Text(mode == nil ? "Choose a test to start" : "Enter your age to start: it sets your predicted max heart rate")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            HStack(spacing: 12) {
+                Button { isPresented = false } label: { Label("Back", systemImage: "chevron.left") }
+                    .buttonStyle(PillButtonStyle(colour: PillButtonStyle.red))
+                    .keyboardShortcut(.cancelAction)
+                Button {
+                    guard let mode else { return }
+                    isPresented = false
+                    model.startFitnessTest(mode: mode)
+                } label: { Label("Start", systemImage: "play.fill") }
+                    .buttonStyle(PillButtonStyle(colour: PillButtonStyle.green))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(mode == nil || !ageValid)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+    }
+}
+
+/// A wide pill with a drop shadow. The colours are dark enough for white text.
+struct PillButtonStyle: ButtonStyle {
+    static let red = Color(red: 0.80, green: 0.16, blue: 0.18)
+    static let green = Color(red: 0.08, green: 0.52, blue: 0.24)
+    let colour: Color
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.7)
+            .foregroundStyle(.white.opacity(enabled ? 1 : 0.55))
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: compactLayout ? 52 : 40)
+            .background(Capsule().fill(enabled ? colour : Color.white.opacity(0.12))
+                .shadow(color: .black.opacity(enabled ? 0.45 : 0), radius: 6, y: 3))
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.75 : 1)
+    }
+}
+
+/// The strap and the handle: what the test needs before it can run.
+private struct TestReadiness: View {
+    @ObservedObject var pad: PadClient
+    @ObservedObject var hr: HeartRateMonitor
+
+    var body: some View {
+        let hasHR = hr.connected || hr.current != nil
+        VStack(alignment: .leading, spacing: 8) {
+            line(hasHR, "heart.fill", hasHR ? hr.current.map { "Heart rate: \($0) bpm" } ?? "Heart-rate strap connected"
+                 : "No heart rate yet. Put on your strap, or your Watch.")
+            line(pad.connected && !pad.limited, "arrow.up.to.line", !pad.connected ? "Lift the pad's handle, so it can go above 6 km/h."
+                 : pad.limited ? String(format: "The handle is down (max %.0f km/h). Lift it.", pad.maxSpeedKmh) : "Handle is up")
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+    }
+
+    private func line(_ ok: Bool, _ symbol: String, _ text: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol).frame(width: 22)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if ok { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+        }
+        .font(.callout)
+        .foregroundStyle(ok ? Color.primary : .orange)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A sketch of a test: the belt's speed as steps, and a heart rate climbing to what ends it. The gentle test
+/// leaves the steps it never reaches as outlines. The heart rate is an example, not a prediction.
+private struct TestShape: View {
+    let mode: FitnessTest.Mode
+    let topKmh: Double
+
+    var body: some View {
+        Canvas { ctx, size in
+            // The hold at top speed can last half an hour: a short stretch of it is enough here.
+            let steps = FitnessTest.protocolWorkout(maxKmh: topKmh).steps.map { s in
+                (kmh: s.speedFrom, seconds: s.label == FitnessTest.holdLabel ? 240.0 : Double(s.duration), cool: s.label == "Cool down")
+            }
+            let total = steps.reduce(0) { $0 + $1.seconds }
+            let hard = total - (steps.last?.seconds ?? 0)
+            let warm = Double(FitnessTest.warmupSeconds)
+            let limit = FitnessTest.submaxStopFraction
+            // Heart rate as a fraction of max: half at the start, all of it at the end of the hold.
+            func heart(_ t: Double) -> Double { t < warm ? 0.5 + 0.08 * t / warm : 0.58 + 0.42 * (t - warm) / (hard - warm) }
+            let end = mode == .maximal ? hard : warm + (limit - 0.58) / 0.42 * (hard - warm)
+
+            let floor = size.height - 1
+            func x(_ t: Double) -> CGFloat { CGFloat(t / total) * size.width }
+            func speedY(_ v: Double) -> CGFloat { floor - CGFloat(v / max(topKmh, 1)) * size.height * 0.62 }
+            func heartY(_ f: Double) -> CGFloat { floor - CGFloat((f - 0.4) / 0.6) * (size.height - 14) }
+
+            var t0 = 0.0
+            for s in steps where !s.cool {
+                let bar = CGRect(x: x(t0) + 0.5, y: speedY(s.kmh), width: x(t0 + s.seconds) - x(t0) - 1, height: floor - speedY(s.kmh))
+                let shape = Path(roundedRect: bar, cornerRadius: 1.5)
+                ctx.stroke(shape, with: .color(.white.opacity(0.16)), lineWidth: 0.8)
+                var done = ctx
+                done.clip(to: Path(CGRect(x: 0, y: 0, width: x(end), height: size.height)))
+                done.fill(shape, with: .color(mode.colour.opacity(0.55)))
+                t0 += s.seconds
+            }
+
+            // Where it ends.
+            let stop = CGPoint(x: x(end), y: heartY(heart(end)))
+            if mode == .submaximal {
+                var line = Path(); line.move(to: CGPoint(x: 0, y: stop.y)); line.addLine(to: CGPoint(x: size.width, y: stop.y))
+                ctx.stroke(line, with: .color(.white.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                ctx.draw(Text("85%").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white.opacity(0.8)), at: CGPoint(x: 1, y: stop.y - 7), anchor: .leading)
+            }
+            var pulse = Path()
+            pulse.move(to: CGPoint(x: 0, y: heartY(heart(0))))
+            for t in stride(from: 0.0, to: end, by: 20) { pulse.addLine(to: CGPoint(x: x(t), y: heartY(heart(t)))) }
+            pulse.addLine(to: stop)
+            ctx.stroke(pulse, with: .color(Zones.heartRed), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+
+            var drop = Path(); drop.move(to: stop); drop.addLine(to: CGPoint(x: stop.x, y: floor))
+            ctx.stroke(drop, with: .color(.white), lineWidth: 1.5)
+            let r: CGFloat = 9
+            ctx.fill(Path(ellipseIn: CGRect(x: stop.x - r, y: stop.y - r, width: 2 * r, height: 2 * r)), with: .color(.white))
+            ctx.draw(Text(Image(systemName: mode == .maximal ? "hand.raised.fill" : "stop.fill")).font(.system(size: 10, weight: .bold)).foregroundStyle(.black), at: stop)
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -80,20 +257,27 @@ struct FitnessTestSetup: View {
 struct KnownMaxHRField: View {
     @ObservedObject var model: AppModel
 
+    static func value(_ model: AppModel) -> Binding<Int?> {
+        Binding(get: { model.knownMaxHR > 0 ? model.knownMaxHR : nil }, set: { model.knownMaxHR = $0 ?? 0 })
+    }
+
+    static func explanation(_ model: AppModel) -> String {
+        model.knownMax != nil
+            ? "Used instead of the test peak and the age formula, for VO2max and every zone. Clear it to go back."
+            : "From a race or a hard effort. It's more accurate than the age formula, and the test on this pad may not get you to your maximum."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             LabeledContent("Max heart rate, if you know it") {
-                TextField("bpm", value: Binding(get: { model.knownMaxHR > 0 ? model.knownMaxHR : nil },
-                                                set: { model.knownMaxHR = $0 ?? 0 }), format: .number)
+                TextField("bpm", value: Self.value(model), format: .number)
                     .frame(width: 80)
                     .textFieldStyle(.roundedBorder)
                     #if os(iOS)
                     .keyboardType(.numberPad)
                     #endif
             }
-            Text(model.knownMax != nil
-                 ? "Used instead of the test peak and the age formula, for VO2max and every zone. Clear it to go back."
-                 : "From a race or a hard effort. It's more accurate than the age formula, and the test on this pad may not get you to your maximum.")
+            Text(Self.explanation(model))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -131,6 +315,8 @@ struct FitnessTestResultView: View {
     private var sheet: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Fitness test results").font(.title.bold())
+            Text(result.mode == .maximal ? "Full test, ended by you" : "Gentle test, stops at 85% of your max heart rate")
+                .foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: compactLayout ? 140 : 180), spacing: 14)], spacing: 14) {
                 Tile(title: "VO2max estimate", value: result.vo2max.map { String(format: "%.0f", $0) } ?? "–", size: 48)
                 Tile(title: maxTitle, value: "\(result.maxHR)", size: 48,
