@@ -153,14 +153,14 @@ struct WorkoutDetail: View {
                 }
                 Text(summary.start.formatted(date: .complete, time: .shortened)).foregroundStyle(.secondary)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
-                    Tile(title: "Moving time", value: formatDuration(summary.activeSeconds))
-                    Tile(title: "Distance", value: km(Int(summary.distanceM)))
-                    Tile(title: "Average speed", value: String(format: "%.1f km/h", summary.averageSpeedKmh))
-                    Tile(title: "Steps", value: "\(summary.steps)")
-                    Tile(title: "Energy", value: "\(Int(summary.kcal)) kcal")
+                    Tile(title: "Total Time", value: formatDuration(summary.activeSeconds), valueColour: MetricColour.time)
+                    Tile(title: "Distance", value: km(Int(summary.distanceM)), valueColour: MetricColour.distance)
+                    Tile(title: "Active Energy", value: "\(Int(summary.kcal)) kcal", valueColour: MetricColour.energy)
                     if let a = summary.averageHR, let m = summary.maxHR {
-                        Tile(title: "Heart rate", value: "\(a) avg · \(m) max", valueColour: Zones.heartRed)
+                        Tile(title: "Heart Rate", value: "\(a) avg · \(m) max", valueColour: Zones.heartRed)
                     }
+                    Tile(title: "Steps", value: "\(summary.steps)", valueColour: MetricColour.steps)
+                    Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", summary.averageSpeedKmh))
                 }
                 if let zones = model.hrZones, !summary.secondsAtBpm.isEmpty { ZoneBars(zones: zones, seconds: summary.secondsInZones(zones)) }
                 if let session {

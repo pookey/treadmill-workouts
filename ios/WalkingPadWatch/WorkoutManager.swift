@@ -36,6 +36,12 @@ final class WorkoutManager: NSObject, ObservableObject {
     /// The pad workout as the iPhone or Mac runs it (nil when none is open).
     @Published private(set) var status: LiveStatus?
     private var statusSeen = Date.distantPast
+    /// What the workout just finished came to, until you close it or the next one starts.
+    @Published private(set) var summary: WorkoutResult?
+    /// The pad workout so far, for its summary.
+    private var tally: WorkoutTally?
+    /// The pad workout that has ended: a late update about it mustn't bring its screen back.
+    @Published private var endedID: UUID?
     private var statusTimer: Timer?
     @Published var message = ""
 
@@ -79,7 +85,12 @@ final class WorkoutManager: NSObject, ObservableObject {
     }
 
     /// A pad workout is open on the iPhone or Mac, so the buttons act on it (and the belt).
-    var padLinked: Bool { status.map { $0.state != "done" } ?? false }
+    var padLinked: Bool { status.map { $0.state != "done" && $0.sessionID != endedID } ?? false }
+
+    /// Time recorded so far, without the pauses.
+    func elapsed(at date: Date) -> Double { builder?.elapsedTime(at: date) ?? 0 }
+
+    func closeSummary() { summary = nil }
 
     /// Ask the iPhone for the workout list (and the running workout, if any).
     func hello() { send(.hello) }
@@ -92,9 +103,12 @@ final class WorkoutManager: NSObject, ObservableObject {
     func command(_ c: LiveCommand) {
         commandID += 1
         let id = commandID
+        let ending = c == .end ? status?.sessionID : nil
         commandState = .sending
         deliver(.command(c)) { [weak self] ok in
-            guard let self, id == self.commandID else { return }
+            guard let self else { return }
+            if ok, let ending { self.padEnded(ending) }
+            guard id == self.commandID else { return }
             self.commandState = ok ? .sent : .failed
             WKInterfaceDevice.current().play(ok ? .click : .failure)
             Task {
@@ -151,6 +165,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     private func start(_ config: HKWorkoutConfiguration) async {
         guard session == nil, !starting else { return }
         starting = true
+        summary = nil
         defer { starting = false }
         await requestAuthorization()
         do {
@@ -227,6 +242,15 @@ final class WorkoutManager: NSObject, ObservableObject {
         s.stopActivity(with: Date())
     }
 
+    /// Shows the summary of a pad workout, once the iPhone or Mac has said it's over (or taken our End).
+    private func padEnded(_ id: UUID) {
+        guard let t = tally, t.sessionID == id, endedID != id else { return }
+        endedID = id
+        guard t.movingSeconds >= 1 else { return }
+        summary = WorkoutResult(t)
+        WKInterfaceDevice.current().play(.stop)
+    }
+
     private func finish(_ s: HKWorkoutSession, at date: Date) async {
         guard let b = builder else { return }
         heartbeat?.invalidate()
@@ -235,7 +259,21 @@ final class WorkoutManager: NSObject, ObservableObject {
         if openedByPhone || macSessionID != nil {
             try? await b.endCollection(at: date)
             b.discardWorkout()
-            message = "Saved to Apple Health by the iPhone."
+            s.end()
+            return
+        }
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        var result = WorkoutResult(name: s.workoutConfiguration.activityType == .running ? "Run" : "Walk",
+                                   seconds: b.elapsedTime(at: date))
+        result.kcal = Int(activeKcal.rounded())
+        result.averageHR = b.statistics(for: HKQuantityType(.heartRate))?.averageQuantity().map { Int($0.doubleValue(for: bpm).rounded()) }
+        WKInterfaceDevice.current().play(.stop)
+        // Started by mistake, most likely. The same limit as for pad workouts.
+        if result.seconds < WorkoutRunner.minSessionSeconds {
+            try? await b.endCollection(at: date)
+            b.discardWorkout()
+            result.note = "Under a minute, so not saved."
+            summary = result
             s.end()
             return
         }
@@ -246,10 +284,11 @@ final class WorkoutManager: NSObject, ObservableObject {
             try await b.addMetadata(meta)
             try await b.endCollection(at: date)
             _ = try await b.finishWorkout()
-            message = "Saved to Apple Health."
+            result.note = "Saved to Apple Health."
         } catch {
-            message = "Couldn't save: \(error.localizedDescription)"
+            result.warning = "Couldn't save: \(error.localizedDescription)"
         }
+        summary = result
         s.end()
     }
 
@@ -322,6 +361,7 @@ final class WorkoutManager: NSObject, ObservableObject {
                 padSpeedKmh = p.speedKmh
                 addPadDistance(p)
             case let .workoutEnded(id):
+                padEnded(id)
                 guard id == macSessionID else { continue }
                 if session != nil { endLocal() } else { macSessionID = nil; workoutName = nil }  // we never joined it
             case let .status(st):
@@ -330,6 +370,7 @@ final class WorkoutManager: NSObject, ObservableObject {
                 }
                 status = st
                 statusSeen = Date()
+                follow(st)
                 if workoutName == nil, running { workoutName = st.workout.name }
                 // Keep our workout's pause state in step with the belt's.
                 if let s = session {
@@ -342,6 +383,22 @@ final class WorkoutManager: NSObject, ObservableObject {
             default:
                 break
             }
+        }
+    }
+
+    /// Keeps the figures for the summary.
+    private func follow(_ st: LiveStatus) {
+        if tally?.sessionID == st.sessionID {
+            tally?.add(st, at: Date())
+        } else if st.state != "ready", st.state != "done" {
+            tally = WorkoutTally(st, at: Date())
+        }
+        if st.state == "done" {
+            padEnded(st.sessionID)
+            // The last word on it: the final figures, and whether the belt really stopped.
+            if let t = tally, t.sessionID == st.sessionID, summary?.id == st.sessionID { summary = WorkoutResult(t) }
+        } else if st.sessionID != endedID {
+            summary = nil  // the next one
         }
     }
 
@@ -373,6 +430,38 @@ final class WorkoutManager: NSObject, ObservableObject {
     private func addPadDistance(_ p: LiveMessage.PadSample) {
         guard builder != nil, let started, p.at > started else { return }
         padDistanceM = max(padDistanceM, p.distanceM)
+    }
+}
+
+/// What a finished workout came to.
+struct WorkoutResult: Identifiable {
+    var id = UUID()
+    var name: String
+    var seconds: Double
+    var distanceM: Int?
+    var steps: Int?
+    var kcal: Int?
+    var averageHR: Int?
+    var note = ""
+    /// Something to act on, e.g. the belt may not have stopped.
+    var warning = ""
+
+    init(name: String, seconds: Double) {
+        self.name = name
+        self.seconds = seconds
+    }
+
+    init(_ t: WorkoutTally) {
+        id = t.sessionID
+        name = t.last.workout.name
+        seconds = t.movingSeconds
+        distanceM = t.last.distanceM
+        steps = t.last.steps
+        kcal = t.last.kcal
+        averageHR = t.averageHeartRate
+        note = seconds < WorkoutRunner.minSessionSeconds ? "Under a minute, so it isn't added to Apple Health."
+            : "Your iPhone adds it to Apple Health."
+        if t.last.state == "done" { warning = t.last.message }
     }
 }
 

@@ -29,6 +29,8 @@ final class AppModel: ObservableObject {
     @Published var runner: WorkoutRunner?
     /// A workout running on the other device.
     @Published private(set) var remote: LiveStatus?
+    /// The mirrored workout's time without skipped steps, for its summary.
+    private(set) var remoteTally: WorkoutTally?
     @Published private(set) var remoteTrace: [(t: Double, speed: Double, hr: Int?)] = []
     @Published private(set) var peerName: String?
     /// What the other device has connected.
@@ -191,6 +193,7 @@ final class AppModel: ObservableObject {
             guard !localActive else { return }
             pad.release(true)
             if remote?.sessionID != s.sessionID { remoteTrace = [] }
+            if remoteTally?.sessionID == s.sessionID { remoteTally?.add(s, at: Date()) } else { remoteTally = WorkoutTally(s, at: Date()) }
             if s.state == "running" { remoteTrace.append((s.clock, s.speedKmh, s.heartRate)) }
             remote = s
             remoteSeen = Date()

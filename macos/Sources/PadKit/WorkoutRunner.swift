@@ -625,7 +625,7 @@ public final class WorkoutRunner: ObservableObject {
     public static func journalURL(in dir: URL) -> URL { dir.appendingPathComponent("Workout in progress.jsonl") }
 
     /// Shorter workouts keep their FIT file but don't go to Apple Health or the history.
-    public static let minSessionSeconds = 60.0
+    public nonisolated static let minSessionSeconds = 60.0
 
     /// Writes the FIT file (once). Also used when quitting mid-workout.
     @discardableResult
