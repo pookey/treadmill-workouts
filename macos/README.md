@@ -1,6 +1,6 @@
 # Walking Pad for macOS
 
-A native SwiftUI app for the KingSmith R3. It runs interval workouts with automatic speed control, shows the workout's profile and your position in it, reads a Bluetooth heart-rate strap (e.g. Polar H10), and saves every session. The iPhone app ([../ios](../ios/README.md)) shares its code.
+A native SwiftUI app for the KingSmith R3 and other FTMS treadmills. It runs interval workouts with automatic speed control, shows the workout's profile and your position in it, reads a Bluetooth heart-rate strap (e.g. Polar H10), and saves every session. The iPhone app ([../ios](../ios/README.md)) shares its code.
 
 ```bash
 ./build-app.sh install     # builds and copies "Walking Pad.app" to ~/Applications
