@@ -88,7 +88,7 @@ Save it as a `.txt` file in `~/Documents/Walking pad/Workouts/` on the Mac. A li
 
 `cd macos && swift test` runs the tests, on a Mac or on Linux, without a treadmill.
 
-The apps began in [kingsmith-r3](https://github.com/pookey/kingsmith-r3), which has the Python library and command line tool for the R3. Pull request numbers in the older commits refer to that repository.
+The apps began in a separate repository with a Python library for the R3. That one is private, so the pull request numbers in the older commits, such as `kingsmith-r3#19`, lead nowhere.
 
 ## License
 
