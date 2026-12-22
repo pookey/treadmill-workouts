@@ -1,3 +1,4 @@
+import HealthKitUI  // shouldHandleActiveWorkoutRecovery
 import PadKit
 import SwiftUI
 import UIKit
@@ -9,6 +10,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = LiveRelay.shared
         return true
+    }
+
+    /// iOS opened the app again because it crashed during a workout of its own (see `PhoneWorkoutSession`):
+    /// the belt may still be running with nobody in charge.
+    func application(_ application: UIApplication, configurationForConnecting scene: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if #available(iOS 26.0, *), options.shouldHandleActiveWorkoutRecovery {
+            Task { @MainActor in
+                Self.model?.stopBeltAfterCrash()
+                await PhoneWorkoutSession.shared.endRecovered()
+            }
+        }
+        return UISceneConfiguration(name: nil, sessionRole: scene.role)
     }
 
     /// iOS is closing the app: save the recording, and use the few seconds it allows to stop the belt.

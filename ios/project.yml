@@ -34,7 +34,8 @@ targets:
         NSHealthUpdateUsageDescription: Walking Pad saves your walking pad sessions to Apple Health as workouts, with distance, calories and heart rate.
         NSLocalNetworkUsageDescription: Walking Pad links up with the Mac app on your network, so either can run a workout and the other shows it, with your Apple Watch heart rate.
         NSBluetoothAlwaysUsageDescription: Walking Pad connects to your walking pad to set its speed, and to your heart-rate strap.
-        UIBackgroundModes: [bluetooth-central, audio]  # audio: workout cues while the screen is locked
+        # audio: workout cues while the screen is locked. workout-processing: a workout without the Watch.
+        UIBackgroundModes: [bluetooth-central, audio, workout-processing]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSBonjourServices: [_walkingpad2._tcp, _walkingpadpair._tcp]

@@ -2,6 +2,7 @@ import Foundation
 import HealthKit
 import Network
 import PadKit
+import UIKit
 import WatchConnectivity
 
 /// This app's live link to the Apple Watch app and the Mac app.
@@ -36,6 +37,12 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     func send(_ m: LiveMessage) {
         sendToMac(m)
         guard m.forWatch else { return }
+        switch m {
+        case .workoutStarted: runsHere = true
+        case .workoutEnded: runsHere = false; PhoneWorkoutSession.shared.end()
+        case let .status(s): PhoneWorkoutSession.shared.follow(s.state)
+        default: break
+        }
         toWatch(m)
     }
 
@@ -47,6 +54,8 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     /// What to tell the Watch once its session is mirrored here.
     private var handoff = WatchHandoff()
     private var opening: Task<Void, Never>?
+    /// The workout under way is this iPhone's own, not the Mac's.
+    private var runsHere = false
 
     private override init() {
         super.init()
@@ -77,8 +86,15 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
         watchLinked = true
         watchNote = nil
         opening?.cancel()
+        PhoneWorkoutSession.shared.end()  // the Watch's takes over
         if connection == nil { browse() }
         handoff.joined(at: Date()).forEach(sendToWatch)
+        // After a crash mid-workout the Watch keeps asking to mirror its session, which opens this app again.
+        if let model = AppDelegate.model, !model.localActive, let id = model.cutShort {
+            model.cutShort = nil
+            sendToWatch(.workoutEnded(sessionID: id))
+            if UIApplication.shared.applicationState == .background { model.stopBeltAfterCrash() }  // in front, you decide
+        }
     }
 
     /// From a pad workout, run here or on the Mac: opens the Watch app when it starts.
@@ -87,7 +103,7 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
         case let .workoutStarted(_, _, run) where mirrored == nil:
             let canOpen = !watchMissing
             handoff.workoutStarted(m, opening: canOpen)
-            if canOpen { openWatchApp(run: run) }
+            if canOpen { openWatchApp(run: run) } else if runsHere { PhoneWorkoutSession.shared.start(run: run) }
         case .workoutEnded:
             opening?.cancel()
             watchNote = nil
@@ -124,6 +140,7 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
                 try? await Task.sleep(for: .seconds(8))
                 guard !Task.isCancelled, self?.mirrored == nil else { return }
             }
+            if self?.runsHere == true { PhoneWorkoutSession.shared.start(run: run) }
             self?.watchNote = "Your Apple Watch hasn't joined. If you're wearing it, open Walking Pad on it."
             try? await Task.sleep(for: .seconds(20))
             if !Task.isCancelled { self?.watchNote = nil }

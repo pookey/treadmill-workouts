@@ -574,6 +574,9 @@ final class AppModel: ObservableObject {
 
     private var recovered: HealthSession?
 
+    /// The workout a crash cut short in the last few minutes: the belt, and the Watch's workout, may still be going.
+    var cutShort: UUID?
+
     /// The app closed in the middle of a workout (a crash, a flat battery): save what was recorded.
     private func recoverRecording() {
         let url = WorkoutRunner.journalURL(in: baseDir)
@@ -586,6 +589,7 @@ final class AppModel: ObservableObject {
                 recovered = s
                 recordPlan(s)
             }
+            if let last = r.activity.samples.last, Date().timeIntervalSince(last.time) < 600 { cutShort = r.id }
             notice = "The app closed during \(r.name). The \(formatDuration(r.activity.timerSeconds ?? 0)) up to then is saved."
         }
         try? FileManager.default.removeItem(at: url)
@@ -600,6 +604,27 @@ final class AppModel: ObservableObject {
     /// The app is about to be closed: stop the belt and keep the recording.
     func shutdown() async {
         if let r = runner { await r.shutdown() } else if pad.connected, pad.data.moving { try? await pad.pause() }
+    }
+
+    /// The app was opened again after a crash mid-workout: stop the belt as soon as the pad is back, for up to
+    /// two minutes, unless the other device has it or a workout is started here.
+    func stopBeltAfterCrash() {
+        guard !localActive else { return }
+        pad.pauseOnLink = true
+        pad.lookNow()
+        Task {
+            let limit = Date().addingTimeInterval(120)
+            while Date() < limit, !pad.held, !localActive {
+                if pad.connected {
+                    if (try? await pad.pause()) != nil {
+                        notice = (notice.map { $0 + " " } ?? "") + "The belt was stopped."
+                        break
+                    }
+                }
+                try? await Task.sleep(for: .seconds(0.5))
+            }
+            if !localActive { pad.pauseOnLink = false }
+        }
     }
 
     /// The belt is moving with no workout open here (after a crash, or started from the remote).

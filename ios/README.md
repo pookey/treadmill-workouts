@@ -33,6 +33,7 @@ Needs watchOS 10. It lists the workouts and is a remote for the running one: sta
 
 - **It opens by itself.** When a pad workout starts on the iPhone (or on the Mac, with the iPhone app linked), the iPhone opens the Watch app with a tap on your wrist, and it stays in front until the workout ends. The Watch has to be on your wrist and unlocked. If it hasn't joined after about 25 seconds, the iPhone says so.
 - During a pad workout the Watch runs a workout of its own to read your heart rate, which goes to the iPhone (and the Mac). A strap on the iPhone or Mac wins when both are on, and its readings reach whichever of the two runs the workout. The iPhone saves the workout to Health; the Watch's own copy is thrown away, so nothing counts twice.
+- **If the iPhone app crashes** mid-workout, the Watch's workout gets it opened again, and it stops the belt and saves the workout up to then. Without the Watch, the iPhone runs a workout session of its own for the same purpose (iOS 26).
 - **Record only** (Walk or Run on the Watch, without the pad) is a normal Watch workout and is saved by the Watch.
 
 ## Live Activity (Lock Screen and Dynamic Island)
