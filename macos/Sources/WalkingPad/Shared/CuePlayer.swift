@@ -7,7 +7,7 @@ import SwiftUI
 /// step, a higher one as the step starts, and a spoken "Next: …" line. Each can be switched off.
 /// (The Apple Watch taps on its own, from the status it gets; see WorkoutManager.)
 @MainActor
-final class CuePlayer: NSObject {
+final class CuePlayer: NSObject, CueOutput {
     static let shared = CuePlayer()
 
     nonisolated static let beepsKey = "cueBeeps"
@@ -121,22 +121,5 @@ final class CuePlayer: NSObject {
 extension CuePlayer: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
         Task { @MainActor in self.spoke() }
-    }
-}
-
-/// The cue switches, for the workout list's settings row (Mac and iPhone).
-struct CueSettings: View {
-    @AppStorage(CuePlayer.beepsKey) private var beeps = true
-    @AppStorage(CuePlayer.speechKey) private var speech = true
-
-    var body: some View {
-        Menu {
-            Toggle("3-2-1 beeps before each step", isOn: $beeps)
-            Toggle("Spoken \"Next: …\" cues", isOn: $speech)
-        } label: {
-            Label("Cues", systemImage: beeps || speech ? "speaker.wave.2" : "speaker.slash")
-        }
-        .fixedSize()
-        .help("Beeps and spoken cues before each step. The Watch's taps are switched on the Watch.")
     }
 }

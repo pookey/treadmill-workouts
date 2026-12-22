@@ -31,6 +31,8 @@ public enum LiveMessage: Codable, Equatable, Sendable {
     case command(LiveCommand)
     /// Mac to iPhone: a finished session, for the iPhone to save to Apple Health straight away.
     case healthSession(HealthSession)
+    /// App to app: settings, tests, plan, workout files and history (see `Sync`). Only over the paired, encrypted link.
+    case sync(SyncPacket)
     /// Watch to iPhone: the Watch app opened; please send the workout list (and status, if one is running).
     case hello
     /// iPhone to Watch: the workouts to choose from.
@@ -63,7 +65,7 @@ public enum LiveMessage: Codable, Equatable, Sendable {
     public static func decode(_ data: Data) throws -> LiveMessage { try LiveLink.decoder.decode(LiveMessage.self, from: data) }
 }
 
-public enum LiveCommand: String, Codable, Sendable { case pause, resume, skip, stopTest, end }
+public enum LiveCommand: String, Codable, Sendable { case pause, resume, skip, stopTest, end, faster, slower, repeatStep, coolDown }
 
 /// A running workout, as the controller shows it, for the other app's mirror screen.
 public struct LiveStatus: Codable, Equatable, Sendable {
@@ -81,8 +83,21 @@ public struct LiveStatus: Codable, Equatable, Sendable {
     public var kcal: Int
     public var cadence: Int
     public var heartRate: Int?
+    /// The speed the belt is being asked for now. In heart-rate mode, on a free walk or after a speed
+    /// adjustment it isn't the workout's own. Missing from older versions.
+    public var targetKmh: Double?
+    /// How far the workout's speeds were turned up or down (1.05 = 5% faster); nil when they weren't.
+    public var speedScale: Double?
+    /// Something the walker should act on, e.g. the handle is down.
+    public var warning: String?
+
+    /// What the belt should be doing now.
+    public var target: Double? { targetKmh ?? workout.target(at: clock) }
+
     public init(sessionID: UUID, device: String, workout: Workout, isTest: Bool, state: String, message: String,
-                clock: Double, speedKmh: Double, distanceM: Int, steps: Int, kcal: Int, cadence: Int, heartRate: Int?) {
+                clock: Double, speedKmh: Double, distanceM: Int, steps: Int, kcal: Int, cadence: Int, heartRate: Int?,
+                targetKmh: Double? = nil, speedScale: Double? = nil, warning: String? = nil) {
+        self.targetKmh = targetKmh; self.speedScale = speedScale; self.warning = warning
         self.sessionID = sessionID; self.device = device; self.workout = workout; self.isTest = isTest
         self.state = state; self.message = message; self.clock = clock; self.speedKmh = speedKmh
         self.distanceM = distanceM; self.steps = steps; self.kcal = kcal; self.cadence = cadence; self.heartRate = heartRate
@@ -91,7 +106,10 @@ public struct LiveStatus: Codable, Equatable, Sendable {
 
 public enum LiveLink {
     /// Bonjour service the Mac app advertises and the iPhone app looks for.
-    public static let bonjourType = "_walkingpad._tcp"
+    /// Encrypted with the key the two agreed when they were paired.
+    public static let bonjourType = "_walkingpad2._tcp"
+    /// Advertised by the Mac only while its Pair iPhone window is open.
+    public static let pairingType = "_walkingpadpair._tcp"
 
     static let encoder: JSONEncoder = {
         let e = JSONEncoder()
@@ -120,7 +138,7 @@ public enum LiveLink {
             buffer.removeSubrange(buffer.startIndex...nl)
             if !line.isEmpty, let m = try? LiveMessage.decode(Data(line)) { out.append(m) }
         }
-        if buffer.count > 1 << 20 { buffer.removeAll() }  // never grow without bound on junk
+        if buffer.count > 16 << 20 { buffer.removeAll() }  // never grow without bound on junk
         return out
     }
 }

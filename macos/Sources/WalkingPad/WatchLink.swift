@@ -4,7 +4,8 @@ import PadKit
 
 /// The Mac end of the live link to the iPhone app (and through it the Apple Watch), over the local network.
 ///
-/// Advertises a Bonjour service; the iPhone app connects to it. Carries pad ownership, mirror status and
+/// Advertises a Bonjour service; the paired iPhone app connects to it, encrypted with the key from pairing
+/// (see `Pairing`). Not paired, it doesn't listen at all. Carries pad ownership, mirror status and
 /// commands between the two apps, and the Watch's heart rate and workout state from the Watch.
 @MainActor
 final class WatchLink: ObservableObject, SessionLink {
@@ -26,6 +27,15 @@ final class WatchLink: ObservableObject, SessionLink {
     /// Replayed to a phone that connects mid-workout.
     private var replay: [LiveMessage] = []
 
+    private(set) var pairedName: String?
+
+    func pairingChanged() {
+        listener?.cancel()
+        listener = nil
+        for id in connections.keys { drop(id) }
+        startListening()
+    }
+
     init() {
         startListening()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -34,11 +44,6 @@ final class WatchLink: ObservableObject, SessionLink {
                 if self.watchWorkoutRunning, Date().timeIntervalSince(self.watchSeen) > 15 { self.watchWorkoutRunning = false }
             }
         }
-    }
-
-    /// True if the Watch is recording a workout for this session (so it will be in Health already).
-    func watchRecording(_ sessionID: UUID) -> Bool {
-        watchWorkoutRunning && (watchSessionID == nil || watchSessionID == sessionID)
     }
 
     // MARK: Sending
@@ -57,8 +62,11 @@ final class WatchLink: ObservableObject, SessionLink {
     // MARK: Network
 
     private func startListening() {
+        let pair = PairKey.load()
+        pairedName = pair.map { $0.peer.isEmpty ? "iPhone" : $0.peer }
+        guard let pair else { return }
         do {
-            let params = NWParameters.tcp
+            let params = PairKey.parameters(pair.key)
             params.includePeerToPeer = false
             let l = try NWListener(using: params)
             l.service = NWListener.Service(name: Host.current().localizedName ?? "Walking Pad", type: LiveLink.bonjourType)
@@ -68,10 +76,11 @@ final class WatchLink: ObservableObject, SessionLink {
             l.stateUpdateHandler = { [weak self] state in
                 if case .failed = state {
                     Task { @MainActor in
-                        self?.listener?.cancel()
-                        self?.listener = nil
+                        guard let self, self.listener === l else { return }
+                        l.cancel()
+                        self.listener = nil
                         try? await Task.sleep(for: .seconds(5))
-                        self?.startListening()
+                        if self.listener == nil { self.startListening() }
                     }
                 }
             }

@@ -16,6 +16,11 @@ public enum R3 {
     public static let supplementNotify = "24E2521C-F63B-48ED-85BE-C5330B00FDF7"
     public static let supplementWrite = "24E2521C-F63B-48ED-85BE-C5330D00FDF7"
 
+    /// The full uppercase form of a characteristic's UUID, as `PadTransport` names it.
+    public static func uuid(_ s: String) -> String {
+        s.count == 4 ? "0000\(s.uppercased())-0000-1000-8000-00805F9B34FB" : s.uppercased()
+    }
+
     // Control Point opcodes
     public static let opRequestControl: UInt8 = 0x00
     public static let opSetTargetSpeed: UInt8 = 0x02
@@ -23,6 +28,8 @@ public enum R3 {
     public static let opStopPause: UInt8 = 0x08
     public static let opResponse: UInt8 = 0x80
     public static let resultSuccess: UInt8 = 0x01
+    public static let resultFailed: UInt8 = 0x04
+    public static let resultNoControl: UInt8 = 0x05
 
     public static func cmdRequestControl() -> Data { Data([opRequestControl]) }
     /// Start or resume: the pad counts down 3-2-1, then runs at 1.0 km/h.

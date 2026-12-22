@@ -30,14 +30,6 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     var peerName: String? { macName }
     var onMessage: ((LiveMessage) -> Void)?
     var onPeerChange: (() -> Void)?
-    private var watchWorkoutRunning = false
-    private var watchSessionID: UUID?
-    private var watchSeen = Date.distantPast
-
-    func watchRecording(_ sessionID: UUID) -> Bool {
-        watchWorkoutRunning && Date().timeIntervalSince(watchSeen) < 15 && (watchSessionID == nil || watchSessionID == sessionID)
-    }
-
     /// From this app's own workout: to the Mac (for its mirror) and to the Watch.
     func send(_ m: LiveMessage) {
         sendToMac(m)
@@ -114,11 +106,6 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
         for d in data {
             guard let m = try? LiveMessage.decode(d) else { continue }
             if case let .heartRate(bpm, _) = m { lastHeartRate = bpm }
-            if case let .watchWorkout(running, id) = m {
-                watchWorkoutRunning = running
-                watchSessionID = id
-                watchSeen = Date()
-            }
             onMessage?(m)
             switch m {
             case .hello, .chooseWorkout: break  // for this iPhone only
@@ -129,13 +116,30 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
 
     // MARK: Mac (Bonjour over the local network)
 
+    private(set) var pairedName: String?
+
+    func pairingChanged() {
+        connection?.cancel()
+        connection = nil
+        macName = nil
+        browse()
+    }
+
+    /// Looks for the paired Mac. Not paired, there's nothing to look for.
     private func browse() {
         browser?.cancel()
+        browser = nil
+        let pair = PairKey.load()
+        pairedName = pair.map { $0.peer.isEmpty ? "Mac" : $0.peer }
+        guard let pair else { return }
         let b = NWBrowser(for: .bonjour(type: LiveLink.bonjourType, domain: nil), using: .tcp)
         b.browseResultsChangedHandler = { [weak self] results, _ in
             Task { @MainActor in
-                guard let self, self.connection == nil, let r = results.first else { return }
-                self.connect(r.endpoint)
+                guard let self, self.connection == nil else { return }
+                // The paired Mac by name; with another name, whichever can prove it has the key.
+                let named = results.first { if case let .service(n, _, _, _) = $0.endpoint { n == pair.peer } else { false } }
+                guard let r = named ?? results.randomElement() else { return }
+                self.connect(r.endpoint, key: pair.key)
             }
         }
         b.stateUpdateHandler = { [weak self] state in
@@ -150,8 +154,8 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
         browser = b
     }
 
-    private func connect(_ endpoint: NWEndpoint) {
-        let c = NWConnection(to: endpoint, using: .tcp)
+    private func connect(_ endpoint: NWEndpoint, key: Data) {
+        let c = NWConnection(to: endpoint, using: PairKey.parameters(key))
         connection = c
         buffer = Data()
         c.stateUpdateHandler = { [weak self] state in
@@ -164,7 +168,8 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
                     self.connection = nil
                     self.macName = nil
                     try? await Task.sleep(for: .seconds(3))
-                    self.browse()
+                    if self.connection == nil { self.browse() }
+                case .waiting(.tls): c.cancel()  // not our Mac, or it's been paired again
                 default: break
                 }
             }
@@ -239,6 +244,12 @@ extension LiveRelay: WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data) {
+        Task { @MainActor in self.fromWatch([messageData]) }
+    }
+
+    /// The reply tells the Watch its button press arrived.
+    nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data, replyHandler: @escaping (Data) -> Void) {
+        replyHandler(Data([1]))
         Task { @MainActor in self.fromWatch([messageData]) }
     }
 }

@@ -12,7 +12,7 @@ struct WalkingPadApp: App {
             ContentView(model: model)
                 .frame(minWidth: 900, minHeight: 640)
                 .preferredColorScheme(.dark)
-                .onAppear { delegate.model = model }
+                .onAppear { delegate.model = model; BeltCheck.runIfAsked(model) }
         }
         .windowResizability(.contentMinSize)
     }
@@ -68,11 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model else { return .terminateNow }
         Task { @MainActor in
-            if let r = model.runner {
-                await r.shutdown()
-            } else if model.pad.connected, model.pad.data.moving {
-                try? await model.pad.pause()
-            }
+            await model.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater

@@ -105,7 +105,9 @@ private struct LockScreenView: View {
 private struct StepClock: View {
     let s: WorkoutActivityAttributes.ContentState
     var body: some View {
-        if s.running, s.stepRemaining > 0 {
+        if s.running, let since = s.since {
+            Text(since, style: .timer)  // a free walk counts up
+        } else if s.running, s.stepRemaining > 0 {
             Text(timerInterval: s.stepEnds.addingTimeInterval(-s.stepRemaining)...s.stepEnds, countsDown: true)
         } else {
             Text(clock(s.stepRemaining))
@@ -117,7 +119,9 @@ private struct StepClock: View {
 private struct WorkoutClock: View {
     let s: WorkoutActivityAttributes.ContentState
     var body: some View {
-        if s.running, s.workoutRemaining > 0 {
+        if s.since != nil {
+            Text(String(format: "%.2f km", Double(s.distanceM) / 1000))
+        } else if s.running, s.workoutRemaining > 0 {
             HStack(spacing: 2) {
                 Text(timerInterval: s.workoutEnds.addingTimeInterval(-s.workoutRemaining)...s.workoutEnds, countsDown: true)
                 Text("left")
@@ -140,7 +144,7 @@ private struct HeartRate: View {
 
 private func title(_ s: WorkoutActivityAttributes.ContentState) -> String {
     if s.finished { return "Workout done" }
-    return s.stepNumber <= s.stepCount ? "\(s.stepNumber)/\(s.stepCount) · \(s.stepLabel)" : s.stepLabel
+    return s.stepCount > 1 && s.stepNumber <= s.stepCount ? "\(s.stepNumber)/\(s.stepCount) · \(s.stepLabel)" : s.stepLabel
 }
 
 private func statusLine(_ s: WorkoutActivityAttributes.ContentState, stale: Bool, device: String) -> String {
@@ -154,7 +158,7 @@ private func statusLine(_ s: WorkoutActivityAttributes.ContentState, stale: Bool
     }
     if stale { return "Open Walking Pad to update (running on \(device))" }
     if let n = s.next { return "Next \(n)" }
-    return "Last step · on \(device)"
+    return s.stepCount == 1 ? "On \(device)" : "Last step · on \(device)"
 }
 
 private func speed(_ kmh: Double?) -> String { kmh.map { String(format: "%.1f km/h", $0) } ?? "--" }

@@ -71,7 +71,7 @@ public enum CuePlanner {
     }
 
     /// 30 → "30 seconds", 60 → "1 minute", 90 → "1 minute 30 seconds".
-    static func spokenDuration(_ s: Int) -> String {
+    public static func spokenDuration(_ s: Int) -> String {
         let m = s / 60, sec = s % 60
         func unit(_ n: Int, _ w: String) -> String { "\(n) \(w)\(n == 1 ? "" : "s")" }
         switch (m, sec) {

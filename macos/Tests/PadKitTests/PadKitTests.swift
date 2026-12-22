@@ -2,6 +2,12 @@ import XCTest
 @testable import PadKit
 
 final class PadKitTests: XCTestCase {
+    func testSteadyWalkWithoutThresholdIsNotVeryHard() {
+        XCTAssertEqual(Workout(name: "", steps: [Step(600, 4)]).zoneName(at: 10), "Easy")
+        XCTAssertEqual(Workout(name: "", steps: [Step(600, 6)]).zoneName(at: 10), "Threshold")
+        XCTAssertEqual(Workout(name: "", steps: [Step(600, 5), Step(60, 10)]).zone(10), 6)
+    }
+
     func testTreadmillDataFromRealPad() {
         // flags 0x2484: speed 3.50, distance 0x000102 m, energy 12 kcal (+ per hour/min), elapsed 100 s, steps 0x000203
         let d = Data([0x84, 0x24, 0x5E, 0x01, 0x02, 0x01, 0x00, 0x0C, 0x00, 0xF0, 0x00, 0x04, 0x64, 0x00, 0x03, 0x02, 0x00])

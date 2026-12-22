@@ -10,6 +10,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ = LiveRelay.shared
         return true
     }
+
+    /// iOS is closing the app: save the recording, and use the few seconds it allows to stop the belt.
+    func applicationWillTerminate(_ application: UIApplication) {
+        guard let model = Self.model else { return }
+        var done = false
+        Task { @MainActor in await model.shutdown(); done = true }
+        let limit = Date().addingTimeInterval(4)
+        while !done, Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    }
+
+    @MainActor static weak var model: AppModel?
+
+    func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+        Task { await HealthImporter.shared?.retry() }  // unlocked: Apple Health can be read again
+    }
 }
 
 @main
@@ -22,6 +37,7 @@ struct WalkingPadHealthApp: App {
     init() {
         let importer = HealthImporter()
         let model = AppModel(link: LiveRelay.shared)
+        AppDelegate.model = model
         // Workouts run on this iPhone go straight into Apple Health (unless the Watch recorded them).
         model.saveSession = { [weak importer] s in await importer?.saveNow(s) }
         // Workouts run on the Mac arrive over the local network when this app is open.
@@ -37,69 +53,62 @@ struct WalkingPadHealthApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView {
-                ContentView(model: model)
-                    .tabItem { Label("Workouts", systemImage: "figure.walk") }
-                HealthView(importer: importer)
-                    .tabItem { Label("Health", systemImage: "heart.text.square") }
-            }
+            RootView(model: model, importer: importer)
             .preferredColorScheme(.dark)
             .onChange(of: phase) { _, p in
-                if p == .active { model.reload(); Task { await importer.refresh(); await importer.importNew() } }
+                if p == .active { model.reloadAndShare(); Task { await importer.refresh(); await importer.importNew() } }
             }
         }
     }
 }
 
-/// Sessions the Mac app saved to iCloud Drive, for Apple Health, and the live link status.
-struct HealthView: View {
+struct RootView: View {
+    @ObservedObject var model: AppModel
+    let importer: HealthImporter
+
+    var body: some View {
+        // A workout takes the whole screen, without the tab bar.
+        if WorkoutScreen.showing(model) {
+            WorkoutScreen(model: model)
+        } else {
+            TabView {
+                NavigationStack { LibraryView(model: model).navigationTitle("Walking Pad") }
+                    .tabItem { Label("Workouts", systemImage: "figure.walk") }
+                NavigationStack { HistoryView(model: model, history: model.history).navigationTitle("History") }
+                    .tabItem { Label("History", systemImage: "chart.bar.fill") }
+                NavigationStack {
+                    SettingsView(model: model) { HealthSection(importer: importer) }.navigationTitle("Settings")
+                }
+                .tabItem { Label("Settings", systemImage: "gearshape") }
+            }
+        }
+    }
+}
+
+/// Apple Health, and the links to the Mac and the Watch, in Settings.
+struct HealthSection: View {
     @ObservedObject var importer: HealthImporter
     @ObservedObject private var relay = LiveRelay.shared
     @State private var picking = false
 
+    private var waiting: Int { importer.items.filter { $0.session.map { !importer.imported.contains($0.id) } ?? false }.count }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    if let name = importer.folderName {
-                        LabeledContent("Sessions folder", value: name)
-                    } else {
-                        Text("Workouts you run on this iPhone are saved to Apple Health by themselves. For workouts run on the Mac while this app is closed, choose the iCloud Drive folder \"Walking pad/Sessions\" that the Mac app writes to.")
-                    }
-                    Button(importer.folderName == nil ? "Choose Folder" : "Change Folder") { picking = true }
-                    Button("Save New Sessions to Apple Health") { Task { await importer.refresh(); await importer.importNew() } }
-                        .disabled(importer.folderName == nil)
-                    if !importer.status.isEmpty { Text(importer.status).font(.footnote).foregroundStyle(.secondary) }
-                }
-                Section("Apple Watch and Mac") {
-                    LabeledContent("Mac", value: relay.macName ?? "Not found")
-                    LabeledContent("Watch workout", value: relay.watchLinked ? "Linked" : "Not running")
-                    if relay.watchLinked, let bpm = relay.lastHeartRate { LabeledContent("Heart rate", value: "\(bpm) bpm") }
-                }
-                Section("Sessions") {
-                    ForEach(importer.items) { item in
-                        if let s = item.session {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(s.name).font(.headline)
-                                    Text("\(s.start.formatted(date: .abbreviated, time: .shortened)) · \(formatDuration(s.activeSeconds)) · \(String(format: "%.2f km", s.distanceM / 1000))")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: importer.imported.contains(s.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(importer.imported.contains(s.id) ? .green : .secondary)
-                            }
-                        } else {
-                            Text("\(item.id): \(item.error ?? "unreadable")").font(.caption).foregroundStyle(.red)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Apple Health")
-            .refreshable { await importer.refresh() }
-            .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-                if case let .success(url) = result { importer.setFolder(url) }
-            }
+        Section {
+            LabeledContent("Waiting to be saved", value: waiting == 0 ? "None" : "\(waiting)")
+            if waiting > 0 { Button("Save to Apple Health Now") { Task { await importer.refresh(); await importer.importNew() } } }
+            if let name = importer.folderName { LabeledContent("Mac workouts folder", value: name) }
+            Button(importer.folderName == nil ? "Choose the Mac's Sessions Folder" : "Change Folder") { picking = true }
+            if !importer.status.isEmpty { Text(importer.status).font(.footnote).foregroundStyle(.secondary) }
+        } header: { Text("Apple Health") } footer: {
+            Text("Workouts save by themselves. For ones the Mac runs while this app is closed, choose the iCloud Drive folder Walking pad › Sessions.")
+        }
+        .task { await importer.refresh() }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+            if case let .success(url) = result { importer.setFolder(url) }
+        }
+        Section("Apple Watch") {
+            LabeledContent("Apple Watch", value: relay.watchLinked ? "In a workout" : relay.watchReachable ? "Connected" : "App not open")
         }
     }
 }

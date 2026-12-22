@@ -31,6 +31,8 @@ struct WorkoutActivityAttributes: ActivityAttributes {
         /// e.g. "1:00 @ 6.0 km/h Fast", nil on the last step.
         var next: String?
         var distanceM: Int
+        /// A free walk with no time goal: count up from here instead of down to `stepEnds`.
+        var since: Date?
 
         var running: Bool { state == "running" }
         var finished: Bool { state == "done" }

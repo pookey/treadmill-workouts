@@ -6,233 +6,452 @@ import AppKit
 import UIKit
 #endif
 
+/// A workout running here.
 struct RunView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var runner: WorkoutRunner
     @ObservedObject var pad: PadClient
     @ObservedObject var hr: HeartRateMonitor
-    @State private var confirmEnd = false
-
-    private var zoneColour: Color {
-        guard let t = runner.target else { return Zones.colour(1) }
-        return Zones.colour(runner.workout.zone(at: runner.clock, kmh: t))
-    }
-
-    private var hrZoneIndex: Int? {
-        guard let bpm = hr.current, let zones = model.latestTest?.hrZones else { return nil }
-        if bpm < zones[0].low { return nil }
-        return zones.lastIndex { bpm >= $0.low }
-    }
-    private var hrZoneTitle: String { hrZoneIndex.map { "Heart rate · Z\($0 + 1)" } ?? "Heart rate" }
-    private var hrColour: Color { hrZoneIndex.map { Zones.colour([1, 2, 3, 5, 6][$0]) } ?? Color(red: 1, green: 0.22, blue: 0.37) }
-
-    private var stateText: String {
-        switch runner.state {
-        case .ready: "Ready. Press Start; the belt counts down 3-2-1."
-        case .starting: "Starting…"
-        case .running: "Running"
-        case .paused: "Paused"
-        case .finishing: "Finishing…"
-        case .done: "Done"
-        case .error: "Problem"
-        }
-    }
+    #if os(macOS)
+    @State private var awake: NSObjectProtocol?
+    #endif
 
     var body: some View {
+        RunScreen(model: model, status: runner.liveStatus, trace: runner.trace, runner: runner) { c in
+            Task { await runner.perform(c) }
+        }
+        .sheet(item: Binding(get: { runner.testResult.map(ResultBox.init) }, set: { _ in })) { box in
+            FitnessTestResultView(model: model, result: box.result) { model.back() }
+        }
         #if os(iOS)
-        ScrollView { content }
-            // Keep Start/Pause/End above the tab bar instead of below the fold.
-            .safeAreaInset(edge: .bottom) {
-                VStack(alignment: .leading, spacing: 8) { buttons }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity)
-                    .background(.bar)
-            }
-            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-            .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         #else
-        content
+        // A Mac that locks itself can't search for the pad if the connection drops.
+        .onAppear { awake = awake ?? ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "A workout is open") }
+        .onDisappear { awake.map(ProcessInfo.processInfo.endActivity); awake = nil }
         #endif
     }
+}
 
-    private var header: some View {
+/// A workout running on the other device (Mac or iPhone). The buttons act on it there.
+struct MirrorView: View {
+    @ObservedObject var model: AppModel
+    let status: LiveStatus
+
+    var body: some View {
+        RunScreen(model: model, status: status, trace: model.remoteTrace, runner: nil) { model.sendCommand($0) }
+    }
+}
+
+/// The workout screen, the same for one running here (`runner`) and one mirrored from the other device.
+struct RunScreen: View {
+    @ObservedObject var model: AppModel
+    let status: LiveStatus
+    let trace: [(t: Double, speed: Double, hr: Int?)]
+    let runner: WorkoutRunner?
+    let send: (LiveCommand) -> Void
+    @State private var confirmEnd = false
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    private var workout: Workout { status.workout }
+    private var located: (index: Int, into: Double) { let l = workout.locate(status.clock); return (l.0, l.1) }
+    private var step: Step? { workout.steps.indices.contains(located.index) ? workout.steps[located.index] : nil }
+    private var next: Step? { workout.steps.indices.contains(located.index + 1) ? workout.steps[located.index + 1] : nil }
+    private var state: WorkoutRunner.State { .init(rawValue: status.state) ?? .running }
+    private var landscape: Bool { compactLayout && height == .compact }
+    private var bandColour: Color { status.target.map { Zones.colour(workout.zone(at: status.clock, kmh: $0)) } ?? Zones.colour(1) }
+
+    var body: some View {
         Group {
-            Text(runner.workout.name).font(.title.bold()).lineLimit(1).layoutPriority(1)
-            HStack(spacing: 6) {
-                if runner.state == .finishing || runner.state == .starting { ProgressView().controlSize(.small) }
-                Text(stateText + (runner.message.isEmpty ? "" : " · \(runner.message)")).foregroundStyle(.secondary)
-                    .lineLimit(compactLayout ? 3 : 2)
-                    .fixedSize(horizontal: false, vertical: true)
+            if state == .done {
+                ScrollView { FinishedView(model: model, status: status, trace: trace, runner: runner) }
+            } else {
+                running
+            }
+        }
+        .confirmationDialog(status.isTest ? "End the test and save it?" : "End the workout and save it?", isPresented: $confirmEnd, titleVisibility: .visible) {
+            Button("End & Save", role: .destructive) { send(.end) }
+            Button("Keep Going", role: .cancel) {}
+        }
+        // The workout clock waits while you decide (the belt keeps its speed).
+        .onChange(of: confirmEnd) { _, open in runner?.holdClock = open }
+    }
+
+    // MARK: Running
+
+    private var running: some View {
+        VStack(spacing: 0) {
+            if compactLayout {
+                ScrollView { content.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12) }
+                controls
+                    .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+                    .background(.bar)
+            } else {
+                content.padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 14)
+                controls.padding(.horizontal, 24).padding(.bottom, 20)
             }
         }
     }
 
     @ViewBuilder private var content: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            if compactLayout {
-                header
-                DeviceStatus(pad: pad, hr: hr, peer: model.peerName)
+        VStack(alignment: .leading, spacing: landscape ? 8 : 12) {
+            header
+            if let w = status.warning { WarningLine(text: w) }
+            if landscape {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(spacing: 8) { mainTile; speedRow }
+                    VStack(spacing: 8) { chart.frame(height: 104); totals }
+                }
+                .dynamicTypeSize(...DynamicTypeSize.large)  // so the belt speed stays above the buttons
+            } else if compactLayout {
+                mainTile
+                speedRow
+                chart.frame(height: 130)
+                totals
             } else {
-                HStack(alignment: .firstTextBaseline) {
-                    header
-                    Spacer()
-                    DeviceStatus(pad: pad, hr: hr, peer: model.peerName)
+                chart.frame(minHeight: 200, maxHeight: .infinity)
+                HStack(alignment: .top, spacing: 14) { mainTile; speedRow }.fixedSize(horizontal: false, vertical: true)
+                totals
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(workout.name).font(compactLayout ? .title2.bold() : .title.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 8)
+                if runner == nil {
+                    Label(status.device, systemImage: "dot.radiowaves.left.and.right").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                } else if state == .ready {
+                    Button("Close") { model.back() }
                 }
             }
-            if !pad.connected, model.peerName != nil, !runner.active {
+            if let runner, state == .ready || !runner.pad.connected {
+                DeviceStatus(pad: runner.pad, hr: model.hr, peer: model.peerName)
+            }
+            if !stateText.isEmpty {
+                HStack(spacing: 6) {
+                    if state == .finishing || state == .starting { ProgressView().controlSize(.small) }
+                    if let symbol = stateSymbol { Image(systemName: symbol) }
+                    Text(stateText).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(state == .paused || state == .error ? .headline : .callout)
+                .foregroundStyle(state == .paused || state == .error ? Color.orange : .secondary)
+            }
+            if let runner, !runner.pad.connected, model.peerName != nil, !runner.active {
                 Button { model.takePad() } label: { Label("Use the pad on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                     .buttonStyle(.bordered)
             }
-            if runner.state == .paused || runner.state == .error {
-                Label(runner.state == .paused ? "Paused" : "Problem", systemImage: runner.state == .paused ? "pause.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(.title2.bold())
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.25)))
-            }
-            if !pad.connected, !runner.active {
-                Label(pad.status == .released ? "The pad is in use on another device."
-                      : "Looking for the pad. If it has gone to sleep, switch it on or press a button on its remote.",
-                      systemImage: "antenna.radiowaves.left.and.right")
-                    .font(.callout).foregroundStyle(.orange)
-            }
-            ProfileChart(workout: runner.workout, clock: runner.clock, trace: runner.trace, showAxes: true)
-                .frame(minHeight: compactLayout ? 170 : 230, maxHeight: compactLayout ? 170 : .infinity)
-                .padding(10)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
-
-            tiles
-            #if !os(iOS)
-            buttons
-            #endif
-        }
-        .padding(compactLayout ? 16 : 24)
-        .sheet(item: Binding(get: { runner.testResult.map(ResultBox.init) }, set: { _ in })) { box in
-            FitnessTestResultView(model: model, result: box.result) { model.back() }
-        }
-        .confirmationDialog("End the workout and save it?", isPresented: $confirmEnd) {
-            Button("End & Save", role: .destructive) { Task { await runner.end() } }
-        }
-        // The workout clock waits while you decide (the belt keeps its speed).
-        .onChange(of: confirmEnd) { _, open in runner.holdClock = open }
-    }
-
-    @ViewBuilder private var stepTile: some View {
-        if runner.state == .done || runner.currentStep == nil {
-            summaryTile
-        } else {
-            currentStepTile
         }
     }
 
-    /// After the workout: the totals instead of an empty step.
-    private var summaryTile: some View {
-        let hrs = runner.trace.compactMap(\.hr)
-        let avgHR = hrs.isEmpty ? nil : hrs.reduce(0, +) / hrs.count
-        let km = Double(runner.distanceM) / 1000
-        // Mean belt speed while moving (distance / clock overstates it if the clock was held).
-        let moving = runner.trace.map(\.speed).filter { $0 > 0 }
-        let pace = moving.isEmpty ? nil : moving.reduce(0, +) / Double(moving.count)
-        return Tile(title: "Finished · moving time", value: formatDuration(runner.clock), big: true, accent: .green) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(String(format: "%.2f km", km) + (pace.map { String(format: " · avg %.1f km/h", $0) } ?? ""))
-                    .font(.title3.bold())
-                Text("\(runner.steps) steps · \(runner.kcal) kcal" + (avgHR.map { " · avg \($0) bpm" } ?? "") + (hrs.max().map { " · max \($0)" } ?? ""))
-                    .font(.callout).foregroundStyle(.secondary)
-            }
+    private var stateSymbol: String? {
+        state == .paused ? "pause.circle.fill" : state == .error ? "exclamationmark.triangle.fill" : nil
+    }
+
+    private var stateText: String {
+        if state == .ready, let runner, !runner.pad.connected {
+            return runner.pad.status == .released ? "The pad is in use on another device."
+                : "Looking for the pad. If it doesn't show up, wake it with its remote" + (model.link.pairedName == nil ? ", and check that Walking Pad isn't open on your \(compactLayout ? "Mac" : "iPhone")." : ".")
+        }
+        if !status.message.isEmpty { return status.message }
+        switch state {
+        case .ready: return "The belt counts down 3-2-1 when you press Start."
+        case .paused: return "Paused"
+        case .error: return "Problem"
+        default: return ""
         }
     }
 
-    private var currentStepTile: some View {
-                Tile(title: runner.currentStep.map { _ in "Step \(runner.stepIndex + 1)/\(runner.workout.steps.count) · time left" } ?? "Finished",
-                     value: formatDuration(runner.stepRemaining), big: true, accent: zoneColour) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(runner.currentStep?.summary ?? "").font(.title3.bold())
-                            if let t = runner.target {
-                                Text("Z\(runner.workout.zone(at: runner.clock, kmh: t))").font(.caption.bold()).padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(zoneColour)).foregroundStyle(.black)
-                            }
-                        }
-                        Text(runner.nextStep.map { "Next: \($0.summary)" } ?? "").font(.callout).foregroundStyle(.secondary)
+    // MARK: Tiles
+
+    private var mainTile: some View {
+        Tile(title: mainTitle, value: mainValue, size: landscape ? 40 : 68, accent: bandColour) {
+            VStack(alignment: .leading, spacing: 3) {
+                if workout.free != nil {
+                    if let goal { ProgressView(value: goal).tint(bandColour).accessibilityLabel("Goal") }
+                } else if let step {
+                    HStack(spacing: 8) {
+                        Text(step.label.isEmpty ? step.speedText : "\(step.label) · \(step.speedText)").font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                        BandLabel(text: workout.zoneName(at: status.clock, kmh: status.target), colour: bandColour)
                     }
+                    Text(next.map { "Next: \($0.summary)" } ?? "Last step").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                 }
-    }
-
-    private var targetTile: some View {
-                Tile(title: runner.state == .paused ? "Target km/h · paused" : "Target km/h",
-                     value: runner.state == .done || runner.state == .finishing ? "–" : (runner.target.map { String(format: "%.1f", $0) } ?? "–"),
-                     big: true,
-                     valueColour: [.paused, .done, .finishing].contains(runner.state) ? .secondary : zoneColour)
-    }
-
-    private var beltTile: some View {
-                Tile(title: "Belt km/h", value: String(format: "%.1f", pad.data.speedKmh), big: true,
-                     valueColour: runner.target.map { abs(pad.data.speedKmh - $0) < 0.15 ? .green : (runner.state == .running ? .orange : .primary) } ?? .primary)
-    }
-
-    @ViewBuilder private var smallTiles: some View {
-                Tile(title: "Elapsed / total", value: "\(formatDuration(runner.clock)) / \(formatDuration(Double(runner.workout.duration)))")
-                Tile(title: "Distance", value: String(format: "%.2f km", Double(runner.distanceM) / 1000))
-                Tile(title: "Steps · cadence", value: "\(runner.steps) · \(runner.cadence)")
-                Tile(title: "kcal", value: "\(runner.kcal)")
-                Tile(title: hrZoneTitle, value: hr.current.map(String.init) ?? "–", valueColour: hrColour)
-    }
-
-    @ViewBuilder private var tiles: some View {
-        if compactLayout {
-            stepTile
-            HStack(spacing: 12) { targetTile; beltTile }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) { smallTiles }
-        } else {
-            HStack(alignment: .top, spacing: 14) { stepTile; targetTile; beltTile }.fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 14) { smallTiles }.fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
-    @ViewBuilder private var buttonItems: some View {
-                Button(runner.state == .paused ? "Resume" : "Start") { Task { await runner.start() } }
-                    .keyboardShortcut(.space, modifiers: [])
-                    .disabled(!(runner.state == .ready || runner.state == .paused) || !pad.connected)
-                    .tint(.green)
-                Button("Pause") { Task { await runner.pause() } }
-                    .disabled(runner.state != .running)
-                if runner.test != nil {
-                    Button("Stop Test") { runner.stopTest() }
-                        .disabled(!(runner.state == .running && runner.inRamp))
-                        .tint(.pink)
-                } else {
-                    Button("Skip Step") { runner.skip() }
-                        .disabled(!(runner.state == .running || runner.state == .paused))
-                }
-                Button("End & Save") { confirmEnd = true }
-                    .disabled([.done, .finishing, .ready].contains(runner.state))
-                    .tint(.red)
-                if [.ready, .done, .error].contains(runner.state) {
-                    Button("Choose Another Workout") { model.back() }
-                }
-                if let url = runner.savedURL {
-                    #if os(macOS)
-                    Button("Show FIT File") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                    #else
-                    ShareLink("Share FIT File", item: url)
-                    #endif
-                }
+    private var goal: Double? {
+        switch workout.free {
+        case let .seconds(s)?: min(1, status.clock / Double(max(s, 1)))
+        case let .metres(m)?: min(1, Double(status.distanceM) / Double(max(m, 1)))
+        default: nil
+        }
     }
 
-    @ViewBuilder private var buttons: some View {
-        Group {
-            if compactLayout {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) { buttonItems }
-            } else {
-                HStack(spacing: 10) { buttonItems }
+    private var mainTitle: String {
+        switch workout.free {
+        case .none?: "Time"
+        case .seconds?: "Time left"
+        case let .metres(m)?: "Time · goal \(km(m))"
+        case nil: "Time left · step \(located.index + 1) of \(workout.steps.count)"
+        }
+    }
+
+    private var mainValue: String {
+        if let free = workout.free {
+            if case let .seconds(s) = free { return formatDuration(Double(s) - status.clock) }
+            return formatDuration(status.clock)
+        }
+        return formatDuration(step.map { Double($0.duration) - located.into } ?? 0)
+    }
+
+    private var heartRate: Int? { runner != nil ? model.hr.current : status.heartRate }
+
+    /// Landscape on an iPhone has little height: everything has to fit above the buttons.
+    private var tileSize: CGFloat { landscape ? 28 : 44 }
+
+    private var speedRow: some View {
+        HStack(spacing: compactLayout ? 10 : 14) {
+            Tile(title: "Belt km/h", value: String(format: "%.1f", status.speedKmh), size: tileSize,
+                 valueColour: onTarget || state != .running ? .primary : .orange)
+            Tile(title: scaleTitle, value: status.target.map { String(format: "%.1f", $0) } ?? "–", size: tileSize,
+                 valueColour: state == .paused ? .secondary : bandColour)
+            let zone = heartRate.flatMap { bpm in model.hrZones?.lastIndex { bpm >= $0.low } }
+            Tile(title: zone.map { "Heart · Z\($0 + 1)" } ?? "Heart", value: heartRate.map(String.init) ?? "–", size: tileSize,
+                 valueColour: zone.map { Zones.heart($0) } ?? Zones.heartRed)
+        }
+    }
+
+    private var onTarget: Bool { status.target.map { abs(status.speedKmh - $0) < 0.15 } ?? false }
+    private var scaleTitle: String { status.speedScale.map { String(format: "Target %+.0f%%", ($0 - 1) * 100) } ?? "Target" }
+
+    private var chart: some View {
+        ProfileChart(workout: workout.free == nil ? workout : freeShape, clock: status.clock, trace: trace, showAxes: true)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
+    }
+
+    /// A free walk has no shape of its own: room for the speed line to grow into.
+    private var freeShape: Workout {
+        Workout(name: workout.name, steps: [Step(max(600, Int(status.clock * 1.15)), 0)])
+    }
+
+    private var totals: some View {
+        HStack(alignment: .top, spacing: compactLayout ? 10 : 14) {
+            SmallStat(title: "Elapsed", value: formatDuration(status.clock)
+                      + (workout.free == nil && (landscape || textSize < .xLarge) ? " / \(formatDuration(Double(workout.duration)))" : ""))
+            SmallStat(title: "Distance", value: km(status.distanceM))
+            SmallStat(title: "Steps", value: "\(status.steps)" + (compactLayout ? "" : " · \(status.cadence)/min"))
+            SmallStat(title: "kcal", value: "\(status.kcal)")
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+    }
+
+    // MARK: Controls
+
+    private var canAdjust: Bool { !status.isTest && [.running, .paused, .starting].contains(state) }
+    private var going: Bool { state == .running || state == .starting }
+
+    private var controls: some View {
+        let stack = landscape || !compactLayout ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 10))
+        return stack {
+            HStack(spacing: 10) {
+                if canAdjust {
+                    adjust(.slower, "minus", workout.free != nil ? "Half a km/h slower" : "5% slower", .downArrow)
+                }
+                primary
+                if canAdjust {
+                    adjust(.faster, "plus", workout.free != nil ? "Half a km/h faster" : "5% faster", .upArrow)
+                }
+            }
+            if state != .ready {
+                HStack(spacing: 10) {
+                    if status.isTest {
+                        Button { send(.stopTest) } label: { wide("Stop Test", "flag.checkered") }.tint(.pink)
+                    } else if workout.free == nil {
+                        Button { send(.skip) } label: { wide("Skip", "forward.end.fill") }.tint(.gray)
+                        Menu {
+                            Button { send(.repeatStep) } label: { Label("Start This Step Again", systemImage: "arrow.counterclockwise") }
+                            Button { send(.coolDown) } label: { Label("Cool Down Now", systemImage: "wind") }
+                                .disabled(!workout.canCoolDown(at: status.clock))
+                        } label: { wide("More", "ellipsis") }
+                            .tint(.gray)
+                            .menuIndicator(.hidden)
+                            #if os(macOS)
+                            .menuStyle(.button)
+                            .fixedSize()
+                            #endif
+                    }
+                    Button { confirmEnd = true } label: { wide("End", "stop.fill") }.tint(.red)
+                        .accessibilityLabel("End and save")
+                }
+                .disabled(state == .finishing)
             }
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
-        if let note = runner.healthNote {
-            Label(note, systemImage: "heart.text.square").foregroundStyle(.secondary)
+        // The buttons are big already: past this size their words would wrap or be cut off.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+    }
+
+    private func wide(_ title: String, _ symbol: String) -> some View {
+        Label(title, systemImage: symbol).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: compactLayout ? .infinity : nil)
+    }
+
+    private func adjust(_ c: LiveCommand, _ symbol: String, _ label: String, _ key: KeyEquivalent) -> some View {
+        Button { send(c) } label: { Image(systemName: symbol).font(.title2.bold()).frame(width: 44, height: compactLayout ? 36 : 22) }
+            .tint(.gray)
+            .keyboardShortcut(key, modifiers: [])
+            .accessibilityLabel(label)
+            .help(label)
+    }
+
+    private var primary: some View {
+        Button { send(going ? .pause : .resume) } label: {
+            Label(going ? "Pause" : state == .ready ? "Start" : "Resume", systemImage: going ? "pause.fill" : "play.fill")
+                .font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                .frame(maxWidth: compactLayout ? .infinity : nil, minHeight: compactLayout ? 36 : 22)
         }
+        .tint(going ? .orange : .green)
+        .keyboardShortcut(.space, modifiers: [])
+        .disabled(state == .finishing || state == .error || (runner.map { !$0.pad.connected } ?? false))
+    }
+}
+
+/// After the workout: what you did.
+struct FinishedView: View {
+    @ObservedObject var model: AppModel
+    let status: LiveStatus
+    let trace: [(t: Double, speed: Double, hr: Int?)]
+    let runner: WorkoutRunner?
+
+    var body: some View {
+        let hrs = trace.compactMap(\.hr)
+        let moving = trace.map(\.speed).filter { $0 > 0 }
+        VStack(alignment: .leading, spacing: 14) {
+            Label(runner == nil ? "Finished on \(status.device)" : "Workout done", systemImage: "checkmark.circle.fill")
+                .font(.headline).foregroundStyle(.green)
+            Text(status.workout.name).font(.title.bold())
+            if !status.message.isEmpty { WarningLine(text: status.message) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: compactLayout ? 150 : 200), spacing: 12)], spacing: 12) {
+                Tile(title: "Moving time", value: formatDuration(status.clock), size: 34)
+                Tile(title: "Distance", value: km(status.distanceM), size: 34)
+                if !moving.isEmpty { Tile(title: "Average speed", value: String(format: "%.1f km/h", moving.reduce(0, +) / Double(moving.count)), size: 34) }
+                Tile(title: "Steps", value: "\(status.steps)", size: 34)
+                Tile(title: "Energy", value: "\(status.kcal) kcal", size: 34)
+                if let top = hrs.max() {
+                    Tile(title: "Heart rate", value: "\(hrs.reduce(0, +) / hrs.count) avg · \(top) max", size: 26, valueColour: Zones.heartRed)
+                }
+            }
+            if let zones = model.hrZones, !hrs.isEmpty {
+                ZoneBars(zones: zones, seconds: zoneSeconds(zones))
+            }
+            ProfileChart(workout: status.workout.free == nil ? status.workout : Workout(name: "", steps: [Step(max(1, Int(status.clock)), 0)]),
+                         clock: status.clock, trace: trace, showAxes: true)
+                .frame(height: compactLayout ? 150 : 220).padding(10)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.05)))
+            if let note = runner?.healthNote { Label(note, systemImage: "heart.text.square").foregroundStyle(.secondary) }
+            HStack(spacing: 10) {
+                Button { if runner != nil { model.back() } else { model.dismissRemote() } } label: {
+                    Text("Done").frame(maxWidth: compactLayout ? .infinity : nil)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                if let url = runner?.savedURL {
+                    #if os(macOS)
+                    Button("Show FIT File") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    #else
+                    ShareLink(item: url) { Label("FIT File", systemImage: "square.and.arrow.up") }.buttonStyle(.bordered)
+                    #endif
+                }
+            }
+            .controlSize(.large)
+        }
+        .padding(compactLayout ? 16 : 24)
+        .frame(maxWidth: 900)
+    }
+
+    private func zoneSeconds(_ zones: [FitnessTest.Zone]) -> [Double] {
+        var out = [Double](repeating: 0, count: zones.count)
+        for (a, b) in zip(trace, trace.dropFirst()) {
+            if let bpm = a.hr, let z = zones.lastIndex(where: { bpm >= $0.low }) { out[z] += min(max(b.t - a.t, 0), 5) }
+        }
+        return out
+    }
+}
+
+// MARK: - Pieces
+
+func km(_ m: Int) -> String { String(format: "%.2f km", Double(m) / 1000) }
+
+extension Step {
+    var speedText: String { isRamp ? String(format: "%.1f–%.1f km/h", speedFrom, speedEnd) : String(format: "%.1f km/h", speedFrom) }
+}
+
+/// The name of a speed band or heart-rate zone on its colour.
+struct BandLabel: View {
+    let text: String
+    let colour: Color
+    var body: some View {
+        Text(text).font(.caption.bold()).lineLimit(1).padding(.horizontal, 7).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5).fill(colour)).foregroundStyle(.black).fixedSize()
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)  // room for the step beside it
+    }
+}
+
+/// Something to act on before or during a workout, e.g. the pad's handle is down.
+struct WarningLine: View {
+    let text: String
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout.weight(.semibold)).foregroundStyle(.yellow)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SmallStat: View {
+    let title: String
+    let value: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.callout.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Time in each heart-rate zone, one bar per zone.
+struct ZoneBars: View {
+    let zones: [FitnessTest.Zone]
+    let seconds: [Double]
+
+    var body: some View {
+        let top = max(seconds.max() ?? 0, 1)
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Time in heart-rate zones").font(.headline)
+            ForEach(Array(zip(zones, seconds).enumerated()), id: \.offset) { i, z in
+                HStack(spacing: 10) {
+                    Text(z.0.name).font(.callout).frame(width: 110, alignment: .leading)
+                    GeometryReader { g in
+                        RoundedRectangle(cornerRadius: 4).fill(Zones.heart(i))
+                            .frame(width: z.1 > 0 ? max(3, g.size.width * z.1 / top) : 0)
+                    }
+                    .frame(height: 12)
+                    Text(formatDuration(z.1)).font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
     }
 }
 
@@ -244,19 +463,20 @@ struct ResultBox: Identifiable {
 struct Tile<Extra: View>: View {
     let title: String
     let value: String
-    var big = false
+    var size: CGFloat = 26
     var accent: Color? = nil
     var valueColour: Color = .primary
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title.uppercased()).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Text(value).font(.system(size: big ? 56 : 26, weight: .heavy)).monospacedDigit().foregroundStyle(valueColour)
-                .lineLimit(1).minimumScaleFactor(0.5)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            Text(value).font(.system(size: size, weight: .heavy, design: .rounded)).monospacedDigit().foregroundStyle(valueColour)
+                .lineLimit(1).minimumScaleFactor(0.4)
+                .frame(height: size * 1.2)  // the same for text that had to shrink
             extra()
         }
-        .padding(14)
+        .padding(12)
         .padding(.leading, accent == nil ? 0 : 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         // The accent bar is a background so it never makes the tile taller than its content.
@@ -265,11 +485,12 @@ struct Tile<Extra: View>: View {
         }
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
         .clipShape(RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
     }
 }
 
 extension Tile where Extra == EmptyView {
-    init(title: String, value: String, big: Bool = false, accent: Color? = nil, valueColour: Color = .primary) {
-        self.init(title: title, value: value, big: big, accent: accent, valueColour: valueColour) { EmptyView() }
+    init(title: String, value: String, size: CGFloat = 26, accent: Color? = nil, valueColour: Color = .primary) {
+        self.init(title: title, value: value, size: size, accent: accent, valueColour: valueColour) { EmptyView() }
     }
 }

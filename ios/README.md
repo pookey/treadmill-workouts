@@ -1,6 +1,6 @@
-# Walking Pad for iPhone (Apple Health)
+# Walking Pad for iPhone and Apple Watch
 
-Macs can't write to Apple Health, so this small iPhone app does it. The Mac app saves each finished session (one minute or longer) as JSON in **iCloud Drive › Walking pad › Sessions**. This app reads that folder and saves each new session to Apple Health as an indoor walk or run, with distance, active calories, steps, heart rate and one segment per workout step. Sessions that have already been saved are skipped.
+The iPhone app runs workouts on the pad by itself, over Bluetooth, with the same screens as the Mac app (the code is shared; see [../macos](../macos/README.md)). It also saves workouts to Apple Health, shows a Live Activity, and links the Mac and the Apple Watch.
 
 ## Build and install (on the Mac, with the iPhone connected and Developer Mode on)
 
@@ -11,27 +11,32 @@ DEVELOPMENT_TEAM=<your team id> xcodegen generate
 open WalkingPadHealth.xcodeproj      # choose your iPhone, then Run (the Watch app installs with it)
 ```
 
-On first launch, tap **Choose Folder** and pick *Walking pad/Sessions* in iCloud Drive, then allow Apple Health access. After that, opening the app saves any new sessions.
+With a free Apple developer account, the app has to be re-installed from Xcode every 7 days. In the Simulator, the apps use a pretend pad.
 
-With a free Apple developer account, the app has to be re-installed from Xcode every 7 days.
+## Apple Health
 
-## Apple Watch app
+- Every workout of a minute or more is saved as an indoor walk or run, with the pad's distance and steps, calories, heart rate second by second, and one segment per workout step.
+- A workout that can't be saved straight away (Apple Health is closed to apps while the iPhone is locked) is kept, and saved the next time the iPhone is unlocked with the app running, or when you open it.
+- The Mac can't write to Apple Health. It sends its workouts to the iPhone when the two are linked, and also leaves a copy in **iCloud Drive › Walking pad › Sessions**. Choose that folder once, under Settings › Apple Health, to pick up workouts the Mac ran while the iPhone app was closed.
+- A workout that Health already has is skipped: one with the same id, or a walk or run that covers at least half of the same time.
 
-The project also builds a Watch app (`WalkingPadWatch`), installed with the iPhone app. It needs watchOS 10 and iOS 17.
+## Linking the Mac
 
-- **Workout in Apple Health.** The Watch runs the session as a real Apple Watch workout, so it's saved to Health with full credit for your Activity rings. Heart rate and active calories come from the Watch. Distance comes from the pad (the Watch's own indoor guess is switched off).
-- **Heart rate on the Mac.** The Watch can't act as a Bluetooth heart-rate strap, so its heart rate goes Watch → iPhone (HealthKit workout mirroring) → Mac (local network, Bonjour `_walkingpad._tcp`). The Mac app shows it as "HR: 120 bpm (Watch)" and records it in the FIT file. A Polar H10 always wins when both are on, because it's more accurate in intervals.
-- **Starting.** Either tap Walk or Run on the Watch, or start a workout on the Mac while the iPhone app is open: the iPhone then opens the Watch app on a matching workout. Ending the workout on the Mac ends it on the Watch.
-- **No double saving.** The Watch stores the Mac's session id on its workout, and the Mac marks the session file as recorded by the Watch. The iPhone importer skips a session that is marked, that has a Health workout with the same id, or that a walk or run already in Health covers for at least half its time (from this app, Apple's Workout app or anything else).
+Pair once: **Settings › Pair with iPhone…** on the Mac and **Settings › Pair with Mac…** on the iPhone, then check that both show the same six digits. After that the link is encrypted with a key only the two of them have. When they're on the same network:
 
-Allow Local Network access on the iPhone and the Mac when asked. The iPhone and the Mac must be on the same Wi-Fi network.
+- the pad takes one Bluetooth connection, so the app that starts a workout gets the pad, and the other shows the workout with buttons that work;
+- settings, fitness tests, the training plan, your workout files and the history are the same on both. Whatever changed last wins.
+
+## Apple Watch
+
+Needs watchOS 10. It lists the workouts and is a remote for the running one: start, pause, faster, slower, skip, cool down, end. It taps your wrist before and at each step. A button press that doesn't reach the iPhone says so, so you know to use the pad's own remote.
+
+- During a pad workout the Watch runs a workout of its own to read your heart rate, which goes to the iPhone (and the Mac). A strap on the iPhone or Mac wins when both are on. The iPhone saves the workout to Health; the Watch's own copy is thrown away, so nothing counts twice.
+- **Record only** (Walk or Run on the Watch, without the pad) is a normal Watch workout and is saved by the Watch.
 
 ## Live Activity (Lock Screen and Dynamic Island)
 
-While a workout runs, the iPhone shows it as a Live Activity on the Lock Screen, in the Dynamic Island, in StandBy and, on watchOS 11 or later, in the Apple Watch's Smart Stack. It shows the step (number, name and time left), the target and actual speed, the time left in the workout, your heart rate (Polar strap or Watch) and the target's zone colour.
+While a workout runs, the iPhone shows it on the Lock Screen, in the Dynamic Island, in StandBy and, on watchOS 11 or later, in the Watch's Smart Stack.
 
-- **Run on this iPhone:** stays up to date with the phone locked, because the app keeps running in the background for the pad's Bluetooth.
-- **Run on the Mac:** the iPhone app shows it while it's open or recently opened. The local network link sleeps when the app is in the background, so after 30 seconds without news the activity says to open the app. The countdowns keep running on their own in the meantime.
-- The finished workout stays on the Lock Screen for 10 minutes.
-
-Live Activities are on by default; they can be turned off in Settings › Walking Pad. The widget extension is `WalkingPadLive`, embedded in the iPhone app.
+- **Run on this iPhone:** stays up to date with the phone locked, because the app keeps running for the pad's Bluetooth.
+- **Run on the Mac:** up to date while the iPhone app is open or was recently. After 30 seconds without news it says to open the app.

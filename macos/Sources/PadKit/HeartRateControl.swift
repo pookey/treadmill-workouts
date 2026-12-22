@@ -6,8 +6,8 @@ import Foundation
 /// them: at least `upHoldSeconds` after any change before speeding up (and never while heart rate is
 /// still climbing), and `downHoldSeconds` before slowing down. It slows down sooner and in bigger steps
 /// than it speeds up. Over the safety limit (zone top + `overshootBPM`, or max heart rate) it drops
-/// `safetyDropKmh` every `safetyHoldSeconds`. Without a heart-rate reading it holds the speed and never
-/// speeds up. Speed always stays between `minKmh` and `maxKmh`.
+/// `safetyDropKmh` every `safetyHoldSeconds`. Without a heart-rate reading it never speeds up: it holds the
+/// speed for `noHeartRateSeconds`, then eases down to a walk until readings come back. Speed always stays between `minKmh` and `maxKmh`.
 public struct HeartRateControl: Sendable {
     public struct Config: Equatable, Codable, Sendable {
         /// The zone, in bpm.
@@ -24,6 +24,8 @@ public struct HeartRateControl: Sendable {
         public var safetyHoldSeconds = 8.0
         public var safetyDropKmh = 1.0
         public var overshootBPM = 10
+        public var noHeartRateSeconds = 60.0
+        public var walkKmh = 4.0
 
         public init(low: Int, high: Int, minKmh: Double, maxKmh: Double, maxHR: Int? = nil) {
             self.low = low
@@ -47,7 +49,7 @@ public struct HeartRateControl: Sendable {
         case atTopSpeed   // below the zone but already at the speed cap
         case atMinSpeed   // above the zone but already at the slowest speed
         case tooHigh      // over the safety limit
-        case noHeartRate  // readings stopped: holding speed
+        case noHeartRate  // readings stopped: holding speed, then easing down to a walk
     }
 
     public let config: Config
@@ -58,6 +60,8 @@ public struct HeartRateControl: Sendable {
     private var samples: [(t: Double, hr: Int)] = []
     private var lastChange = -Double.infinity
     private var hadHR = false
+    private var lastHR: Double?
+    private var firstUpdate: Double?
     private static let windowSeconds = 15.0
     private static let staleSeconds = 10.0
 
@@ -79,13 +83,18 @@ public struct HeartRateControl: Sendable {
     /// Feed one reading (`t` in seconds of moving time, `hr` nil when there's none) and get the speed to set.
     @discardableResult
     public mutating func update(t: Double, hr: Int?) -> Double {
-        if let hr, hr > 0 { samples.append((t, hr)); hadHR = true }
+        if let hr, hr > 0 { samples.append((t, hr)); hadHR = true; lastHR = t }
         samples.removeAll { $0.t < t - Self.windowSeconds }
         let since = t - lastChange
 
         guard let latest = samples.last, t - latest.t <= Self.staleSeconds else {
             status = hadHR ? .noHeartRate : .waiting
             smoothedHR = nil
+            let lost = lastHR ?? firstUpdate ?? t
+            if firstUpdate == nil { firstUpdate = t }
+            if t - lost >= config.noHeartRateSeconds, since >= config.safetyHoldSeconds, speed > config.walkKmh {
+                change(max(-config.maxStepDownKmh, config.walkKmh - speed), at: t)
+            }
             return speed
         }
         // Over the safety limit: react to the latest reading, not the average.
@@ -141,7 +150,7 @@ public struct HeartRateControl: Sendable {
         case .atTopSpeed: return String(format: "Below \(zone) (\(hr)) at the %.1f km/h cap", config.maxKmh)
         case .atMinSpeed: return "Above \(zone) (\(hr)) at the slowest speed. Ease off or pause"
         case .tooHigh: return "Heart rate too high (\(hr)). Slowing down"
-        case .noHeartRate: return "No heart rate. Holding speed"
+        case .noHeartRate: return speed > config.walkKmh ? "No heart rate. Slowing to a walk soon" : "No heart rate. Check your strap or Watch"
         }
     }
 }

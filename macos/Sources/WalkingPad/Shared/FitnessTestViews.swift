@@ -50,7 +50,7 @@ struct FitnessTestSetup: View {
             let buttonsRow = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout())
             buttonsRow {
                 if !model.hr.connected, model.hr.current == nil { Label("No heart-rate strap connected", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-                if model.pad.maxSpeedKmh < 7 { Label("Handle is down (max 6 km/h)", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if model.pad.limited { Label("Handle is down (max 6 km/h)", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                 if !compactLayout { Spacer() }
                 Button("Cancel") { isPresented = false }
                 Button("Begin") {
@@ -132,13 +132,16 @@ struct FitnessTestResultView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Fitness test results").font(.title.bold())
             LazyVGrid(columns: [GridItem(.adaptive(minimum: compactLayout ? 140 : 180), spacing: 14)], spacing: 14) {
-                Tile(title: "VO2max estimate", value: result.vo2max.map { String(format: "%.0f", $0) } ?? "–", big: true)
-                Tile(title: maxTitle, value: "\(result.maxHR)", big: true,
+                Tile(title: "VO2max estimate", value: result.vo2max.map { String(format: "%.0f", $0) } ?? "–", size: 48)
+                Tile(title: maxTitle, value: "\(result.maxHR)", size: 48,
                      valueColour: Color(red: 1, green: 0.22, blue: 0.37))
-                Tile(title: "Threshold speed", value: result.thresholdKmh.map { String(format: "%.1f", $0) } ?? "–", big: true)
+                Tile(title: "Threshold speed", value: result.thresholdKmh.map { String(format: "%.1f", $0) } ?? "–", size: 48)
             }
             Text("VO2max in ml/kg/min, from your heart rate across \(result.stages.count) stages (ACSM equations, extrapolated to max HR). Expect ±10–15%. Threshold speed is where your heart rate reaches about 88% of max.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if result.thresholdKmh != nil, model.thresholdFromTest {
+                Text("Your workouts now go by this threshold speed.").font(.callout).foregroundStyle(.green)
+            }
             Text("Heart-rate zones" + (result.restingHR != nil ? " (heart-rate reserve)" : " (% of max)")).font(.headline)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
                 ForEach(Array(result.hrZones.enumerated()), id: \.offset) { i, z in
@@ -155,8 +158,8 @@ struct FitnessTestResultView: View {
             HStack {
                 Spacer()
                 Button("Close") { onClose() }
-                if result.thresholdKmh != nil {
-                    Button("Use These Zones") { model.applyZones(from: result); onClose() }
+                if result.thresholdKmh != nil, !model.thresholdFromTest {
+                    Button("Use This Threshold") { model.thresholdFromTest = true; onClose() }
                         .keyboardShortcut(.defaultAction)
                 }
             }

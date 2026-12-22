@@ -1,0 +1,36 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  padkit:
+    # Protocol, workouts, history, sync, and the runner against a simulated pad.
+    runs-on: ubuntu-latest
+    container: swift:6.0-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+        working-directory: macos
+  apps:
+    # Both apps compile (iPhone with the Watch app and the Live Activity).
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build
+        working-directory: macos
+      - run: brew install xcodegen
+      - run: |
+          DEVELOPMENT_TEAM= xcodegen generate
+          xcodebuild build -project WalkingPadHealth.xcodeproj -scheme WalkingPadHealth \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO | tail -40
+          exit "${PIPESTATUS[0]}"
+        shell: bash
+        working-directory: ios

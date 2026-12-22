@@ -56,18 +56,25 @@ final class HeartRateControlTests: XCTestCase {
         XCTAssertLessThanOrEqual(c.speed, 7.0, "dropped 1 km/h at least twice in 20 s")
     }
 
-    func testHoldsWithoutHeartRate() {
+    func testHoldsThenWalksWithoutHeartRate() {
         let cfg = HeartRateControl.Config(low: 120, high: 133, minKmh: 2, maxKmh: 12)
-        var c = HeartRateControl(config: cfg, startKmh: 5)
-        for s in 0..<20 { c.update(t: Double(s), hr: 100) }
+        var c = HeartRateControl(config: cfg, startKmh: 7)
+        for s in 0..<20 { c.update(t: Double(s), hr: 126) }
         let v = c.speed
-        for s in 20..<300 { c.update(t: Double(s), hr: nil) }
-        XCTAssertEqual(c.speed, v)
+        for s in 20..<78 { c.update(t: Double(s), hr: nil) }
+        XCTAssertEqual(c.speed, v, "holds the speed for a minute")
         XCTAssertEqual(c.status, .noHeartRate)
-        var fresh = HeartRateControl(config: cfg, startKmh: 5)
-        for s in 0..<300 { fresh.update(t: Double(s), hr: nil) }
-        XCTAssertEqual(fresh.speed, 5)
+        for s in 78..<200 { c.update(t: Double(s), hr: nil) }
+        XCTAssertEqual(c.speed, 4, "then eases down to a walk")
+        var fresh = HeartRateControl(config: cfg, startKmh: 7)
+        for s in 0..<50 { fresh.update(t: Double(s), hr: nil) }
+        XCTAssertEqual(fresh.speed, 7)
         XCTAssertEqual(fresh.status, .waiting)
+        for s in 50..<200 { fresh.update(t: Double(s), hr: nil) }
+        XCTAssertEqual(fresh.speed, 4)
+        var slow = HeartRateControl(config: cfg, startKmh: 3)
+        for s in 0..<300 { slow.update(t: Double(s), hr: nil) }
+        XCTAssertEqual(slow.speed, 3, "never speeds up")
     }
 
     func testWaitsWhileHeartRateClimbs() {

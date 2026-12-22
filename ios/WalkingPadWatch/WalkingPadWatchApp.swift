@@ -47,7 +47,7 @@ enum WatchZones {
     static func colour(_ zone: Int) -> Color { colours[max(1, min(6, zone)) - 1] }
 }
 
-/// The workout's shape: one bar per step, height = speed, colour = zone.
+/// The workout's shape: one block per step, height = speed, colour = zone, with a slope where the speed changes.
 struct MiniProfile: View {
     let workout: Workout
     var clock: Double? = nil
@@ -61,9 +61,12 @@ struct MiniProfile: View {
                 let x = CGFloat(t / total) * size.width
                 let w = max(1, CGFloat(Double(st.duration) / total) * size.width)
                 let v = max(st.speedFrom, st.speedEnd)
-                let h = CGFloat(v / top) * size.height
-                ctx.fill(Path(CGRect(x: x, y: size.height - h, width: w, height: h)),
-                         with: .color(WatchZones.colour(workout.zone(v, step: i))))
+                func y(_ v: Double) -> CGFloat { size.height - CGFloat(v / top) * size.height }
+                var p = Path()
+                p.addLines([CGPoint(x: x, y: size.height), CGPoint(x: x, y: y(st.speedFrom)),
+                            CGPoint(x: x + w, y: y(st.speedEnd)), CGPoint(x: x + w, y: size.height)])
+                p.closeSubpath()
+                ctx.fill(p, with: .color(WatchZones.colour(workout.zone(v, step: i))))
                 t += Double(st.duration)
             }
             if let c = clock {
@@ -124,7 +127,7 @@ struct PadWorkoutView: View {
 
     private var located: (Int, Double) { status.workout.locate(status.clock) }
     private var step: Step? { located.0 < status.workout.steps.count ? status.workout.steps[located.0] : nil }
-    private var target: Double? { status.workout.target(at: status.clock) }
+    private var target: Double? { status.target }
     private var zoneColour: Color { target.map { WatchZones.colour(status.workout.zone(at: status.clock, kmh: $0)) } ?? .gray }
     private var hr: Int? { workout.heartRate ?? status.heartRate }
 
@@ -137,20 +140,21 @@ struct PadWorkoutView: View {
         .confirmationDialog("End and save the workout?", isPresented: $confirmEnd) {
             Button("End & Save", role: .destructive) { workout.end() }
         }
+        .overlay(alignment: .bottom) { CommandBanner(state: workout.commandState) }
     }
 
     private var now: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(step.map { "\(located.0 + 1)/\(status.workout.steps.count) \($0.label.isEmpty ? "" : $0.label)" } ?? "Finished")
+                Text(free ? "Free walk" : step.map { "\(located.0 + 1)/\(status.workout.steps.count) \($0.label.isEmpty ? "" : $0.label)" } ?? "Finished")
                     .font(.footnote).lineLimit(1)
                 Spacer()
                 if let t = target {
-                    Text("Z\(status.workout.zone(at: status.clock, kmh: t))").font(.caption2.bold()).padding(.horizontal, 4)
+                    Text(status.workout.zoneName(at: status.clock, kmh: t)).font(.caption2.bold()).lineLimit(1).padding(.horizontal, 4)
                         .background(RoundedRectangle(cornerRadius: 4).fill(zoneColour)).foregroundStyle(.black)
                 }
             }
-            Text(formatDuration(step.map { Double($0.duration) - located.1 } ?? 0))
+            Text(formatDuration(openEnded ? status.clock : step.map { Double($0.duration) - located.1 } ?? 0))
                 .font(.system(size: 40, weight: .heavy, design: .rounded).monospacedDigit()).foregroundStyle(zoneColour)
             HStack(alignment: .firstTextBaseline) {
                 Text(target.map { String(format: "%.1f", $0) } ?? "–").font(.title3.bold().monospacedDigit())
@@ -161,14 +165,26 @@ struct PadWorkoutView: View {
                 Spacer()
                 Text(String(format: "%.2f km", Double(status.distanceM) / 1000)).font(.footnote.monospacedDigit())
             }
-            MiniProfile(workout: status.workout, clock: status.clock).frame(height: 16).clipShape(RoundedRectangle(cornerRadius: 3))
-            Text(stateLine).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            if !free, status.warning == nil { MiniProfile(workout: status.workout, clock: status.clock).frame(height: 16).clipShape(RoundedRectangle(cornerRadius: 3)) }
+            if let w = status.warning {
+                // In full: it's something to act on.
+                Text(w).font(.caption2).foregroundStyle(.yellow).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(stateLine).font(status.state == "paused" ? .footnote.bold() : .caption2)
+                    .foregroundStyle(status.state == "paused" ? Color.orange : .secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 6).padding(.trailing, 14)  // clear of the rounded edge and the page dots
     }
 
+    private var free: Bool { status.workout.free != nil }
+    /// No time to count down to, so count up.
+    private var openEnded: Bool { if case .seconds? = status.workout.free { false } else { free } }
+
     private var stateLine: String {
-        switch status.state {
+        if status.state == "running", free { return status.device }
+        return switch status.state {
         case "ready": "Ready on \(status.device). Swipe up to start."
         case "paused": "Paused · \(status.device)"
         case "starting": "Belt starting…"
@@ -189,13 +205,46 @@ struct PadWorkoutView: View {
                         .tint(.yellow)
                 }
                 if status.state != "ready" {
-                    Button { workout.command(status.isTest ? .stopTest : .skip) } label: {
-                        Label(status.isTest ? "Stop Test" : "Skip Step", systemImage: "forward.end.fill")
+                    if !status.isTest {
+                        HStack {
+                            Button { workout.command(.slower) } label: { Image(systemName: "minus") }.accessibilityLabel("Slower")
+                            Button { workout.command(.faster) } label: { Image(systemName: "plus") }.accessibilityLabel("Faster")
+                        }
+                    }
+                    if !free {
+                        Button { workout.command(status.isTest ? .stopTest : .skip) } label: {
+                            Label(status.isTest ? "Stop Test" : "Skip Step", systemImage: "forward.end.fill")
+                        }
+                    }
+                    if !status.isTest, status.workout.canCoolDown(at: status.clock) {
+                        Button { workout.command(.coolDown) } label: { Label("Cool Down", systemImage: "wind") }
                     }
                     Button(role: .destructive) { confirmEnd = true } label: { Label("End", systemImage: "xmark") }
                 }
                 HapticsToggle()
             }
+        }
+    }
+}
+
+/// What became of the last button press: a pause that didn't arrive must not look like one that did.
+struct CommandBanner: View {
+    let state: WorkoutManager.CommandState?
+
+    var body: some View {
+        if let state {
+            Label(text(state), systemImage: state == .failed ? "exclamationmark.triangle.fill" : state == .sent ? "checkmark" : "arrow.up")
+                .font(.footnote.bold())
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Capsule().fill(state == .failed ? Color.red : Color.gray.opacity(0.9)))
+        }
+    }
+
+    private func text(_ s: WorkoutManager.CommandState) -> String {
+        switch s {
+        case .sending: "Sending…"
+        case .sent: "Sent"
+        case .failed: "Not reached. Use the pad's remote"
         }
     }
 }

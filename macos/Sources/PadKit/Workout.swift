@@ -47,12 +47,31 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
     /// Heart-rate mode workouts: the heart-rate zone (1–5) its "Heart rate" step holds. Zones then follow
     /// heart rate, not speed: that step shows this zone and the warm-up and cool-down show zone 1.
     public var heartRateZone: Int?
+    /// A free walk or run: you set the speed as you go, and it ends when you end it or reach the goal.
+    public var free: FreeGoal?
 
-    public init(name: String, steps: [Step], thresholdKmh: Double? = nil, heartRateZone: Int? = nil) {
+    public init(name: String, steps: [Step], thresholdKmh: Double? = nil, heartRateZone: Int? = nil, free: FreeGoal? = nil) {
         self.name = name
         self.steps = steps
         self.thresholdKmh = thresholdKmh
         self.heartRateZone = heartRateZone
+        self.free = free
+    }
+
+    /// What ends a free walk by itself.
+    public enum FreeGoal: Equatable, Codable, Sendable {
+        case none, seconds(Int), metres(Int)
+    }
+
+    /// Without a time goal a free walk stops by itself after this long.
+    public static let freeMaxSeconds = 4 * 3600
+
+    public static func freeWalk(startKmh: Double, goal: FreeGoal = .none) -> Workout {
+        var seconds = freeMaxSeconds
+        if case let .seconds(s) = goal { seconds = max(60, s) }
+        var w = Workout(name: "Free walk", steps: [Step(seconds, startKmh, nil, "Free walk")], free: goal)
+        w.thresholdKmh = defaultThresholdKmh  // without one, any speed would count as the peak, and look very hard
+        return w
     }
 
     public var duration: Int { steps.reduce(0) { $0 + $1.duration } }
@@ -78,19 +97,35 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
         return (steps[i].speed(at: into) * 10).rounded() / 10
     }
 
+    /// The step the cool-down starts at: one called that, or an easy last step.
+    public var coolDownIndex: Int? {
+        if let i = steps.lastIndex(where: { ["cool down", "cooldown", "cool-down"].contains($0.label.lowercased()) }) { return i }
+        guard steps.count > 1, let last = steps.last, last.speedEnd <= peakKmh * 0.7 else { return nil }
+        return steps.count - 1
+    }
+    public func canCoolDown(at t: Double) -> Bool { free == nil && (coolDownIndex.map { locate(t).0 < $0 } ?? false) }
+
     /// Speeds limited to what the pad can do (1.0–6.0 km/h handle down, up to 12.0 handle up).
     public func clamped(min lo: Double, max hi: Double) -> Workout {
         func c(_ v: Double) -> Double { (Swift.min(Swift.max(v, lo), hi) * 10).rounded() / 10 }
         return Workout(name: name,
                        steps: steps.map { Step($0.duration, c($0.speedFrom), $0.speedTo.map(c), $0.label) },
-                       thresholdKmh: thresholdKmh, heartRateZone: heartRateZone)
+                       thresholdKmh: thresholdKmh, heartRateZone: heartRateZone, free: free)
     }
 
     // Zones, easiest to hardest: grey, blue, green, yellow, orange, red.
     static let boundsThreshold = [0.60, 0.76, 0.90, 1.05, 1.19]
     static let boundsPeak = [0.50, 0.65, 0.80, 0.90, 0.97]
 
-    /// Zone 1–6 for a speed.
+    /// What the speed colours mean, so they aren't confused with heart-rate zones (Z1 to Z5).
+    public static let speedBands = ["Recovery", "Easy", "Steady", "Threshold", "Hard", "Very hard"]
+
+    /// The name for `zone(at:kmh:)`: "Z2" when heart rate decides, else the speed band.
+    public func zoneName(at t: Double, kmh: Double? = nil) -> String {
+        let z = zone(at: t, kmh: kmh)
+        return heartRateZone != nil ? "Z\(z)" : Self.speedBands[min(max(z, 1), 6) - 1]
+    }
+
     /// Zone 1–6 for a speed in step `step`. Heart-rate mode workouts go by the step, not the speed.
     public func zone(_ kmh: Double, step: Int) -> Int {
         if let z = heartRateZone {
@@ -104,9 +139,11 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
         zone(kmh ?? target(at: t) ?? 0, step: locate(t).0)
     }
 
+    /// Without a threshold, by the fastest step. A workout that's all walking goes by the default threshold, or its fastest step would look very hard.
     public func zone(_ kmh: Double) -> Int {
         if let z = heartRateZone { return z }
-        let (ref, bounds) = thresholdKmh.map { ($0, Self.boundsThreshold) } ?? (peakKmh, Self.boundsPeak)
+        let threshold = thresholdKmh ?? (peakKmh > defaultThresholdKmh ? nil : defaultThresholdKmh)
+        let (ref, bounds) = threshold.map { ($0, Self.boundsThreshold) } ?? (peakKmh, Self.boundsPeak)
         guard ref > 0 else { return 1 }
         let f = kmh / ref
         return 1 + bounds.filter { f >= $0 }.count
@@ -145,8 +182,20 @@ public func parseDuration(_ tok: String) throws -> Int {
 }
 
 /// One step per line: `<duration> <speed or a-b> [label]`; `Nx` repeats the indented lines below; `#` comments; `name: …`.
-public func parseWorkoutText(_ text: String, defaultName: String = "Workout") throws -> Workout {
+/// A speed is in km/h, or a percentage of your threshold speed: `4m 105% Hard`, `5m 50-70% Warm up`.
+public func parseWorkoutText(_ text: String, defaultName: String = "Workout", thresholdKmh: Double = defaultThresholdKmh) throws -> Workout {
     var name = defaultName
+    var relative = false
+    func speeds(_ tok: String) -> (Double, Double?)? {
+        let percent = tok.hasSuffix("%")
+        let parts = tok.split(separator: "-", maxSplits: 1).map { $0.hasSuffix("%") ? $0.dropLast() : $0 }
+        let v = parts.compactMap { Double($0) }
+        guard !v.isEmpty, v.count == parts.count, v.allSatisfy({ $0 > 0 }), percent || !tok.contains("%") else { return nil }
+        guard percent else { return (v[0], v.count == 2 ? v[1] : nil) }
+        relative = true
+        func kmh(_ p: Double) -> Double { (p / 100 * thresholdKmh * 10).rounded() / 10 }
+        return (kmh(v[0]), v.count == 2 ? kmh(v[1]) : nil)
+    }
     var lines: [(indent: Int, text: String, n: Int)] = []
     for (idx, raw) in text.components(separatedBy: .newlines).enumerated() {
         var content = raw
@@ -185,11 +234,8 @@ public func parseWorkoutText(_ text: String, defaultName: String = "Workout") th
             let dur: Int
             do { dur = try parseDuration(parts[0]) } catch { throw WorkoutError.parse("line \(n): bad duration '\(parts[0])'") }
             guard dur > 0 else { throw WorkoutError.parse("line \(n): duration must be positive") }
-            let sp = parts[1].split(separator: "-", maxSplits: 1).map(String.init)
-            guard let a = Double(sp[0]), sp.count == 1 || Double(sp[1]) != nil else {
-                throw WorkoutError.parse("line \(n): bad speed '\(parts[1])'")
-            }
-            out.append(Step(dur, a, sp.count == 2 ? Double(sp[1]) : nil, parts.count > 2 ? parts[2] : ""))
+            guard let (a, b) = speeds(parts[1]) else { throw WorkoutError.parse("line \(n): bad speed '\(parts[1])'") }
+            out.append(Step(dur, a, b, parts.count > 2 ? parts[2] : ""))
             i += 1
         }
         return (out, i)
@@ -198,8 +244,11 @@ public func parseWorkoutText(_ text: String, defaultName: String = "Workout") th
     let (steps, end) = try block(0, lines[0].indent)
     if end != lines.count { throw WorkoutError.parse("line \(lines[end].n): indentation doesn't match any block above it") }
     guard !steps.isEmpty else { throw WorkoutError.parse("workout has no steps") }
-    return Workout(name: name, steps: steps)
+    return Workout(name: name, steps: steps, thresholdKmh: relative ? thresholdKmh : nil)
 }
+
+/// 100% in a workout file, until a fitness test or you say otherwise.
+public let defaultThresholdKmh = 6.0
 
 // MARK: - Zwift .zwo
 
@@ -263,5 +312,5 @@ public func loadWorkout(_ url: URL, thresholdKmh: Double) throws -> Workout {
     let data = try Data(contentsOf: url)
     if url.pathExtension.lowercased() == "zwo" { return try parseZwo(data, thresholdKmh: thresholdKmh) }
     guard let text = String(data: data, encoding: .utf8) else { throw WorkoutError.parse("file isn't UTF-8 text") }
-    return try parseWorkoutText(text, defaultName: url.deletingPathExtension().lastPathComponent)
+    return try parseWorkoutText(text, defaultName: url.deletingPathExtension().lastPathComponent, thresholdKmh: thresholdKmh)
 }

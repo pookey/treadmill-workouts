@@ -79,9 +79,13 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
     public var baselineVO2max: Double?
     public var baselineThresholdKmh: Double
     public var baselineTestDate: Date
+    /// How that test was done, so the retest is done the same way. Missing in older plans.
+    public var testMode: FitnessTest.Mode?
     public var paces: Paces
     public var sessions: [Session]
     public var completions: [Completion] = []
+    /// When a session's result was cleared, so the other device doesn't bring it back.
+    public var cleared: [String: Date]?
 
     public static let weekRange = 4...8
     public static let sessionsPerWeekRange = 3...4
@@ -126,6 +130,7 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         baselineVO2max = test.vo2max
         baselineThresholdKmh = t
         baselineTestDate = test.date
+        testMode = test.mode
         let p = Self.paces(thresholdKmh: t, vo2max: test.vo2max, maxKmh: maxKmh)
         paces = p
         sessions = Self.build(weeks: weeks, perWeek: perWeek, paces: p, maxKmh: maxKmh)
@@ -171,8 +176,10 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         let li = min(l, 4)
         switch k {
         case .norwegian4x4:
-            let reps = easier || l == 0 ? 3 : 4
             let v = r1(min(p.fourByFourKmh * (1 + 0.01 * Double(li)), p.thirtyKmh))
+            // When the pad can't go any faster, later weeks add a rep instead.
+            let stuck = li >= 2 && v < r1(p.fourByFourKmh * (1 + 0.01 * Double(li)))
+            let reps = easier || l == 0 ? 3 : (stuck ? 5 : 4)
             var s = [warm]
             for r in 1...reps {
                 s.append(Step(240, v, nil, "Hard \(r)/\(reps)"))
@@ -279,7 +286,7 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         guard r.date > created, let s = sessions.first(where: { $0.kind == .retest && !isFinished($0.id) }) else { return nil }
         guard next?.kind == .retest || r.date >= date(of: s).addingTimeInterval(-7 * 86400) else { return nil }
         completions.append(Completion(sessionID: s.id, date: r.date, outcome: .done,
-                                      activeSeconds: Double(r.stages.count * FitnessTest.stageSeconds + FitnessTest.warmupSeconds)))
+                                      activeSeconds: Double(FitnessTest.warmupSeconds + r.stages.reduce(0) { $0 + FitnessTest.stageLength($1.kmh) })))
         return s
     }
 
@@ -288,7 +295,10 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         completions.append(Completion(sessionID: id, date: date, outcome: outcome))
     }
 
-    public mutating func unmark(_ id: String) { completions.removeAll { $0.sessionID == id } }
+    public mutating func unmark(_ id: String, at date: Date = Date()) {
+        completions.removeAll { $0.sessionID == id }
+        cleared = (cleared ?? [:]).merging([id: date]) { _, new in new }
+    }
 
     public static let encoder: JSONEncoder = {
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; e.outputFormatting = [.prettyPrinted, .sortedKeys]; return e

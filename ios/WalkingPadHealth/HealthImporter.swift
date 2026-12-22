@@ -20,8 +20,13 @@ final class HealthImporter: ObservableObject {
     private let store = HKHealthStore()
     private var folderURL: URL?
 
+    static weak var shared: HealthImporter?
+    /// Being saved right now, so two triggers at once can't save one twice.
+    private var saving: Set<UUID> = []
+
     init() {
         restoreFolder()
+        Self.shared = self
     }
 
     // MARK: Folder (picked once, remembered as a security-scoped bookmark)
@@ -53,7 +58,9 @@ final class HealthImporter: ObservableObject {
     }
 
     func refresh() async {
-        let own = ((try? FileManager.default.contentsOfDirectory(at: importDir, includingPropertiesForKeys: nil)) ?? [])
+        let documents = importDir.deletingLastPathComponent()
+        let own = [importDir, AppModel.sessionsDir(in: documents)]
+            .flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
             .filter { $0.pathExtension == "json" }
         guard let dir = folderURL else { items = load(own); return }
         guard dir.startAccessingSecurityScopedResource() else { status = "Lost access to the folder. Choose it again."; return }
@@ -72,8 +79,16 @@ final class HealthImporter: ObservableObject {
         items = load(own + urls)
     }
 
+    /// Sessions that couldn't be saved before (e.g. the iPhone was locked): try again.
+    func retry() async {
+        await refresh()
+        guard items.contains(where: { $0.session.map { !imported.contains($0.id) } ?? false }) else { return }
+        await importNew()
+    }
+
     private func load(_ urls: [URL]) -> [Item] {
-        urls.sorted { $0.lastPathComponent > $1.lastPathComponent }.map { u in
+        var seen: Set<UUID> = []  // the same session can be here and in iCloud Drive
+        return urls.map { u in
             do {
                 let s = try HealthSession.decoder.decode(HealthSession.self, from: Data(contentsOf: u))
                 return Item(url: u, session: s, error: nil)
@@ -81,6 +96,8 @@ final class HealthImporter: ObservableObject {
                 return Item(url: u, session: nil, error: error.localizedDescription)
             }
         }
+        .filter { $0.session.map { seen.insert($0.id).inserted } ?? true }
+        .sorted { ($0.session?.start ?? .distantPast) > ($1.session?.start ?? .distantPast) }
     }
 
     // MARK: Apple Health
@@ -100,8 +117,10 @@ final class HealthImporter: ObservableObject {
         }
         var count = 0
         var skipped = 0
+        var failure: String?
         for item in items {
-            guard let s = item.session, !imported.contains(s.id) else { continue }
+            guard let s = item.session, !imported.contains(s.id), saving.insert(s.id).inserted else { continue }
+            defer { saving.remove(s.id) }
             do {
                 // Files put in Documents/Import are deliberate replacements (e.g. a rebuilt recording):
                 // save them even if another workout overlaps; only skip one this app already saved.
@@ -115,11 +134,10 @@ final class HealthImporter: ObservableObject {
                 imported.insert(s.id)
                 UserDefaults.standard.set(imported.map(\.uuidString), forKey: "imported")
             } catch {
-                status = "Couldn't save \(s.name): \(error.localizedDescription)"
-                return
+                failure = "Couldn't save \(s.name) yet: \(error.localizedDescription)"
             }
         }
-        var parts: [String] = []
+        var parts: [String] = failure.map { [$0] } ?? []
         if count > 0 { parts.append("Saved \(count) workout\(count == 1 ? "" : "s") to Apple Health.") }
         if skipped > 0 { parts.append("Skipped \(skipped) already recorded by Apple Watch.") }
         status = parts.isEmpty ? "Nothing new to save." : parts.joined(separator: " ")
@@ -131,6 +149,8 @@ final class HealthImporter: ObservableObject {
     func saveNow(_ s: HealthSession) async -> String? {
         guard HKHealthStore.isHealthDataAvailable() else { return "Apple Health isn't available on this device." }
         guard !imported.contains(s.id) else { return "Saved to Apple Health" }
+        guard saving.insert(s.id).inserted else { return "Saving to Apple Health" }
+        defer { saving.remove(s.id) }
         do {
             try await store.requestAuthorization(toShare: shareTypes, read: [HKObjectType.workoutType()])
             let note: String
@@ -145,8 +165,9 @@ final class HealthImporter: ObservableObject {
             status = "\(s.name): \(note.lowercased())."
             return note
         } catch {
-            status = "Couldn't save \(s.name): \(error.localizedDescription)"
-            return "Couldn't save to Apple Health: \(error.localizedDescription)"
+            // It's kept in the Sessions folder, and `retry` picks it up from there.
+            status = "Couldn't save \(s.name) yet: \(error.localizedDescription)"
+            return "Not in Apple Health yet. It's kept, and saved when you next unlock the iPhone with this app open."
         }
     }
 
@@ -210,6 +231,10 @@ final class HealthImporter: ObservableObject {
                                        HKMetadataKeyExternalUUID: s.id.uuidString,
                                        "WalkingPadWorkout": s.name])
         try await builder.endCollection(at: s.end)
-        _ = try await builder.finishWorkout()
+        // Nil without an error means it isn't there (seen with the iPhone locked). It's tried again later, and
+        // `alreadyInHealth` finds it by its id if it did get in.
+        guard try await builder.finishWorkout() != nil else { throw NotSaved() }
     }
+
+    struct NotSaved: LocalizedError { var errorDescription: String? { "Apple Health didn't take it (is the iPhone locked?)" } }
 }

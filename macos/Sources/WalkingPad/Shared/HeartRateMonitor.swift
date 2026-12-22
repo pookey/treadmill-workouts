@@ -6,7 +6,7 @@ import PadKit
 /// Keeps reconnecting, so a strap that drops out or is put on late is picked up.
 /// The Apple Watch (relayed by the iPhone app) is a second source, used when the strap has no reading.
 @MainActor
-final class HeartRateMonitor: NSObject, ObservableObject {
+final class HeartRateMonitor: NSObject, ObservableObject, HeartRateSource {
     static let service = CBUUID(string: "180D")
     static let measurement = CBUUID(string: "2A37")
 

@@ -10,7 +10,7 @@ import Foundation
 /// a maximal test, otherwise Tanaka: 208 − 0.7 × age). This is the standard submaximal
 /// HR–VO2 extrapolation; expect roughly ±10–15% versus a lab test.
 public enum FitnessTest {
-    public enum Mode: String, Codable, CaseIterable, Identifiable {
+    public enum Mode: String, Codable, CaseIterable, Identifiable, Sendable {
         case submaximal, maximal
         public var id: String { rawValue }
         public var title: String { self == .submaximal ? "Submaximal (stops at 85% of max HR)" : "Maximal (until you press Stop)" }
@@ -38,7 +38,7 @@ public enum FitnessTest {
         var steps = [Step(warmupSeconds, 4.0, nil, "Warm up")]
         var v = startKmh, n = 1, top = startKmh
         while v <= maxKmh + 1e-9 {
-            steps.append(Step(v <= walkingTopKmh + 1e-9 ? stageSeconds : runningStageSeconds, v, nil, "Stage \(n)"))
+            steps.append(Step(stageLength(v), v, nil, "Stage \(n)"))
             top = v
             v += stepKmh
             n += 1
@@ -47,6 +47,8 @@ public enum FitnessTest {
         steps.append(Step(cooldownSeconds, 3.5, nil, "Cool down"))
         return Workout(name: "Fitness test", steps: steps)
     }
+
+    static func stageLength(_ kmh: Double) -> Int { kmh <= walkingTopKmh + 0.05 ? stageSeconds : runningStageSeconds }
 
     public static func predictedMaxHR(age: Int) -> Double { 208 - 0.7 * Double(age) }
 
@@ -58,19 +60,19 @@ public enum FitnessTest {
         return (1 - w) * walk + w * run
     }
 
-    public struct Stage: Codable, Equatable {
+    public struct Stage: Codable, Equatable, Sendable {
         public var kmh: Double
         public var heartRate: Double
         public var vo2: Double
     }
 
-    public struct Zone: Codable, Equatable {
+    public struct Zone: Codable, Equatable, Sendable {
         public var name: String
         public var low: Int
         public var high: Int
     }
 
-    public struct Result: Codable, Equatable {
+    public struct Result: Codable, Equatable, Sendable {
         public var date: Date
         public var mode: Mode
         public var age: Int

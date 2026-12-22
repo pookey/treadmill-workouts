@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import PadKit
 #if os(macOS)
@@ -19,7 +20,8 @@ struct LibraryItem: Identifiable {
 /// pause/resume/skip/end buttons that act on the running device).
 @MainActor
 final class AppModel: ObservableObject {
-    let pad = PadClient()
+    let pad = PadClient.forApp()
+    private(set) var history: HistoryStore!
     let hr = HeartRateMonitor()
     let link: SessionLink
 
@@ -29,19 +31,27 @@ final class AppModel: ObservableObject {
     @Published private(set) var remote: LiveStatus?
     @Published private(set) var remoteTrace: [(t: Double, speed: Double, hr: Int?)] = []
     @Published private(set) var peerName: String?
-    @Published var thresholdKmh: Double {
-        didSet { UserDefaults.standard.set(thresholdKmh, forKey: "zwoThresholdKmh"); reload() }
+    /// Your threshold speed as you entered it; used when there's no fitness test, or you'd rather use your own.
+    @Published var manualThresholdKmh: Double {
+        didSet { UserDefaults.standard.set(manualThresholdKmh, forKey: "manualThresholdKmh"); reload() }
     }
+    /// Take the threshold from the latest fitness test, and follow it when it changes.
+    @Published var thresholdFromTest: Bool {
+        didSet { UserDefaults.standard.set(thresholdFromTest, forKey: "thresholdFromTest"); reload() }
+    }
+    /// 100% in workouts, and what the speed bands (easy, steady, threshold…) go by.
+    var thresholdKmh: Double {
+        if thresholdFromTest, let t = latestTest?.thresholdKmh { return t }
+        return manualThresholdKmh > 0 ? manualThresholdKmh : defaultThresholdKmh
+    }
+    /// The threshold is really yours, not the starting default.
+    var thresholdKnown: Bool { (thresholdFromTest && latestTest?.thresholdKmh != nil) || manualThresholdKmh > 0 }
     @Published var age: Int { didSet { UserDefaults.standard.set(age, forKey: "age") } }
     @Published var restingHR: Int { didSet { UserDefaults.standard.set(restingHR, forKey: "restingHR"); refreshLatestTest() } }
     /// A max heart rate you know (from a race or a hard effort); 0 when not set. It overrides the
     /// fitness test's peak and the age formula everywhere.
     @Published var knownMaxHR: Int { didSet { UserDefaults.standard.set(knownMaxHR, forKey: "knownMaxHR"); refreshLatestTest() } }
     var knownMax: Int? { (100...240).contains(knownMaxHR) ? knownMaxHR : nil }
-    /// Personal threshold speed from a fitness test; when set, every workout's zones use it.
-    @Published var personalThresholdKmh: Double? {
-        didSet { UserDefaults.standard.set(personalThresholdKmh ?? 0, forKey: "personalThresholdKmh"); reload() }
-    }
     @Published var latestTest: FitnessTest.Result?
     /// The training plan built from a fitness test, with what's been done so far.
     @Published private(set) var plan: TrainingPlan?
@@ -51,13 +61,24 @@ final class AppModel: ObservableObject {
 
     /// Saves a finished session to Apple Health, or hands it over. Returns a note for the run screen.
     /// Set by each app (the iPhone saves directly; the Mac sends it to the iPhone).
-    var saveSession: ((HealthSession) async -> String?)?
+    var saveSession: ((HealthSession) async -> String?)? {
+        didSet { if saveSession != nil { Task { await handOverRecovered() } } }
+    }
+    /// Pause the belt when nobody has been walking on it for a few seconds.
+    @Published var pauseOnStepOff: Bool = UserDefaults.standard.object(forKey: "pauseOnStepOff") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(pauseOnStepOff, forKey: "pauseOnStepOff")
+            runner?.stepOff = pauseOnStepOff ? .init() : nil
+        }
+    }
+    /// Something that happened outside a workout, shown above the workout list until it's dismissed.
+    @Published var notice: String?
     /// Called with the workout list whenever it's loaded (the iPhone app hands it to the Watch).
     var onLibrary: (([Workout]) -> Void)? { didSet { onLibrary?(workouts) } }
     /// The library, with the plan's next session first (so the Watch can start it too).
     var workouts: [Workout] {
         let next = plan?.next.flatMap { $0.kind == .retest ? nil : $0.workout }
-        return (next.map { [$0] } ?? []) + library.compactMap(\.workout)
+        return (next.map { [$0] } ?? []) + [freeWalkWorkout] + library.compactMap(\.workout)
     }
     /// The iPhone app: a session from the Mac to save to Apple Health.
     var onRemoteSession: ((HealthSession) -> Void)?
@@ -77,23 +98,34 @@ final class AppModel: ObservableObject {
         // Shown in the Files app under On My iPhone › Walking Pad.
         baseDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         #endif
-        let t = UserDefaults.standard.double(forKey: "zwoThresholdKmh")
-        thresholdKmh = t > 0 ? t : 6.0
+        let d = UserDefaults.standard
+        // Older versions kept two thresholds: one from the test, one for .zwo files (6.0 unless changed).
+        let old = d.double(forKey: "personalThresholdKmh") > 0 ? d.double(forKey: "personalThresholdKmh")
+            : d.double(forKey: "zwoThresholdKmh") == defaultThresholdKmh ? 0 : d.double(forKey: "zwoThresholdKmh")
+        manualThresholdKmh = d.object(forKey: "manualThresholdKmh") as? Double ?? old
+        thresholdFromTest = d.object(forKey: "thresholdFromTest") as? Bool ?? true
         hrName = UserDefaults.standard.string(forKey: "hrName") ?? ""
         age = UserDefaults.standard.integer(forKey: "age")
         restingHR = UserDefaults.standard.integer(forKey: "restingHR")
         knownMaxHR = UserDefaults.standard.integer(forKey: "knownMaxHR")
-        let p = UserDefaults.standard.double(forKey: "personalThresholdKmh")
-        personalThresholdKmh = p > 0 ? p : nil
         savedLatestTest = loadTests().first
         latestTest = Self.adjusted(savedLatestTest, knownMaxHR: knownMaxHR, restingHR: restingHR)
         plan = loadPlan()
         hr.preferredName = hrName
         link.onMessage = { [weak self] m in self?.handle(m) }
         link.onPeerChange = { [weak self] in self?.peerChanged() }
+        settingsSync = $age.map { _ in () }.merge(with: $restingHR.map { _ in () }, $knownMaxHR.map { _ in () }, $manualThresholdKmh.map { _ in () },
+                                                  $thresholdFromTest.map { _ in () }, $hrModeTopKmh.map { _ in () }, $hrModeMinutes.map { _ in () })
+            .merge(with: $hrModeZone.map { _ in () }, $pauseOnStepOff.map { _ in () })
+            .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
+            .sink { [weak self] in MainActor.assumeIsolated { self?.stampSettings() } }
         peerName = link.peerName
         seedWorkouts()
         reload()
+        recoverRecording()
+        history = HistoryStore(baseDir: baseDir)
+        history.onChange = { [weak self] in self?.sendSync() }
+        history.refresh()
         startDemoIfAsked()
         // A mirror with no news for a while: the other device went away mid-workout.
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -119,7 +151,9 @@ final class AppModel: ObservableObject {
     }
 
     /// True while a workout runs here (the belt has been started and it hasn't finished).
-    var localActive: Bool { runner?.active ?? false }
+    var localActive: Bool { beltCheck || runner?.active ?? false }
+    /// A belt check has the pad: never let go of it for a paired iPhone, or the belt could be left running.
+    private let beltCheck = ProcessInfo.processInfo.environment["WALKINGPAD_BELT_CHECK"] != nil
 
     // MARK: - Link
 
@@ -161,7 +195,10 @@ final class AppModel: ObservableObject {
             if runner == nil, let w = workouts.first(where: { $0.name == name }) { choose(w) }
         case let .healthSession(s):
             recordPlan(s)
+            keep(s)
             onRemoteSession?(s)
+        case let .sync(p):
+            takeSync(p)
         default:
             break
         }
@@ -170,6 +207,7 @@ final class AppModel: ObservableObject {
     private func peerChanged() {
         peerName = link.peerName
         if peerName == nil, remote != nil { remoteGone() }
+        if peerName != nil { sendSync() }
     }
 
     /// The other device's workout finished or it went away: show it no more, and look for the pad again.
@@ -201,6 +239,14 @@ final class AppModel: ObservableObject {
         let fm = FileManager.default
         try? fm.createDirectory(at: workoutsDir, withIntermediateDirectories: true)
         let existing = (try? fm.contentsOfDirectory(atPath: workoutsDir.path)) ?? []
+        // Starter files nobody has edited move to the version that goes by your threshold speed.
+        for (name, text) in BuiltinWorkouts.outdated where existing.contains(name) {
+            let url = workoutsDir.appendingPathComponent(name)
+            if let now = try? String(contentsOf: url, encoding: .utf8), now == text,
+               let new = BuiltinWorkouts.files.first(where: { $0.name == name }) {
+                try? new.text.write(to: url, atomically: true, encoding: .utf8)
+            }
+        }
         guard !existing.contains(where: { $0.hasSuffix(".txt") || $0.hasSuffix(".zwo") }) else { return }
         for (name, text) in BuiltinWorkouts.files {
             try? text.write(to: workoutsDir.appendingPathComponent(name), atomically: true, encoding: .utf8)
@@ -215,7 +261,7 @@ final class AppModel: ObservableObject {
         library = files.map { url in
             do {
                 var w = try loadWorkout(url, thresholdKmh: thresholdKmh)
-                if w.thresholdKmh == nil, let p = personalThresholdKmh { w.thresholdKmh = p }
+                if w.thresholdKmh == nil, thresholdKnown { w.thresholdKmh = thresholdKmh }
                 return LibraryItem(url: url, workout: w, error: nil)
             }
             catch { return LibraryItem(url: url, workout: nil, error: error.localizedDescription) }
@@ -223,11 +269,19 @@ final class AppModel: ObservableObject {
         onLibrary?(workouts)
     }
 
+    /// Reload pressed: files added, changed or deleted by hand go to the other device now, not at the next change.
+    func reloadAndShare() {
+        reload()
+        sendSync()
+    }
+
     private func makeRunner(_ w: Workout) -> WorkoutRunner {
         dismissRemote()
-        let r = WorkoutRunner(workout: w, pad: pad, hr: hr, link: link, outDir: baseDir)
+        let r = WorkoutRunner(workout: w, pad: pad, hr: hr, link: link, cues: CuePlayer.shared, outDir: baseDir)
+        r.stepOff = pauseOnStepOff ? .init() : nil
         r.onSession = { [weak self] s in
             self?.recordPlan(s)
+            self?.keep(s)
             return await self?.saveSession?(s)
         }
         r.onStatus = { [weak self] s in self?.onLiveStatus?(s) }
@@ -254,11 +308,37 @@ final class AppModel: ObservableObject {
 
     private func refreshLatestTest() {
         latestTest = Self.adjusted(savedLatestTest, knownMaxHR: knownMaxHR, restingHR: restingHR)
+        reload()  // the threshold may have moved
+    }
+
+    /// Opens a free walk, ready to start: + and − set the speed as you go.
+    func startFreeWalk() { choose(freeWalkWorkout) }
+
+    private var freeWalkWorkout: Workout {
+        var goal = Workout.FreeGoal.none
+        if freeGoal == .time { goal = .seconds(freeMinutes * 60) }
+        if freeGoal == .distance { goal = .metres(Int((freeKm * 1000).rounded())) }
+        var w = Workout.freeWalk(startKmh: freeStartKmh, goal: goal)
+        w.thresholdKmh = thresholdKmh
+        return w
+    }
+    enum FreeGoalKind: String, CaseIterable, Identifiable { case none = "No goal", time = "Time", distance = "Distance"; var id: String { rawValue } }
+    @Published var freeGoal = FreeGoalKind(rawValue: UserDefaults.standard.string(forKey: "freeGoal") ?? "") ?? .none {
+        didSet { UserDefaults.standard.set(freeGoal.rawValue, forKey: "freeGoal") }
+    }
+    @Published var freeMinutes = UserDefaults.standard.object(forKey: "freeMinutes") as? Int ?? 30 {
+        didSet { UserDefaults.standard.set(freeMinutes, forKey: "freeMinutes") }
+    }
+    @Published var freeKm = UserDefaults.standard.object(forKey: "freeKm") as? Double ?? 3 {
+        didSet { UserDefaults.standard.set(freeKm, forKey: "freeKm") }
+    }
+    @Published var freeStartKmh = UserDefaults.standard.object(forKey: "freeStartKmh") as? Double ?? 4 {
+        didSet { UserDefaults.standard.set(freeStartKmh, forKey: "freeStartKmh") }
     }
 
     func startFitnessTest(mode: FitnessTest.Mode) {
-        var w = FitnessTest.protocolWorkout(maxKmh: pad.maxSpeedKmh)
-        w.thresholdKmh = personalThresholdKmh
+        var w = FitnessTest.protocolWorkout(maxKmh: pad.topSpeedKmh)
+        w.thresholdKmh = thresholdKnown ? thresholdKmh : nil
         let r = makeRunner(w)
         r.test = .init(mode: mode, age: age, restingHR: restingHR > 0 ? restingHR : nil, knownMaxHR: knownMax)
         r.onTestResult = { [weak self] result in self?.saveTest(result) }
@@ -296,10 +376,10 @@ final class AppModel: ObservableObject {
     func startHeartRateMode() {
         guard let zones = hrZones, zones.indices.contains(hrModeZone) else { return }
         let zone = zones[hrModeZone]
-        let top = min(hrModeTopKmh, pad.maxSpeedKmh)
+        let top = min(hrModeTopKmh, pad.topSpeedKmh)
         let start = min(HeartRateWorkout.startSpeed(zoneIndex: hrModeZone, zone: zone, test: latestTest), top)
         var w = HeartRateWorkout.make(zoneIndex: hrModeZone, zone: zone, minutes: hrModeMinutes, startKmh: start, maxKmh: top)
-        w.thresholdKmh = personalThresholdKmh
+        w.thresholdKmh = thresholdKnown ? thresholdKmh : nil
         let r = makeRunner(w)
         r.heartRateMode = .init(control: .init(low: zone.low, high: zone.high, minKmh: max(pad.minSpeedKmh, 2.0),
                                                maxKmh: top, maxHR: maxHR),
@@ -309,8 +389,13 @@ final class AppModel: ObservableObject {
 
     private func saveTest(_ r: FitnessTest.Result) {
         savedLatestTest = r
-        latestTest = r
+        refreshLatestTest()
         if var p = plan, p.record(test: r) != nil { savePlan(p) }
+        writeTest(r)
+        sendSync()
+    }
+
+    private func writeTest(_ r: FitnessTest.Result) {
         try? FileManager.default.createDirectory(at: testsDir, withIntermediateDirectories: true)
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
         try? FitnessTest.encoder.encode(r).write(to: testsDir.appendingPathComponent("\(f.string(from: r.date)).json"))
@@ -323,11 +408,176 @@ final class AppModel: ObservableObject {
             .sorted { $0.date > $1.date }
     }
 
-    /// Use a test's threshold speed for every workout's zones (and for .zwo 100%).
-    func applyZones(from r: FitnessTest.Result) {
-        guard let t = r.thresholdKmh else { return }
-        personalThresholdKmh = t
-        thresholdKmh = t
+    // MARK: - Sharing with the other device (see `Sync`)
+
+    private var settingsSync: AnyCancellable?
+    private var takingSync = false
+
+    private var settingValues: [String: Double] {
+        ["age": Double(age), "restingHR": Double(restingHR), "knownMaxHR": Double(knownMaxHR), "manualThresholdKmh": manualThresholdKmh,
+         "thresholdFromTest": thresholdFromTest ? 1 : 0, "pauseOnStepOff": pauseOnStepOff ? 1 : 0,
+         "hrModeTopKmh": hrModeTopKmh, "hrModeMinutes": Double(hrModeMinutes), "hrModeZone": Double(hrModeZone)]
+    }
+
+    private func apply(_ key: String, _ v: Double) {
+        guard v.isFinite, (0...1000).contains(v) else { return }
+        switch key {
+        case "age": age = Int(v)
+        case "restingHR": restingHR = Int(v)
+        case "knownMaxHR": knownMaxHR = Int(v)
+        case "manualThresholdKmh": manualThresholdKmh = min(v, 20)
+        case "thresholdFromTest": thresholdFromTest = v != 0
+        case "pauseOnStepOff": pauseOnStepOff = v != 0
+        case "hrModeTopKmh": hrModeTopKmh = min(max(v, 3), 12)
+        case "hrModeMinutes": hrModeMinutes = min(max(Int(v), 5), 120)
+        case "hrModeZone": hrModeZone = min(Int(v), 4)
+        default: break
+        }
+    }
+
+    private func stored<T: Decodable>(_ key: String) -> T? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+    private func store<T: Encodable>(_ v: T, _ key: String) { UserDefaults.standard.set(try? JSONEncoder().encode(v), forKey: key) }
+
+    private var settingStamps: [String: SyncPacket.Setting] {
+        get { stored("syncSettings") ?? [:] }
+        set { store(newValue, "syncSettings") }
+    }
+
+    /// Notes when each setting changed, and shares it.
+    private func stampSettings() {
+        var stamps = settingStamps
+        // The first time, what's there has no date: a real change on either device beats it.
+        let first = stamps.isEmpty
+        var changed = false
+        for (k, v) in settingValues where stamps[k]?.value != v {
+            stamps[k] = .init(value: v, at: first ? .distantPast : Date())
+            changed = true
+        }
+        guard changed else { return }
+        settingStamps = stamps
+        if !takingSync { sendSync() }
+    }
+
+    /// The workout files here, and the ones deleted since they were last seen.
+    private func trackFiles() -> [String: SyncPacket.File] {
+        let fm = FileManager.default
+        var folder: [String: SyncPacket.File] = [:]
+        for u in (try? fm.contentsOfDirectory(at: workoutsDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        where ["txt", "zwo"].contains(u.pathExtension.lowercased()) {
+            guard let text = try? String(contentsOf: u, encoding: .utf8), text.count < 200_000 else { continue }
+            let at = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+            folder[u.lastPathComponent] = .init(text: text, at: at)
+        }
+        let known: [String: SyncPacket.File] = stored("syncFiles") ?? [:]
+        let now = Sync.track(known, folder: folder)
+        if now != known { store(now, "syncFiles") }
+        return now
+    }
+
+    private func sendSync() {
+        guard peerName != nil, !takingSync else { return }
+        stampSettings()
+        var p = SyncPacket()
+        p.settings = settingStamps
+        p.tests = loadTests()
+        if plan != nil || UserDefaults.standard.object(forKey: "planChanged") != nil {
+            p.plan = .init(plan: plan, at: UserDefaults.standard.object(forKey: "planChanged") as? Date ?? plan?.created ?? .distantPast)
+        }
+        p.files = trackFiles()
+        p.history = history.all
+        link.send(.sync(p))
+    }
+
+    private func takeSync(_ p: SyncPacket) {
+        takingSync = true
+        defer { takingSync = false }
+        stampSettings()
+        var stamps = settingStamps
+        for (k, s) in Sync.newer(p.settings, than: stamps) where settingValues[k] != nil {
+            apply(k, s.value)
+            stamps[k] = .init(value: settingValues[k] ?? s.value, at: s.at)
+        }
+        settingStamps = stamps
+
+        let files = trackFiles()
+        let newer = Sync.newer(p.files, than: files)
+        if !newer.isEmpty {
+            for (name, f) in newer {
+                let url = workoutsDir.appendingPathComponent(name)
+                if let t = f.text { try? t.write(to: url, atomically: true, encoding: .utf8) } else { try? FileManager.default.removeItem(at: url) }
+            }
+            store(files.merging(newer) { _, n in n }, "syncFiles")
+            reload()
+        }
+
+        let tests = Sync.missing(p.tests, from: loadTests())
+        if !tests.isEmpty {
+            tests.forEach(writeTest)
+            savedLatestTest = loadTests().first
+            refreshLatestTest()
+        }
+
+        let mine = plan == nil && UserDefaults.standard.object(forKey: "planChanged") == nil ? nil
+            : SyncPacket.Plan(plan: plan, at: UserDefaults.standard.object(forKey: "planChanged") as? Date ?? plan?.created ?? .distantPast)
+        if let m = Sync.merge(mine, p.plan), m.plan != plan { savePlan(m.plan, at: m.at, share: false) }
+        history.add(p.history)
+    }
+
+    // MARK: - Finished workouts
+
+    /// Every finished workout, one JSON file each, whichever app ran it. On the iPhone the Health importer
+    /// also saves from here anything that didn't make it into Apple Health first time.
+    var sessionsDir: URL { Self.sessionsDir(in: baseDir) }
+    static func sessionsDir(in base: URL) -> URL { base.appendingPathComponent("Sessions") }
+
+    @discardableResult
+    private func keep(_ s: HealthSession) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+            try HealthSession.encoder.encode(s).write(to: sessionsDir.appendingPathComponent(s.fileName), options: .atomic)
+            history?.refresh()
+            return true
+        } catch {
+            notice = "Couldn't save \(s.name): \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private var recovered: HealthSession?
+
+    /// The app closed in the middle of a workout (a crash, a flat battery): save what was recorded.
+    private func recoverRecording() {
+        let url = WorkoutRunner.journalURL(in: baseDir)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        if let r = SessionJournal.recover(url) {
+            guard (try? Fit.save(r.activity, to: baseDir, name: r.name)) != nil else { return }  // try again next time
+            if r.activity.timerSeconds ?? 0 >= WorkoutRunner.minSessionSeconds {
+                let s = HealthSession(activity: r.activity, name: r.name, id: r.id)
+                guard keep(s) else { return }
+                recovered = s
+                recordPlan(s)
+            }
+            notice = "The app closed during \(r.name). The \(formatDuration(r.activity.timerSeconds ?? 0)) up to then is saved."
+        }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private func handOverRecovered() async {
+        guard let s = recovered, let saveSession else { return }
+        recovered = nil
+        _ = await saveSession(s)
+    }
+
+    /// The app is about to be closed: stop the belt and keep the recording.
+    func shutdown() async {
+        if let r = runner { await r.shutdown() } else if pad.connected, pad.data.moving { try? await pad.pause() }
+    }
+
+    /// The belt is moving with no workout open here (after a crash, or started from the remote).
+    func stopBelt() async {
+        do { try await pad.pause() } catch { notice = "The belt didn't stop: \(error.localizedDescription). Use the remote." }
     }
 
     // MARK: - Training plan
@@ -339,7 +589,7 @@ final class AppModel: ObservableObject {
         return try? TrainingPlan.decoder.decode(TrainingPlan.self, from: d)
     }
 
-    private func savePlan(_ p: TrainingPlan?) {
+    private func savePlan(_ p: TrainingPlan?, at: Date = Date(), share: Bool = true) {
         plan = p
         if let p {
             try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
@@ -347,7 +597,9 @@ final class AppModel: ObservableObject {
         } else {
             try? FileManager.default.removeItem(at: planURL)
         }
+        UserDefaults.standard.set(at, forKey: "planChanged")
         onLibrary?(workouts)
+        if share { sendSync() }
     }
 
     /// Builds a plan from the latest fitness test. Replaces any plan there was.
@@ -373,12 +625,13 @@ final class AppModel: ObservableObject {
     /// Opens a plan session, ready to start. The retest is the fitness test itself.
     func startPlanSession(_ s: TrainingPlan.Session) {
         guard runner == nil, !localActive else { return }
-        if s.kind == .retest { startFitnessTest(mode: .submaximal) } else { choose(s.workout) }
+        if s.kind == .retest { startFitnessTest(mode: plan?.testMode ?? latestTest?.mode ?? .submaximal) } else { choose(s.workout) }
     }
 
     func back() {
         guard let r = runner, [.ready, .done, .error].contains(r.state) else { return }
-        if r.state != .done, r.active || r.state == .error { link.send(.workoutEnded(sessionID: r.sessionID)) }
+        // Never throw away a recording: ending it saves it, and shows the finished screen.
+        if r.active { Task { await r.end() }; return }
         link.send(.controller(device: link.deviceName, sessionID: nil))
         pad.onData = nil
         pad.onDisconnect = nil

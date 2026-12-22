@@ -27,106 +27,135 @@ struct DeviceStatus: View {
     }
 }
 
-struct LibraryView: View {
+/// Above the workout list: the belt running with no workout open, a pad problem, or a recovered recording.
+struct NoticeBanner: View {
     @ObservedObject var model: AppModel
-    @State private var showTest = false
-    @State private var showResult = false
-    @State private var showHRMode = false
-    @State private var showPlan = false
-    @State private var showPlanSetup = false
-    private let columns = [GridItem(.adaptive(minimum: compactLayout ? 160 : 260), spacing: 14)]
+    @ObservedObject var pad: PadClient
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if compactLayout {
-                Text("Workouts").font(.largeTitle.bold())
-                DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName)
-            } else {
-                HStack {
-                    Text("Workouts").font(.largeTitle.bold())
-                    Spacer()
+        if pad.connected, pad.data.moving {
+            HStack {
+                Label(String(format: "The belt is running at %.1f km/h", pad.data.speedKmh), systemImage: "figure.walk.motion")
+                Spacer()
+                Button("Stop Belt") { Task { await model.stopBelt() } }.buttonStyle(.borderedProminent).tint(.red)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.25)))
+        }
+        if let e = pad.lastError { WarningLine(text: e) }
+        if let n = model.notice {
+            HStack(alignment: .firstTextBaseline) {
+                Label(n, systemImage: "info.circle").fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("OK") { model.notice = nil }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+        }
+    }
+}
+
+struct LibraryView: View {
+    @ObservedObject var model: AppModel
+    @State private var sheet: Sheet?
+    enum Sheet: String, Identifiable { case test, result, heartRate, freeWalk, plan, planSetup, settings, history; var id: String { rawValue } }
+    private let columns = [GridItem(.adaptive(minimum: compactLayout ? 300 : 260), spacing: 12)]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if compactLayout {
+                    DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName)
+                } else {
+                    HStack(spacing: 14) {
+                        Text("Workouts").font(.largeTitle.bold()).lineLimit(1).fixedSize()
+                        Spacer()
+                        Button { sheet = .history } label: { Label("History", systemImage: "chart.bar.fill") }
+                        Button { sheet = .settings } label: { Label("Settings", systemImage: "gearshape") }
+                            .keyboardShortcut(",", modifiers: .command)
+                    }
                     DeviceStatus(pad: model.pad, hr: model.hr, peer: model.peerName)
                 }
-            }
-            if model.pad.status == .released {
-                Button { model.takePad() } label: { Label("Pad in use on another device. Use it here", systemImage: "arrow.triangle.2.circlepath") }
-                    .buttonStyle(.bordered)
-            }
-            let testRow = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-            testRow {
-                Button { showTest = true } label: { Label("Fitness Test", systemImage: "heart.text.square") }
-                    .buttonStyle(.borderedProminent).tint(.pink)
-                Button { showHRMode = true } label: { Label("Heart-Rate Mode", systemImage: "heart.circle") }
-                    .buttonStyle(.borderedProminent).tint(.red)
-                if let t = model.latestTest {
-                    Button("Last test: VO2max \(t.vo2max.map { String(format: "%.0f", $0) } ?? "–") · \(t.date.formatted(date: .abbreviated, time: .omitted))") { showResult = true }
-                        #if os(macOS)
-                        .buttonStyle(.link)
-                        #endif
+                NoticeBanner(model: model, pad: model.pad)
+                if model.pad.status == .released {
+                    Button { model.takePad() } label: { Label("Pad in use on another device. Use it here", systemImage: "arrow.triangle.2.circlepath") }
+                        .buttonStyle(.bordered)
                 }
-                if !compactLayout { Spacer() }
-                if let p = model.personalThresholdKmh {
-                    Text(String(format: "Zones use your threshold speed: %.1f km/h", p)).font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            ScrollView {
-                TodayCard(model: model, showPlan: $showPlan, showSetup: $showPlanSetup, showTest: $showTest).padding(.bottom, 4)
-                LazyVGrid(columns: columns, spacing: 14) {
+                TodayCard(model: model, showPlan: showing(.plan), showSetup: showing(.planSetup), showTest: showing(.test))
+                quickStarts
+                Text("Workouts").font(.title2.bold()).padding(.top, 4)
+                LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(model.library) { item in
                         WorkoutCard(item: item) { if let w = item.workout { model.choose(w) } }
                     }
                 }
             }
-            #if os(macOS)
-            HStack(spacing: 16) {
-                Button("Workouts Folder") { model.openWorkoutsFolder() }.fixedSize()
-                Button("Reload") { model.reload() }.fixedSize()
-                Button("FIT Files") { model.openFitFolder() }.fixedSize()
-                CueSettings()
-                Spacer()
-                settings
-            }
-            .font(.callout)
-            #else
-            VStack(alignment: .leading, spacing: 8) {
-                HStack { settings }
-                HStack(spacing: 16) {
-                    Button("Reload Workouts") { model.reload() }
-                    CueSettings()
-                }
-            }
-            .font(.callout)
-            #endif
-            Text("Add workouts as .txt (one step per line, e.g. \"5m 3.0-5.0 Warm up\", \"10x\" then indented \"30s 6.0\" and \"15s 3.5\") or Zwift .zwo files" + (compactLayout ? ", in the Files app under On My iPhone › Walking Pad › Workouts." : "."))
-                .font(.footnote).foregroundStyle(.secondary)
+            .padding(compactLayout ? 16 : 24)
         }
-        .padding(compactLayout ? 16 : 24)
-        .sheet(isPresented: $showTest) { FitnessTestSetup(model: model, isPresented: $showTest) }
-        .sheet(isPresented: $showHRMode) { HeartRateModeSetup(model: model, isPresented: $showHRMode) }
-        .sheet(isPresented: $showPlanSetup) { PlanSetup(model: model, isPresented: $showPlanSetup) }
-        .sheet(isPresented: $showPlan) {
-            PlanView(model: model, onClose: { showPlan = false }, onNewPlan: {
-                showPlan = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showPlanSetup = true }
-            })
-        }
-        .sheet(isPresented: $showResult) {
-            if let t = model.latestTest { FitnessTestResultView(model: model, result: t) { showResult = false } }
+        .sheet(item: $sheet) { which in content(which) }
+    }
+
+    private func showing(_ s: Sheet) -> Binding<Bool> {
+        Binding(get: { sheet == s }, set: { sheet = $0 ? s : (sheet == s ? nil : sheet) })
+    }
+
+    /// Workouts that aren't in the list because they're made for you as you start them.
+    private var quickStarts: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: compactLayout ? 150 : 220), spacing: 12)], spacing: 12) {
+            quick("Free Walk", "Set the speed as you go", "figure.walk", .green) { sheet = .freeWalk }
+            quick("Heart Rate", "The belt keeps you in a zone", "heart.circle", .red) { sheet = .heartRate }
+            // Without a plan or a test, the card above already offers the test.
+            if model.plan != nil || model.latestTest?.thresholdKmh != nil {
+                quick("Fitness Test", "Zones and VO2max", "heart.text.square", .pink) { sheet = .test }
+            }
+            if let t = model.latestTest {
+                quick(t.vo2max.map { String(format: "VO2max %.0f", $0) } ?? "Last test", t.date.formatted(date: .abbreviated, time: .omitted), "doc.text.magnifyingglass", .blue) { sheet = .result }
+            }
         }
     }
-}
 
-extension LibraryView {
-    @ViewBuilder var settings: some View {
-        Text(".zwo threshold").fixedSize()
-        TextField("", value: $model.thresholdKmh, format: .number.precision(.fractionLength(1)))
-            .frame(width: 50)
-            #if os(iOS)
-            .keyboardType(.decimalPad)
-            #endif
-        Text("km/h").fixedSize()
-        if !compactLayout { Text("· HR strap").fixedSize().padding(.leading, 8) }
-        TextField("HR strap (any)", text: $model.hrName).frame(width: 110)
+    private func quick(_ title: String, _ detail: String, _ symbol: String, _ colour: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).font(.title2).foregroundStyle(colour).frame(width: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background(RoundedRectangle(cornerRadius: 14).fill(colour.opacity(0.16)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    @ViewBuilder private func content(_ which: Sheet) -> some View {
+        switch which {
+        case .test: FitnessTestSetup(model: model, isPresented: showing(.test))
+        case .heartRate: HeartRateModeSetup(model: model, isPresented: showing(.heartRate))
+        case .freeWalk: FreeWalkSetup(model: model, isPresented: showing(.freeWalk))
+        case .planSetup: PlanSetup(model: model, isPresented: showing(.planSetup))
+        case .plan:
+            PlanView(model: model, onClose: { sheet = nil }, onNewPlan: { sheet = .planSetup })
+        case .result:
+            if let t = model.latestTest { FitnessTestResultView(model: model, result: t) { sheet = nil } }
+        case .settings: closable("Settings") { SettingsView(model: model) }.frame(width: 520, height: 640)
+        case .history: closable("History") { HistoryView(model: model, history: model.history) }.frame(width: 860, height: 680)
+        }
+    }
+
+    /// The Mac's sheets for what the iPhone has as tabs.
+    private func closable<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
+        VStack(spacing: 0) {
+            Text(title).font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 6)
+            c()
+            HStack { Spacer(); Button("Done") { sheet = nil }.keyboardShortcut(.defaultAction) }.padding(14)
+        }
     }
 }
 
@@ -140,7 +169,7 @@ struct WorkoutCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.title).font(.headline)
                 if let w = item.workout {
-                    Text("\(formatDuration(Double(w.duration))) · \(w.steps.count) steps").font(.caption).foregroundStyle(.secondary)
+                    Text("\(formatDuration(Double(w.duration))) · up to \(String(format: "%.1f", w.peakKmh)) km/h").font(.caption).foregroundStyle(.secondary)
                     ProfileChart(workout: w).frame(height: 64).clipShape(RoundedRectangle(cornerRadius: 4))
                 } else {
                     Text(item.error ?? "Can't read this file").font(.caption).foregroundStyle(.red)
@@ -149,6 +178,7 @@ struct WorkoutCard: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(hover ? 0.10 : 0.06)))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(item.workout == nil)

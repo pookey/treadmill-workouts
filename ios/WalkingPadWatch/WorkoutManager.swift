@@ -79,8 +79,34 @@ final class WorkoutManager: NSObject, ObservableObject {
     /// Open this workout on the iPhone, ready to start.
     func choose(_ w: Workout) { send(.chooseWorkout(name: w.name)) }
 
-    /// Start, pause, resume, skip or end the pad workout on the iPhone or Mac.
-    func command(_ c: LiveCommand) { send(.command(c)) }
+    /// Start, pause, resume, skip or end the pad workout on the iPhone or Mac. The Watch taps once it has
+    /// been delivered, and says so clearly when it hasn't.
+    func command(_ c: LiveCommand) {
+        commandID += 1
+        let id = commandID
+        commandState = .sending
+        deliver(.command(c)) { [weak self] ok in
+            guard let self, id == self.commandID else { return }
+            self.commandState = ok ? .sent : .failed
+            WKInterfaceDevice.current().play(ok ? .click : .failure)
+            Task {
+                try? await Task.sleep(for: .seconds(ok ? 2 : 6))
+                if id == self.commandID { self.commandState = nil }
+            }
+        }
+        // No answer either way counts as not delivered.
+        Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard id == self.commandID, self.commandState == .sending else { return }
+            self.commandState = .failed
+            WKInterfaceDevice.current().play(.failure)
+        }
+    }
+
+    enum CommandState { case sending, sent, failed }
+    /// What became of the last button press.
+    @Published private(set) var commandState: CommandState?
+    private var commandID = 0
 
     private func takeContext(_ ctx: [String: Any]) {
         if let d = ctx["library"] as? Data, case let .library(ws)? = try? LiveMessage.decode(d) { library = ws }
@@ -210,15 +236,28 @@ final class WorkoutManager: NSObject, ObservableObject {
         }
     }
 
-    private func send(_ m: LiveMessage) {
-        guard let d = try? m.encoded() else { return }
-        if let s = session {
-            s.sendToRemoteWorkoutSession(data: d) { [weak self] ok, _ in
-                Task { @MainActor in self?.phoneLinked = ok }
+    private func send(_ m: LiveMessage) { deliver(m) { _ in } }
+
+    /// Over the mirrored workout session if there is one, else WatchConnectivity (also when the mirrored
+    /// session fails). `done` says whether the iPhone got it.
+    private func deliver(_ m: LiveMessage, done: @escaping @MainActor (Bool) -> Void) {
+        guard let d = try? m.encoded() else { done(false); return }
+        guard let s = session else { deliverDirect(d, done: done); return }
+        s.sendToRemoteWorkoutSession(data: d) { [weak self] ok, _ in
+            Task { @MainActor in
+                self?.phoneLinked = ok
+                if ok { done(true) } else if case .command = m { self?.deliverDirect(d, done: done) } else { done(false) }
             }
-        } else if WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable {
-            WCSession.default.sendMessageData(d, replyHandler: nil, errorHandler: nil)
         }
+    }
+
+    private func deliverDirect(_ d: Data, done: @escaping @MainActor (Bool) -> Void) {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable else {
+            done(false)
+            return
+        }
+        WCSession.default.sendMessageData(d, replyHandler: { _ in Task { @MainActor in done(true) } },
+                                          errorHandler: { _ in Task { @MainActor in done(false) } })
     }
 
     private func received(_ data: [Data]) {

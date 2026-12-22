@@ -30,6 +30,7 @@ The status markers mean:
 
 - Only **one central** can be connected at a time.
 - While connected, the pad stops advertising.
+- When it is off, the pad does not advertise at all. Its remote wakes it. ❓ How the remote does that (Bluetooth or another 2.4 GHz radio) is not known yet.
 
 ## 2. GATT map
 

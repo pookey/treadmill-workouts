@@ -58,6 +58,15 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
         laps = a.laps.map { Lap(start: $0.start, end: $0.end) }
     }
 
+    /// "2026-12-21-183000-1A2B3C4D.json": sorts by date, and the same session always gets the same name.
+    public var fileName: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd-HHmmss"
+        return "\(f.string(from: start))-\(id.uuidString.prefix(8)).json"
+    }
+
     public static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601

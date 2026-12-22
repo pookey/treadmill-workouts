@@ -65,7 +65,7 @@ final class LiveActivityController {
         guard let l = last else { return true }
         if c.state != l.state || c.stepNumber != l.stepNumber || c.targetKmh != l.targetKmh || c.zone != l.zone { return true }
         // The clock drifted from what the views are counting to (a skip, a stall, a slow belt start).
-        if c.running, abs(c.stepEnds.timeIntervalSince(l.stepEnds)) > 2 { return true }
+        if c.running, abs((c.since ?? c.stepEnds).timeIntervalSince(l.since ?? l.stepEnds)) > 2 { return true }
         // Keep it fresh before it would show as out of date.
         if Date().timeIntervalSince(lastPush) > 20 { return true }
         guard Date().timeIntervalSince(lastPush) >= 3 else { return false }
@@ -82,22 +82,28 @@ final class LiveActivityController {
         let w = s.workout
         let (i, into) = w.locate(s.clock)
         let step = i < w.steps.count ? w.steps[i] : nil
-        let stepLeft = step.map { max(0, Double($0.duration) - into) } ?? 0
+        // A free walk without a time goal has no end to count down to: show the time so far.
+        var openEnded = false
+        if let free = w.free, case .seconds = free {} else if w.free != nil { openEnded = true }
+        let stepLeft = openEnded ? s.clock : step.map { max(0, Double($0.duration) - into) } ?? 0
         let total = Double(w.duration)
         let left = max(0, total - s.clock)
-        let target = w.target(at: s.clock)
+        let target = s.target
+        var progress = total > 0 ? min(1, s.clock / total) : 0
+        if case let .metres(m)? = w.free { progress = min(1, Double(s.distanceM) / Double(max(m, 1))) }
         let now = Date()
         return .init(
-            state: s.state, message: s.message,
+            state: s.state, message: s.warning ?? s.message,
             stepNumber: i + 1, stepCount: w.steps.count,
             stepLabel: step.map { $0.label.isEmpty ? "Step \(i + 1)" : $0.label } ?? "Finished",
             targetKmh: target, speedKmh: s.speedKmh,
             stepRemaining: stepLeft, workoutRemaining: left,
             stepEnds: now.addingTimeInterval(stepLeft), workoutEnds: now.addingTimeInterval(left),
-            progress: total > 0 ? min(1, s.clock / total) : 0,
+            progress: progress,
             heartRate: s.heartRate,
-            zone: target.map(w.zone) ?? 1,
+            zone: target.map { w.zone(at: s.clock, kmh: $0) } ?? 1,
             next: i + 1 < w.steps.count ? w.steps[i + 1].summary : nil,
-            distanceM: s.distanceM)
+            distanceM: s.distanceM,
+            since: openEnded && s.state == "running" ? now.addingTimeInterval(-s.clock) : nil)
     }
 }
