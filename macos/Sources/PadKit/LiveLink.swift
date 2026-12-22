@@ -34,6 +34,8 @@ public enum LiveMessage: Codable, Equatable, Sendable {
     /// App to app: whether this device has the pad and a heart-rate strap connected, so the other one doesn't
     /// look as if it's searching for them in vain.
     case holding(pad: Bool, strap: Bool)
+    /// App to app: a reading from the strap connected to this device, for the other one if it has no strap.
+    case strapReading(bpm: Int)
     /// App to app: settings, tests, plan, workout files and history (see `Sync`). Only over the paired, encrypted link.
     case sync(SyncPacket)
     /// Watch to iPhone: the Watch app opened; please send the workout list (and status, if one is running).

@@ -415,6 +415,8 @@ final class BeltTests: XCTestCase {
         r.coolDown()
         XCTAssertEqual(r.stepIndex, 3)
         XCTAssertFalse(r.canCoolDown)
+        XCTAssertGreaterThanOrEqual(r.clock, 180)
+        XCTAssertLessThan(r.movingSeconds, 60, "jumping ahead isn't time walked")
         await until("at 3.2") { abs(self.pad.data.speedKmh - 3.2) < 0.05 }
         await r.end()
     }

@@ -4,7 +4,8 @@ import PadKit
 
 /// Any Bluetooth heart-rate strap (standard Heart Rate service), e.g. a Polar H10.
 /// Keeps reconnecting, so a strap that drops out or is put on late is picked up.
-/// The Apple Watch (relayed by the iPhone app) is a second source, used when the strap has no reading.
+/// A strap connected to the paired Mac or iPhone is the second source, used when there's no reading from one here.
+/// The Apple Watch (relayed by the iPhone app) is the third.
 @MainActor
 final class HeartRateMonitor: NSObject, ObservableObject, HeartRateSource {
     static let service = CBUUID(string: "180D")
@@ -16,8 +17,12 @@ final class HeartRateMonitor: NSObject, ObservableObject, HeartRateSource {
     @Published private(set) var source: Source = .strap
     private var updated = Date.distantPast
     private var strapUpdated = Date.distantPast
+    private var peerStrapUpdated = Date.distantPast
 
-    enum Source { case strap, watch }
+    enum Source { case strap, peerStrap, watch }
+
+    /// Called with each reading from the strap connected here.
+    var onStrapReading: ((Int) -> Void)?
 
     /// Match straps whose name contains this (e.g. "Polar H10"). Empty: the first strap found.
     var preferredName = ""
@@ -38,9 +43,18 @@ final class HeartRateMonitor: NSObject, ObservableObject, HeartRateSource {
 
     var connected: Bool { status == "connected" }
 
-    /// A reading from the Apple Watch. The strap wins while it has a fresh reading (it's more accurate).
-    func watchReading(_ value: Int) {
+    /// A reading from the strap connected to the paired device.
+    func peerStrapReading(_ value: Int) {
         guard value > 0, Date().timeIntervalSince(strapUpdated) > 5 else { return }
+        bpm = value
+        updated = Date()
+        peerStrapUpdated = updated
+        source = .peerStrap
+    }
+
+    /// A reading from the Apple Watch. A strap wins while it has a fresh reading (it's more accurate).
+    func watchReading(_ value: Int) {
+        guard value > 0, Date().timeIntervalSince(max(strapUpdated, peerStrapUpdated)) > 5 else { return }
         bpm = value
         updated = Date()
         source = .watch
@@ -133,6 +147,7 @@ extension HeartRateMonitor: CBCentralManagerDelegate, CBPeripheralDelegate {
             updated = Date()
             strapUpdated = updated
             source = .strap
+            onStrapReading?(hr)
         }
     }
 }

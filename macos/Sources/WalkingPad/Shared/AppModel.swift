@@ -125,6 +125,10 @@ final class AppModel: ObservableObject {
             .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.stampSettings() } }
         peerName = link.peerName
+        hr.onStrapReading = { [weak self] bpm in
+            guard let self, self.peerName != nil, !self.peerHas.strap else { return }
+            self.link.send(.strapReading(bpm: bpm))
+        }
         holdingWatch = pad.$status.combineLatest(hr.$status)
             .map { Holding(pad: $0 == .connected, strap: $1 == "connected") }
             .removeDuplicates()
@@ -215,6 +219,8 @@ final class AppModel: ObservableObject {
             takeSync(p)
         case let .holding(pad, strap):
             peerHas = Holding(pad: pad, strap: strap)
+        case let .strapReading(bpm):
+            hr.peerStrapReading(bpm)
         default:
             break
         }

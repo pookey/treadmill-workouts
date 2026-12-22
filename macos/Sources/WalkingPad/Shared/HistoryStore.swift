@@ -11,6 +11,8 @@ final class HistoryStore: ObservableObject {
         var summaries: [WorkoutSummary] = []
         /// File names already read.
         var seen: Set<String> = []
+        /// 2: files are read once more, to correct the time of workouts with skipped steps.
+        var version: Int?
     }
     private var index = Index()
     private let baseDir: URL
@@ -25,6 +27,7 @@ final class HistoryStore: ObservableObject {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Walking Pad")
         indexURL = support.appendingPathComponent("history.json")
         if let d = try? Data(contentsOf: indexURL), let i = try? JSONDecoder().decode(Index.self, from: d) { index = i }
+        if index.version != 2 { index.seen = []; index.version = 2 }
         all = index.summaries
     }
 
@@ -48,7 +51,7 @@ final class HistoryStore: ObservableObject {
     /// Workouts from the other device.
     func add(_ more: [WorkoutSummary]) {
         let merged = History.merge(index.summaries, more)
-        if merged.count != index.summaries.count { store(merged) }
+        if merged != index.summaries { store(merged) }
     }
 
     private func store(_ s: [WorkoutSummary]) {

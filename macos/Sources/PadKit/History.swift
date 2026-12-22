@@ -21,7 +21,8 @@ public struct WorkoutSummary: Codable, Equatable, Identifiable, Sendable {
     public var maxHR: Int? { secondsAtBpm.keys.max() }
 
     public init(_ s: HealthSession) {
-        id = s.id; name = s.name; start = s.start; activeSeconds = s.activeSeconds
+        id = s.id; name = s.name; start = s.start
+        activeSeconds = min(s.activeSeconds, s.end.timeIntervalSince(s.start))  // older versions counted skipped steps
         distanceM = s.distanceM; kcal = s.kcal; steps = s.steps
         secondsAtBpm = [:]
         for (i, p) in s.heartRate.enumerated() where p.value > 0 {
@@ -72,7 +73,11 @@ public enum History {
     /// Both lists together, newest first, each workout once.
     public static func merge(_ a: [WorkoutSummary], _ b: [WorkoutSummary]) -> [WorkoutSummary] {
         var out = a
-        for s in b where !out.contains(where: { $0.isSame(as: s) }) { out.append(s) }
+        for s in b {
+            guard let i = out.firstIndex(where: { $0.isSame(as: s) }) else { out.append(s); continue }
+            // The same workout with less time is the corrected one (older versions counted skipped steps).
+            if out[i].id == s.id { out[i].activeSeconds = min(out[i].activeSeconds, s.activeSeconds) }
+        }
         return out.sorted { $0.start > $1.start }
     }
 

@@ -35,7 +35,9 @@ public final class WorkoutRunner: ObservableObject {
         didSet { if state != oldValue { sendStatus(force: true) } }
     }
     @Published public private(set) var message = ""
-    @Published public private(set) var clock: Double = 0  // workout seconds done (moving time)
+    @Published public private(set) var clock: Double = 0  // where in the workout we are, in seconds
+    /// Seconds the belt has moved. Unlike `clock`, skipping, repeating or jumping to the cool-down doesn't change it.
+    public private(set) var movingSeconds: Double = 0
     @Published public private(set) var cadence = 0
     @Published public private(set) var savedURL: URL?
     @Published public private(set) var trace: [(t: Double, speed: Double, hr: Int?)] = []
@@ -219,7 +221,7 @@ public final class WorkoutRunner: ObservableObject {
         cadence = cadenceEstimator.update(t: now.timeIntervalSince1970, steps: d.steps, moving: d.moving)
         let s = Fit.Sample(time: now, distanceM: Double(distanceM), speedKmh: d.speedKmh, cadenceSpm: cadence, heartRate: hr.current)
         activity?.samples.append(s)
-        journal?.add(s, clock: clock, kcal: kcal, steps: steps)
+        journal?.add(s, clock: movingSeconds, kcal: kcal, steps: steps)
         if now.timeIntervalSince(lastWatchSend) >= 1 {
             lastWatchSend = now
             link.send(.pad(.init(sessionID: sessionID, speedKmh: d.speedKmh, distanceM: Double(distanceM),
@@ -498,6 +500,7 @@ public final class WorkoutRunner: ObservableObject {
 
         let before = stepIndex
         let was = clock
+        movingSeconds += dt
         if !holdClock { clock += dt }
         cue(from: was)
         trace.append((clock, pad.data.speedKmh, hr.current))
@@ -627,14 +630,14 @@ public final class WorkoutRunner: ObservableObject {
         a.laps = laps.filter { $0.end.timeIntervalSince($0.start) >= 1 }
         a.kcal = kcal
         a.steps = steps
-        a.timerSeconds = clock
+        a.timerSeconds = movingSeconds
         guard !a.samples.isEmpty else { journal?.remove(); journal = nil; return nil }
         do {
             savedURL = try Fit.save(a, to: outDir, name: workout.name)
         } catch {
             message = "Couldn't save the FIT file: \(error.localizedDescription)"
         }
-        if clock >= Self.minSessionSeconds {
+        if movingSeconds >= Self.minSessionSeconds {
             // Always saved with the pad's and the strap's full data. A Watch linked to this workout
             // doesn't save its own copy (see WorkoutManager.finish), so there's no double count.
             pendingSession = HealthSession(activity: a, name: workout.name, id: sessionID)

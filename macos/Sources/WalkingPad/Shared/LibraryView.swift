@@ -25,7 +25,7 @@ struct DeviceStatus: View {
                 }
             } icon: { Circle().fill(pad.connected ? .green : peerHas.pad ? .blue : .orange).frame(width: 8, height: 8) }
             Label {
-                Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : "") }
+                Text(hr.bpm.map { "HR: \($0) bpm" + (hr.source == .watch ? " (Watch)" : hr.source == .peerStrap ? " (from \(peer ?? other))" : "") }
                      ?? (!hr.connected && peerHas.strap ? "HR: connected to \(peer ?? other)" : "HR: \(hr.status)"))
                     .fixedSize()
             } icon: { Image(systemName: "heart.fill").foregroundStyle(hr.bpm != nil ? .red : .secondary) }

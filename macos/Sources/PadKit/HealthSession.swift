@@ -43,7 +43,8 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
         self.name = name
         start = a.start
         end = ([a.start] + a.samples.map(\.time) + a.laps.map(\.end)).max()!
-        activeSeconds = a.timerSeconds ?? end.timeIntervalSince(start)
+        // Never more than start to end: older versions counted skipped steps as time walked.
+        activeSeconds = min(a.timerSeconds ?? .infinity, end.timeIntervalSince(start))
         distanceM = a.samples.last?.distanceM ?? 0
         kcal = Double(a.kcal)
         steps = a.steps

@@ -44,6 +44,21 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(History.id(forStart: t0), History.id(forStart: t0))
     }
 
+    /// Older versions saved where the workout had got to, skipped steps included, as the time walked.
+    func testTimeWithSkippedStepsIsCorrected() {
+        var a = activity()
+        a.timerSeconds = 3600
+        let fixed = HealthSession(activity: a, name: "Test")
+        XCTAssertEqual(fixed.activeSeconds, 600)
+        var old = fixed
+        old.activeSeconds = 3600
+        XCTAssertEqual(WorkoutSummary(old).activeSeconds, 600)
+        var kept = WorkoutSummary(fixed)
+        kept.activeSeconds = 3600
+        XCTAssertEqual(History.merge([kept], [WorkoutSummary(old)]).map(\.activeSeconds), [600])
+        XCTAssertEqual(History.merge([WorkoutSummary(old)], [kept]).map(\.activeSeconds), [600])
+    }
+
     func testWeeks() {
         var cal = Calendar(identifier: .iso8601)
         cal.timeZone = TimeZone(identifier: "UTC")!

@@ -32,7 +32,7 @@ Pair once: **Settings › Pair with iPhone…** on the Mac and **Settings › Pa
 Needs watchOS 10. It lists the workouts and is a remote for the running one: start, pause, faster, slower, skip, cool down, end. It taps your wrist before and at each step. A button press that doesn't reach the iPhone says so, so you know to use the pad's own remote.
 
 - **It opens by itself.** When a pad workout starts on the iPhone (or on the Mac, with the iPhone app linked), the iPhone opens the Watch app with a tap on your wrist, and it stays in front until the workout ends. The Watch has to be on your wrist and unlocked. If it hasn't joined after about 25 seconds, the iPhone says so.
-- During a pad workout the Watch runs a workout of its own to read your heart rate, which goes to the iPhone (and the Mac). A strap on the iPhone or Mac wins when both are on. The iPhone saves the workout to Health; the Watch's own copy is thrown away, so nothing counts twice.
+- During a pad workout the Watch runs a workout of its own to read your heart rate, which goes to the iPhone (and the Mac). A strap on the iPhone or Mac wins when both are on, and its readings reach whichever of the two runs the workout. The iPhone saves the workout to Health; the Watch's own copy is thrown away, so nothing counts twice.
 - **Record only** (Walk or Run on the Watch, without the pad) is a normal Watch workout and is saved by the Watch.
 
 ## Live Activity (Lock Screen and Dynamic Island)
