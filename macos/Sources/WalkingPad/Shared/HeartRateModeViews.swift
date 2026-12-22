@@ -49,13 +49,14 @@ struct HeartRateModeSetup: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Stepper("Heart-rate part: \(model.hrModeMinutes) min", value: $model.hrModeMinutes, in: 5...120, step: 5)
-            Stepper(String(format: "Top speed: %.1f km/h", model.hrModeTopKmh),
-                    value: $model.hrModeTopKmh, in: 3...12, step: 0.5)
+            let highest = max(model.pad.topSpeedKmh, 3)
+            let top = Binding(get: { min(model.hrModeTopKmh, highest) }, set: { model.hrModeTopKmh = $0 })
+            Stepper(String(format: "Top speed: %.1f km/h", top.wrappedValue), value: top, in: 3...highest, step: 0.5)
             if !model.hr.connected, model.hr.current == nil {
                 Label("No heart rate yet. Put on your strap, or start the workout on the Watch.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
-            if model.hrModeTopKmh > model.pad.maxSpeedKmh {
+            if model.pad.limited, model.hrModeTopKmh > model.pad.maxSpeedKmh {
                 Label(String(format: "The handle is down, so the belt stops at %.0f km/h", model.pad.maxSpeedKmh), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
@@ -69,7 +70,7 @@ struct HeartRateModeSetup: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(zones == nil)
             }
-            Text("Without a heart-rate reading the speed never rises, and after a minute it eases down to a walk. The remote's +/- and pause always work; heart-rate mode carries on from the speed you set.")
+            Text("Without a heart-rate reading the speed never rises, and after a minute it eases down to a walk. The \(model.pad.kind == .r3 ? "remote's" : "treadmill's own") +/- and pause always work; heart-rate mode carries on from the speed you set.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(24)

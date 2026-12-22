@@ -147,7 +147,7 @@ struct RunScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let runner, !runner.pad.connected, model.peerName != nil, !runner.active {
-                Button { model.takePad() } label: { Label("Use the pad on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
+                Button { model.takePad() } label: { Label("Use the \(model.pad.noun) on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                     .buttonStyle(.bordered)
             }
         }
@@ -160,8 +160,8 @@ struct RunScreen: View {
     private var stateText: String {
         if state == .ready, let runner, !runner.pad.connected {
             return runner.pad.status == .released ? "The pad is in use on another device."
-                : model.peerHas.pad ? "Asking \(model.peerName ?? "the other device") to let go of the pad…"
-                : "Looking for the pad. If it doesn't show up, wake it with its remote" + (model.link.pairedName == nil ? ", and check that Walking Pad isn't open on your \(compactLayout ? "Mac" : "iPhone")." : ".")
+                : model.peerHas.pad ? "Asking \(model.peerName ?? "the other device") to let go of the \(model.pad.noun)…"
+                : (model.pad.kind == .r3 ? "Looking for the pad. If it doesn't show up, wake it with its remote" : "Looking for the treadmill. If it doesn't show up, turn it on and close its own app") + (model.link.pairedName == nil ? ", and check that Walking Pad isn't open on your \(compactLayout ? "Mac" : "iPhone")." : ".")
         }
         if !status.message.isEmpty { return status.message }
         switch state {
@@ -252,7 +252,7 @@ struct RunScreen: View {
             SmallStat(title: "Elapsed", value: formatDuration(status.clock)
                       + (workout.free == nil && (landscape || textSize < .xLarge) ? " / \(formatDuration(Double(workout.duration)))" : ""))
             SmallStat(title: "Distance", value: km(status.distanceM))
-            SmallStat(title: "Steps", value: "\(status.steps)" + (compactLayout ? "" : " · \(status.cadence)/min"))
+            SmallStat(title: "Steps", value: status.countsSteps == false ? "–" : "\(status.steps)" + (compactLayout ? "" : " · \(status.cadence)/min"))
             SmallStat(title: "kcal", value: "\(status.kcal)")
         }
         .padding(12)
@@ -376,7 +376,7 @@ struct FinishedView: View {
                 if let top = hrs.max() {
                     Tile(title: "Heart Rate", value: "\(hrs.reduce(0, +) / hrs.count) avg · \(top) max", size: 26, valueColour: Zones.heartRed)
                 }
-                Tile(title: "Steps", value: "\(status.steps)", size: 34, valueColour: MetricColour.steps)
+                Tile(title: "Steps", value: status.countsSteps == false ? "–" : "\(status.steps)", size: 34, valueColour: MetricColour.steps)
                 if !moving.isEmpty { Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", moving.reduce(0, +) / Double(moving.count)), size: 34) }
             }
             if let zones = model.hrZones, !hrs.isEmpty {

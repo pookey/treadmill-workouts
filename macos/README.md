@@ -9,6 +9,13 @@ swift test                 # also runs on Linux
 
 Needs Xcode (the script uses /Applications/Xcode.app). The first launch asks for Bluetooth permission.
 
+
+## Other treadmills
+
+An R3 is found by itself. Any other treadmill that speaks FTMS, the Bluetooth standard for gym machines, can be picked in **Settings › Treadmill › Choose Treadmill**; the app then uses only that one. Its speed range and step size are read from the treadmill, and **Top speed** (12 km/h until you change it) is the most the app will ever set.
+
+This has only been tested against a simulated treadmill, so try starting, changing speed and pausing from beside the belt first. Treadmills with their own protocol (older WalkingPads, most NordicTrack and ProForm) aren't supported, and neither is incline yet. Without a step count, stepping off isn't noticed.
+
 ## Workouts
 
 - **Your own** live in `~/Documents/Walking pad/Workouts/`: `.txt` files or Zwift `.zwo` files. One step a line, in km/h (`5m 3.0-5.0 Warm up`) or in percent of your threshold speed (`4m 105% Hard`); `10x` repeats the indented lines below it.
@@ -30,6 +37,6 @@ In `~/Documents/Walking pad/`: a FIT file per workout, `Sessions/` (the same wit
 
 ## Code
 
-- `Sources/PadKit`: everything without a screen or a radio. `PadClient` talks to the pad through a `PadTransport`; `WorkoutRunner` runs a workout; `SimulatedPad` is a pretend pad that speaks the real protocol (docs/PROTOCOL.md) and can misbehave on request, for the tests and the Simulator.
+- `Sources/PadKit`: everything without a screen or a radio. `PadClient` talks to the pad through a `PadTransport`; `WorkoutRunner` runs a workout; `SimulatedPad` is a pretend pad that speaks the real protocol (docs/PROTOCOL.md) and can misbehave on request, for the tests and the Simulator. `SimulatedPad(.init())` is a treadmill of another make (`WALKINGPAD_SIMULATE_OTHER=1` in the apps).
 - `Sources/WalkingPad/Shared`: screens, Bluetooth and app state, for the Mac and the iPhone.
 - `defaults write io.github.pookey.walkingpad simulatePad -bool YES` uses the pretend pad in the Mac app. `WALKINGPAD_BELT_CHECK` runs a hands-off check of the real one (see `BeltCheck.swift`: the belt moves).

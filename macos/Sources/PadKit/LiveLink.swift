@@ -95,13 +95,16 @@ public struct LiveStatus: Codable, Equatable, Sendable {
     public var speedScale: Double?
     /// Something the walker should act on, e.g. the handle is down.
     public var warning: String?
+    /// False when the treadmill doesn't count steps, so there are none to show. Missing from older versions.
+    public var countsSteps: Bool?
 
     /// What the belt should be doing now.
     public var target: Double? { targetKmh ?? workout.target(at: clock) }
 
     public init(sessionID: UUID, device: String, workout: Workout, isTest: Bool, state: String, message: String,
                 clock: Double, speedKmh: Double, distanceM: Int, steps: Int, kcal: Int, cadence: Int, heartRate: Int?,
-                targetKmh: Double? = nil, speedScale: Double? = nil, warning: String? = nil) {
+                targetKmh: Double? = nil, speedScale: Double? = nil, warning: String? = nil, countsSteps: Bool? = nil) {
+        self.countsSteps = countsSteps
         self.targetKmh = targetKmh; self.speedScale = speedScale; self.warning = warning
         self.sessionID = sessionID; self.device = device; self.workout = workout; self.isTest = isTest
         self.state = state; self.message = message; self.clock = clock; self.speedKmh = speedKmh

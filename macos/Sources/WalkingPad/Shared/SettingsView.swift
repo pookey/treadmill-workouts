@@ -8,6 +8,7 @@ struct SettingsView<Extra: View>: View {
     @AppStorage(CuePlayer.speechKey) private var speech = true
     @ViewBuilder var extra: () -> Extra
     @State private var pairing = false
+    @State private var choosing = false
     private var other: String { compactLayout ? "Mac" : "iPhone" }
 
     private func optional(_ v: Binding<Int>) -> Binding<Int?> {
@@ -43,10 +44,13 @@ struct SettingsView<Extra: View>: View {
                 Text("The fastest you could hold for about an hour. Workouts written in percent, Zwift files and the speed colours go by it.")
                     .footerText()
             }
-            Section("During a workout") {
+            TreadmillSection(model: model, pad: model.pad, choosing: $choosing)
+            Section {
                 Toggle("3-2-1 beeps before each step", isOn: $beeps)
                 Toggle("Spoken \"Next: …\" cues", isOn: $speech)
                 Toggle("Pause the belt when I step off", isOn: $model.pauseOnStepOff)
+            } header: { Text("During a workout") } footer: {
+                Text("Stepping off is only noticed on a treadmill that counts steps, as the R3 does.").footerText()
             }
             Section {
                 LabeledContent("Strap name") {
@@ -84,6 +88,9 @@ struct SettingsView<Extra: View>: View {
         .sheet(isPresented: $pairing) {
             PairingView(link: model.link) { model.link.pairingChanged(); model.objectWillChange.send() }
         }
+        .sheet(isPresented: $choosing) {
+            if let b = model.bluetooth { TreadmillPicker(bluetooth: b, isPresented: $choosing) }
+        }
         .keyboardDone()
     }
 
@@ -94,6 +101,91 @@ struct SettingsView<Extra: View>: View {
                 .keyboardType(.numberPad)
                 #endif
         }
+    }
+}
+
+/// Which treadmill to use, and how fast it may go.
+private struct TreadmillSection: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var pad: PadClient
+    @Binding var choosing: Bool
+
+    var body: some View {
+        Section {
+            if let b = model.bluetooth {
+                ChosenRow(bluetooth: b, connected: pad.connected)
+                Button("Choose Treadmill…") { choosing = true }
+                    .disabled(model.runner != nil || model.localActive || pad.data.moving)
+            }
+            Stepper(String(format: "Top speed: %.1f km/h", model.topSpeedKmh), value: $model.topSpeedKmh, in: AppModel.topSpeedRange, step: 0.5)
+        } header: { Text("Treadmill") } footer: {
+            Text("The app never sets the belt faster than this top speed, whatever the workout says or the treadmill can do. The training plan and the fitness test go by it too."
+                 + (pad.connected && pad.range.maxKmh < model.topSpeedKmh ? String(format: " This treadmill goes up to %.1f km/h.", pad.range.maxKmh) : ""))
+                .footerText()
+        }
+    }
+
+    private struct ChosenRow: View {
+        @ObservedObject var bluetooth: BluetoothPad
+        let connected: Bool
+        var body: some View {
+            LabeledContent(bluetooth.chosen?.name ?? "KingSmith R3", value: connected ? "Connected" : "Not connected")
+        }
+    }
+}
+
+private struct TreadmillPicker: View {
+    @ObservedObject var bluetooth: BluetoothPad
+    @Binding var isPresented: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Choose a treadmill").font(.title2.bold())
+            Text("Turn it on and close its own app. It needs Bluetooth FTMS, the standard for gym machines. Only pick one you're about to use yourself: the app can start its belt.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(spacing: 8) {
+                    row("KingSmith R3", "Any R3 nearby", picked: bluetooth.chosen == nil) { bluetooth.choose(nil) }
+                    // The chosen one doesn't show up in a search while it's connected.
+                    if let c = bluetooth.chosen, !bluetooth.nearby.contains(where: { $0.id == c.id }) { row(c.name, "", picked: true) {} }
+                    ForEach(bluetooth.nearby) { t in
+                        row(t.name, "ID \(t.id.uuidString.suffix(4))", picked: bluetooth.chosen?.id == t.id) { bluetooth.choose(t) }
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Looking for treadmills…").foregroundStyle(.secondary)
+                Spacer()
+                Button("Done") { isPresented = false }.keyboardShortcut(.defaultAction)
+            }
+            Text("The first time, stand beside the belt and try starting, changing speed and pausing before you get on. Keep its safety key or stop button within reach.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(24)
+        #if os(macOS)
+        .frame(width: 440, height: 460)
+        #endif
+        .onAppear { bluetooth.browse(true) }
+        .onDisappear { bluetooth.browse(false) }
+    }
+
+    private func row(_ name: String, _ detail: String, picked: Bool, _ pick: @escaping () -> Void) -> some View {
+        Button(action: pick) {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(name)
+                    if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer()
+                if picked { Image(systemName: "checkmark").foregroundStyle(.green) }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 }
 

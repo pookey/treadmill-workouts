@@ -2,10 +2,21 @@ import CoreBluetooth
 import Foundation
 import PadKit
 
-/// The real pad over CoreBluetooth: finds it, connects, subscribes and keeps reconnecting.
+/// A treadmill to use instead of the R3. The id is this device's own name for it: the Mac and the iPhone
+/// each choose theirs.
+struct Treadmill: Codable, Equatable, Identifiable {
+    let id: UUID
+    var name: String
+    /// What it said last time, so workouts can be opened before it's connected.
+    var range: SpeedRange?
+}
+
+/// The real treadmill over CoreBluetooth: finds it, connects, subscribes and keeps reconnecting.
+/// An R3 is picked up by itself. Any other FTMS treadmill has to be chosen in Settings first, and then only
+/// that one is used: in a gym, the nearest belt may have someone else on it.
 /// The pad sometimes ignores notification subscriptions, so telemetry is checked and resubscribed.
 @MainActor
-final class BluetoothPad: NSObject, PadTransport {
+final class BluetoothPad: NSObject, ObservableObject, PadTransport {
     weak var client: PadClient?
 
     private var central: CBCentralManager!
@@ -19,6 +30,13 @@ final class BluetoothPad: NSObject, PadTransport {
     private var connection = 0
     /// The pad we had, to connect to again without searching for it.
     private var known: CBPeripheral?
+    /// The treadmill to use; nil for any R3.
+    @Published private(set) var chosen: Treadmill?
+    /// Treadmills in range, while Settings is looking for them.
+    @Published private(set) var nearby: [Treadmill] = []
+    private var browsing = false
+    private static let chosenKey = "treadmill"
+
     /// The belt may be running with nobody in charge, so keep trying even on a locked iPhone. Otherwise a
     /// locked iPhone leaves the pad alone, for the Mac to use.
     private var urgent: Bool { client?.pauseOnLink ?? false }
@@ -26,7 +44,15 @@ final class BluetoothPad: NSObject, PadTransport {
     /// The pad iOS kept connected while the app was gone, until Bluetooth is ready to use it.
     private var restored: CBPeripheral?
 
+    var kind: PadKind { chosen.map { $0.name.hasPrefix(R3.namePrefix) } ?? true ? .r3 : .generic }
+
+    override init() {
+        chosen = UserDefaults.standard.data(forKey: Self.chosenKey).flatMap { try? JSONDecoder().decode(Treadmill.self, from: $0) }
+        super.init()
+    }
+
     func open() {
+        client?.machineChanged(chosen?.range)
         #if os(iOS)
         // If the app crashes, iOS holds on to the pad and opens the app again at its next reading, a second later.
         let options = [CBCentralManagerOptionRestoreIdentifierKey: "pad"]
@@ -34,6 +60,56 @@ final class BluetoothPad: NSObject, PadTransport {
         let options: [String: Any]? = nil
         #endif
         central = CBCentralManager(delegate: self, queue: .main, options: options)
+    }
+
+    private func remember(_ t: Treadmill?) {
+        chosen = t
+        UserDefaults.standard.set(t.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.chosenKey)
+    }
+
+    /// Use this treadmill from now on; nil goes back to any R3. Not while the belt runs.
+    func choose(_ t: Treadmill?) {
+        guard t?.id != chosen?.id else { return }
+        let old = peripheral
+        peripheral = nil
+        known = nil
+        chars = [:]
+        ready = false
+        remember(t)
+        if let old { central.cancelPeripheralConnection(old) }
+        client?.disconnected()
+        client?.machineChanged(t?.range)
+        restartScan()
+    }
+
+    /// Looks for treadmills to list, also while one is connected.
+    func browse(_ on: Bool) {
+        guard on != browsing else { return }
+        browsing = on
+        if on { nearby = [] }
+        restartScan()
+    }
+
+    /// From the beginning, so that devices already seen are reported again.
+    private func restartScan() {
+        guard central.state == .poweredOn else { return }
+        central.stopScan()
+        if browsing { search() }
+        if peripheral == nil { scan() }
+    }
+
+    private func search() {
+        // On a locked iPhone, a search only finds devices by the service they advertise.
+        let services = urgent && !browsing ? [CBUUID(string: R3.ftmsService)] : nil
+        central.scanForPeripherals(withServices: services, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    }
+
+    private func stopScan() { if !browsing { central.stopScan() } }
+
+    /// The treadmill can't be used: go back to looking for an R3, or it would be tried for ever.
+    private func giveUp(_ why: String) {
+        choose(nil)
+        client?.lastError = why
     }
 
     private func key(_ c: CBUUID) -> String { R3.uuid(c.uuidString) }
@@ -50,7 +126,7 @@ final class BluetoothPad: NSObject, PadTransport {
     func setHeld(_ on: Bool) {
         held = on
         if on {
-            central.stopScan()
+            stopScan()
             if let p = peripheral {
                 central.cancelPeripheralConnection(p)
                 // Giving up on a connection that was never made isn't always reported back.
@@ -65,7 +141,7 @@ final class BluetoothPad: NSObject, PadTransport {
 
     func lookNow() {
         guard !held, peripheral?.state != .connected, central.state == .poweredOn else { return }
-        central.stopScan()
+        stopScan()
         scan()
     }
 
@@ -73,13 +149,12 @@ final class BluetoothPad: NSObject, PadTransport {
         if let p = peripheral { central.cancelPeripheralConnection(p) }
     }
 
-    /// On a locked iPhone, a search only finds devices by the service they advertise.
     private func scan() {
         guard !held else { client?.transportStatus(.released); return }
         guard central.state == .poweredOn else { client?.transportStatus(.bluetoothOff); return }
         guard peripheral?.state != .connected else { return }
         client?.transportStatus(.searching)
-        central.scanForPeripherals(withServices: urgent ? [CBUUID(string: R3.ftmsService)] : nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        search()
     }
 
     private func subscribe() {
@@ -99,12 +174,14 @@ final class BluetoothPad: NSObject, PadTransport {
             MainActor.assumeIsolated {
                 guard let self, self.peripheral === p, now == self.connection, attempt == self.subscribeAttempt else { return }
                 if self.ready { return }
-                if self.dataSeen >= subscribedAt {
+                // Some treadmills send nothing until the belt moves: then it's enough that they take commands.
+                let listening = self.kind == .generic && self.chars[R3.uuid(R3.controlPoint)]?.isNotifying == true
+                if self.dataSeen >= subscribedAt || listening {
                     self.becomeReady()
                 } else if attempt < 4 {
                     self.subscribe()
                 } else {
-                    self.client?.lastError = "The pad isn't sending data. Turn it off and on again."
+                    self.client?.lastError = "The \(self.kind == .r3 ? "pad" : "treadmill") isn't sending data. Turn it off and on again."
                     self.reconnect()
                 }
             }
@@ -130,7 +207,7 @@ final class BluetoothPad: NSObject, PadTransport {
             MainActor.assumeIsolated {
                 guard let self, self.peripheral == nil, !self.held, self.central.state == .poweredOn else { return }
                 guard let p = self.known else { self.scan(); return }
-                self.central.stopScan()
+                self.stopScan()
                 self.connect(p)
                 let now = self.connection
                 DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
@@ -172,13 +249,29 @@ final class BluetoothPad: NSObject, PadTransport {
     }
 }
 
+extension BluetoothPad {
+    /// Adds a device to the list if it's a treadmill. FTMS machines can say what kind they are in the data
+    /// that goes with the service: a flags byte, then a type whose first bit means treadmill.
+    private func list(_ p: CBPeripheral, _ name: String, _ adv: [String: Any]) {
+        let ftms = CBUUID(string: R3.ftmsService)
+        let services = (adv[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []) + (adv[CBAdvertisementDataOverflowServiceUUIDsKey] as? [CBUUID] ?? [])
+        let data = (adv[CBAdvertisementDataServiceDataKey] as? [CBUUID: Data])?[ftms].map { [UInt8]($0) }
+        guard name.hasPrefix(R3.namePrefix) || services.contains(ftms) || data != nil else { return }
+        if let data, data.count >= 2, data[1] & 0x01 == 0 { return }  // a bike, a rower…
+        let t = Treadmill(id: p.identifier, name: name.isEmpty ? "Unnamed treadmill" : name)
+        if let i = nearby.firstIndex(where: { $0.id == t.id }) { nearby[i] = t } else { nearby.append(t) }
+    }
+}
+
 extension BluetoothPad: CBCentralManagerDelegate, CBPeripheralDelegate {
     nonisolated func centralManagerDidUpdateState(_ c: CBCentralManager) {
         MainActor.assumeIsolated {
             if c.state == .poweredOn {
-                guard let p = restored else { scan(); return }
+                guard let p = restored else { restartScan(); return }
                 restored = nil
-                if held { c.cancelPeripheralConnection(p); scan() } else { resume(p) }
+                // Only the treadmill in use now, not one from before another was chosen.
+                let wanted = chosen.map { $0.id == p.identifier } ?? (p.name ?? R3.namePrefix).hasPrefix(R3.namePrefix)
+                if held || !wanted { c.cancelPeripheralConnection(p); scan() } else { resume(p) }
                 return
             }
             restored = nil
@@ -205,12 +298,14 @@ extension BluetoothPad: CBCentralManagerDelegate, CBPeripheralDelegate {
     nonisolated func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData adv: [String: Any], rssi: NSNumber) {
         MainActor.assumeIsolated {
             let name = (adv[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? ""
-            guard name.hasPrefix(R3.namePrefix), peripheral?.state != .connected, !held else { return }
+            if browsing { list(p, name, adv) }
+            let wanted = chosen.map { $0.id == p.identifier } ?? name.hasPrefix(R3.namePrefix)
+            guard wanted, peripheral?.state != .connected, !held else { return }
             if let old = peripheral {
                 if old === p { c.connect(p); return }  // already trying
                 c.cancelPeripheralConnection(old)
             }
-            c.stopScan()
+            stopScan()
             connect(p)
         }
     }
@@ -219,7 +314,7 @@ extension BluetoothPad: CBCentralManagerDelegate, CBPeripheralDelegate {
         MainActor.assumeIsolated {
             // Late, after giving up on it: the search has it covered.
             guard peripheral === p, !held else { c.cancelPeripheralConnection(p); return }
-            c.stopScan()
+            stopScan()
             subscribeAttempt = 0
             p.discoverServices([CBUUID(string: R3.ftmsService), CBUUID(string: R3.supplementService)])
         }
@@ -235,25 +330,38 @@ extension BluetoothPad: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     nonisolated func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
+            if kind == .generic, peripheral === p, error == nil,
+               !(p.services ?? []).contains(where: { $0.uuid == CBUUID(string: R3.ftmsService) }) {
+                giveUp("\(chosen?.name ?? "That treadmill") doesn't have the standard treadmill connection (FTMS), so it can't be used here.")
+                return
+            }
             for s in p.services ?? [] { p.discoverCharacteristics(nil, for: s) }
         }
     }
 
     nonisolated func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
         MainActor.assumeIsolated {
+            guard peripheral === p else { return }
             for ch in s.characteristics ?? [] { chars[key(ch.uuid)] = ch }
             let needed = [R3.treadmillData, R3.controlPoint].map(R3.uuid)
             let allDone = (p.services ?? []).allSatisfy { $0.characteristics != nil }
             if allDone, needed.allSatisfy({ chars[$0] != nil }), subscribeAttempt == 0 { subscribe() }
+            if allDone, kind == .generic, error == nil, needed.contains(where: { chars[$0] == nil }) {
+                giveUp("\(chosen?.name ?? "That treadmill") doesn't let apps control it, so it can't be used here.")
+            }
         }
     }
 
     nonisolated func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
-            guard let v = ch.value else { return }
+            guard peripheral === p, let v = ch.value else { return }
             let c = key(ch.uuid)
             if c == R3.uuid(R3.treadmillData) { dataSeen = Date() }
             client?.received(v, from: c)
+            if c == R3.uuid(R3.speedRange), var t = chosen, let r = SpeedRange(v), r != t.range {
+                t.range = r
+                remember(t)
+            }
             // Telemetry and command replies both work: ready, without waiting out the check in `subscribe`.
             if !ready, subscribeAttempt > 0, c == R3.uuid(R3.treadmillData),
                chars[R3.uuid(R3.controlPoint)]?.isNotifying == true, peripheral === p { becomeReady() }
@@ -266,11 +374,12 @@ extension PadClient {
     /// always in the iOS/watchOS Simulator, or with WALKINGPAD_SIMULATE=1 (or the user default simulatePad) on the Mac.
     static func forApp() -> PadClient {
         #if targetEnvironment(simulator)
-        return PadClient(transport: SimulatedPad())
+        return PadClient(transport: SimulatedPad(ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE_OTHER"] == "1" ? .init() : nil))
         #else
         let pretend = ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE"] == "1" || UserDefaults.standard.bool(forKey: "simulatePad")
         guard pretend else { return PadClient(transport: BluetoothPad()) }
-        let sim = SimulatedPad()
+        // WALKINGPAD_SIMULATE_OTHER=1: a treadmill that isn't an R3.
+        let sim = SimulatedPad(ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE_OTHER"] == "1" ? .init() : nil)
         if ProcessInfo.processInfo.environment["WALKINGPAD_BELT_CHECK"] != nil { sim.someoneOn = false }  // it checks an empty belt
         return PadClient(transport: sim)
         #endif

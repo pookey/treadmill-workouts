@@ -111,6 +111,9 @@ public final class WorkoutRunner: ObservableObject {
     /// The pad's own counters last time, and what they've added up to since this workout began. Counting the
     /// changes keeps the totals when the pad drops out or its session is ended from the remote.
     private var raw = TreadmillData()
+    /// Metres worked out from the speed, for a treadmill that doesn't send its distance.
+    private var ownDistance = 0.0
+    private var lastDataAt: Date?
     @Published public private(set) var distanceM = 0
     @Published public private(set) var steps = 0
     @Published public private(set) var kcal = 0
@@ -174,6 +177,7 @@ public final class WorkoutRunner: ObservableObject {
         if pad.connected, pad.limited, workout.peakKmh > pad.maxSpeedKmh + 0.05 {
             return String(format: "The handle is down, so the belt stops at %.0f km/h. Lift it for this workout's %.0f km/h.", pad.maxSpeedKmh, workout.peakKmh)
         }
+        if pad.connected, pad.speedLocked { return "This treadmill says apps can't set its speed. You may have to do it yourself." }
         if test != nil, hr.current == nil { return "No heart rate yet. The test needs a strap or your Watch." }
         return nil
     }
@@ -183,7 +187,7 @@ public final class WorkoutRunner: ObservableObject {
         LiveStatus(sessionID: sessionID, device: link.deviceName, workout: workout, isTest: test != nil,
                    state: state.rawValue, message: message, clock: clock, speedKmh: pad.data.speedKmh,
                    distanceM: distanceM, steps: steps, kcal: kcal, cadence: cadence, heartRate: hr.current,
-                   targetKmh: target, speedScale: speedScale == 1 ? nil : speedScale, warning: warning)
+                   targetKmh: target, speedScale: speedScale == 1 ? nil : speedScale, warning: warning, countsSteps: pad.countsSteps)
     }
 
     /// Also sent before the belt first starts, so the Watch can show the workout and a Start button.
@@ -217,8 +221,14 @@ public final class WorkoutRunner: ObservableObject {
         guard activity != nil, state != .done, state != .ready else { return }
         let now = PadTime.now
         func gained(_ new: Int, _ old: Int) -> Int { new >= old ? new - old : new }  // the pad's session was reset
-        let more = (m: gained(d.distanceM, raw.distanceM), steps: gained(d.steps, raw.steps), kcal: gained(d.kcal, raw.kcal))
+        var more = (m: gained(d.distanceM, raw.distanceM), steps: gained(d.steps, raw.steps), kcal: gained(d.kcal, raw.kcal))
         raw = d
+        if !d.hasDistance, d.moving, let t = lastDataAt {
+            ownDistance += d.speedKmh / 3.6 * min(now.timeIntervalSince(t), 5)
+            more.m = Int(ownDistance)
+            ownDistance -= Double(more.m)
+        }
+        lastDataAt = now
         distanceM += more.m
         steps += more.steps
         kcal += more.kcal
@@ -256,7 +266,7 @@ public final class WorkoutRunner: ObservableObject {
         guard activity != nil, state != .done else { return }
         if state != .finishing {
             state = .error
-            message = "Lost the pad. Use the remote to stop the belt if it's still running. Reconnecting…"
+            message = "Lost the \(pad.noun). Use \(pad.ownStop) to stop the belt if it's still running. Reconnecting…"
         }
         haltWhenConnected()
         warnIfStillLost()
@@ -268,8 +278,8 @@ public final class WorkoutRunner: ObservableObject {
         lostTask = Task {
             await PadTime.sleep(12)
             guard !Task.isCancelled, state == .error, !pad.connected, !pad.held else { return }
-            message = "Still can't reach the pad, so the belt may be running. Stop it with the remote. Another phone or computer may have taken the connection: close Walking Pad there."
-            cues.play([.say("Can't reach the pad. Stop the belt with the remote.")], workout: workout)
+            message = "Still can't reach the \(pad.noun), so the belt may be running. Stop it with \(pad.ownStop). Another phone or computer may have taken the connection: close Walking Pad there."
+            cues.play([.say("Can't reach the \(pad.noun). Stop the belt with \(pad.ownStop).")], workout: workout)
         }
     }
 
@@ -309,7 +319,7 @@ public final class WorkoutRunner: ObservableObject {
         let t = Task {
             do { try await pad.pause() } catch PadClient.PadError.superseded {} catch {
                 guard state == .paused else { return }
-                message = "The belt didn't stop: \(error.localizedDescription). Stop it with the remote."
+                message = "The belt didn't stop: \(error.localizedDescription). Stop it with \(pad.ownStop)."
                 if pad.connected { haltWhenConnected() }
             }
         }
@@ -322,7 +332,7 @@ public final class WorkoutRunner: ObservableObject {
 
     public func start() async {
         guard state == .ready || state == .paused else { return }
-        guard pad.connected else { message = "The pad isn't connected yet."; return }
+        guard pad.connected else { message = "The \(pad.noun) isn't connected yet."; return }
         if test != nil, activity == nil, pad.limited, workout.peakKmh > pad.maxSpeedKmh + 0.05 {
             await pad.refreshLimits()
             guard state == .ready else { return }
@@ -410,7 +420,10 @@ public final class WorkoutRunner: ObservableObject {
             // To the next half km/h, like the remote.
             let halves = freeKmh * 2
             let next = up ? (halves + 0.05).rounded(.down) + 1 : (halves - 0.05).rounded(.up) - 1
-            freeKmh = pad.clamped(next / 2)
+            var v = pad.clamped(next / 2)
+            // The treadmill's own steps may not fall on half km/h: always move by at least one.
+            if up ? v <= freeKmh : v >= freeKmh { v = pad.clamped(freeKmh + (up ? 1 : -1) * pad.range.stepKmh) }
+            freeKmh = v
         } else if inHeartRateStep, var c = hrControl {
             c.adopt(c.speed + (up ? 0.5 : -0.5), at: clock)
             hrControl = c
@@ -529,7 +542,7 @@ public final class WorkoutRunner: ObservableObject {
 
     /// The belt is moving but the pad's foot sensor has seen nobody for a while. Only judged on fresh readings.
     private func steppedOff(_ now: Date) -> String? {
-        guard let s = stepOff, now.timeIntervalSince(pad.dataTime) < 3 else { return nil }
+        guard let s = stepOff, pad.countsSteps, now.timeIntervalSince(pad.dataTime) < 3 else { return nil }
         if steps - stepsAtBeltStart >= 5 {
             return now.timeIntervalSince(presentAt) >= s.after ? "Paused: it looks like you stepped off. Press Resume to carry on." : nil
         }
@@ -591,7 +604,7 @@ public final class WorkoutRunner: ObservableObject {
         message = "Stopping the belt…"
         var stopped = false
         if pad.connected {
-            do { try await pad.pause(); stopped = true } catch { message = "Couldn't stop the belt. Use the remote." }
+            do { try await pad.pause(); stopped = true } catch { message = "Couldn't stop the belt. Use \(pad.ownStop)." }
         }
         if activity != nil, !stopped { haltWhenConnected() }
         save()
@@ -604,7 +617,7 @@ public final class WorkoutRunner: ObservableObject {
         }
         if stopped { try? await pad.stop() }
         state = .done
-        message = stopped ? "" : "Check the belt has stopped. Use the remote if it hasn't."
+        message = stopped ? "" : "Check the belt has stopped. Use \(pad.ownStop) if it hasn't."
         sendStatus(force: true)
         link.send(.controller(device: link.deviceName, sessionID: nil))
         await handOver()

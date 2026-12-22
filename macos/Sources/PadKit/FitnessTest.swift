@@ -1,8 +1,8 @@
 import Foundation
 
-/// An incremental treadmill test (no incline, up to 12 km/h) with a submaximal VO2max estimate
-/// and personal zones. The ramp takes about 28 minutes; after it the belt holds its top speed
-/// until you stop, so a fit runner can still reach their max on a 12 km/h pad.
+/// An incremental treadmill test (no incline, up to the top speed you allow) with a submaximal VO2max estimate
+/// and personal zones. The ramp takes about 28 minutes to 12 km/h; after it the belt holds its top speed
+/// until you stop, so a fit runner can still reach their max on a slower pad.
 ///
 /// Method: each 1-minute stage's oxygen cost comes from the ACSM metabolic equations
 /// (walking VO2 = 0.1·S + 3.5, running VO2 = 0.2·S + 3.5, S in m/min, flat ground). Stage heart
@@ -52,6 +52,9 @@ public enum FitnessTest {
         return Workout(name: "Fitness test", steps: steps)
     }
 
+    /// The slowest top speed that leaves enough stages to work anything out from.
+    public static let minTopKmh = 6.0
+
     static func stageLength(_ kmh: Double) -> Int { kmh <= walkingTopKmh + 0.05 ? stageSeconds : runningStageSeconds }
 
     public static func predictedMaxHR(age: Int) -> Double { 208 - 0.7 * Double(age) }
@@ -89,6 +92,8 @@ public enum FitnessTest {
         public var fitR2: Double?
         public var thresholdKmh: Double?
         public var peakKmh: Double
+        /// The fastest the test could go. Missing from older ones, which could go to 12 km/h.
+        public var topKmh: Double?
         public var stages: [Stage]
         public var hrZones: [Zone]
         public var notes: [String]
@@ -167,7 +172,7 @@ public enum FitnessTest {
         }
         let fallback = mode == .maximal && rising ? max(peak, predicted) : predicted
         var r = estimate(stages: stages, maxHR: knownMaxHR.map(Double.init) ?? (measured ? peak : fallback),
-                         restingHR: restingHR, notes: notes)
+                         restingHR: restingHR, notes: notes, topKmh: workout.peakKmh)
         r.date = date; r.mode = mode; r.age = age
         r.maxHRMeasured = knownMaxHR == nil && measured
         r.maxHRKnown = knownMaxHR != nil ? true : nil
@@ -184,7 +189,7 @@ public enum FitnessTest {
         if let k = knownMaxHR, k > 0 { base = Double(k) }
         else if r.maxHRMeasured || r.maxHRKnown != true { base = Double(r.maxHR) }
         else { base = predictedMaxHR(age: r.age) }
-        var out = estimate(stages: r.stages, maxHR: base, restingHR: restingHR, notes: keep)
+        var out = estimate(stages: r.stages, maxHR: base, restingHR: restingHR, notes: keep, topKmh: r.topKmh ?? 12)
         out.date = r.date; out.mode = r.mode; out.age = r.age; out.peakKmh = r.peakKmh
         out.maxHRMeasured = knownMaxHR == nil && r.maxHRMeasured
         out.maxHRKnown = knownMaxHR != nil ? true : nil
@@ -192,7 +197,7 @@ public enum FitnessTest {
     }
 
     /// VO2max, threshold speed and zones from stage heart rates and a max heart rate.
-    static func estimate(stages: [Stage], maxHR: Double, restingHR: Int?, notes: [String]) -> Result {
+    static func estimate(stages: [Stage], maxHR: Double, restingHR: Int?, notes: [String], topKmh: Double) -> Result {
         var notes = notes
         // Regress VO2 on HR using stages in the useful band.
         let used = stages.filter { $0.heartRate >= 0.5 * maxHR && $0.heartRate <= 0.92 * maxHR }
@@ -213,11 +218,11 @@ public enum FitnessTest {
             threshold = (min(max(v, 3), 20) * 10).rounded() / 10
             if v > (stages.map(\.kmh).max() ?? 0) + 1.5 { notes.append("Threshold speed is extrapolated beyond the speeds you reached.") }
         }
-        if let t = threshold, t > 12 { notes.append("Your threshold speed is above the pad's 12 km/h, so harder zones can't be reached on it.") }
+        if let t = threshold, t > topKmh { notes.append(String(format: "Your threshold speed is above the belt's top speed of %.0f km/h, so harder zones can't be reached on it.", topKmh)) }
 
         return Result(date: Date(), mode: .submaximal, age: 0, restingHR: restingHR, maxHR: Int(maxHR.rounded()),
                       maxHRMeasured: false, maxHRKnown: nil, vo2max: vo2max.map { ($0 * 10).rounded() / 10 }, fitR2: r2,
-                      thresholdKmh: threshold, peakKmh: stages.map(\.kmh).max() ?? 0, stages: stages,
+                      thresholdKmh: threshold, peakKmh: stages.map(\.kmh).max() ?? 0, topKmh: topKmh, stages: stages,
                       hrZones: heartRateZones(maxHR: maxHR, restingHR: restingHR), notes: notes)
     }
 

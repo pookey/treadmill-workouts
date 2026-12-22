@@ -14,6 +14,8 @@ struct FitnessTestSetup: View {
     @State private var mode: FitnessTest.Mode?
     @Environment(\.dynamicTypeSize) private var textSize
 
+    /// Too few steps up to top speed to work anything out from.
+    private var tooSlow: Bool { model.pad.topSpeedKmh < FitnessTest.minTopKmh }
     private var ageValid: Bool { (10...100).contains(model.age) }
 
     /// The heart rate that ends the gentle test, once there's a max to work it out from.
@@ -49,7 +51,7 @@ struct FitnessTestSetup: View {
             .fixedSize(horizontal: false, vertical: true)
             TestReadiness(pad: model.pad, hr: model.hr)
             details
-            Text("Stop at once if you feel dizzy, faint, have chest pain or unusual shortness of breath. The remote's pause always works. This is an estimate, not a medical test.")
+            Text("Stop at once if you feel dizzy, faint, have chest pain or unusual shortness of breath. The \(model.pad.kind == .r3 ? "remote's" : "treadmill's own") pause always works. This is an estimate, not a medical test.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -136,7 +138,7 @@ struct FitnessTestSetup: View {
                 } label: { Label("Start", systemImage: "play.fill") }
                     .buttonStyle(PillButtonStyle(colour: PillButtonStyle.green))
                     .keyboardShortcut(.defaultAction)
-                    .disabled(mode == nil || !ageValid)
+                    .disabled(mode == nil || !ageValid || tooSlow)
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
@@ -173,8 +175,16 @@ private struct TestReadiness: View {
         VStack(alignment: .leading, spacing: 8) {
             line(hasHR, "heart.fill", hasHR ? hr.current.map { "Heart rate: \($0) bpm" } ?? "Heart-rate strap connected"
                  : "No heart rate yet. Put on your strap, or your Watch.")
-            line(pad.connected && !pad.limited, "arrow.up.to.line", !pad.connected ? "Lift the pad's handle, so it can go above 6 km/h."
-                 : pad.limited ? String(format: "The handle is down (max %.0f km/h). Lift it.", pad.maxSpeedKmh) : "Handle is up")
+            if !pad.hasHandle {
+                let slow = pad.topSpeedKmh < FitnessTest.minTopKmh
+                line(pad.connected && !slow, "speedometer",
+                     slow ? String(format: "The test needs a top speed of at least %.0f km/h.", FitnessTest.minTopKmh)
+                     : !pad.connected ? "The treadmill isn't connected yet."
+                     : String(format: "The test goes up to %.1f km/h at most. Change that in Settings.", pad.topSpeedKmh))
+            } else {
+                line(pad.connected && !pad.limited, "arrow.up.to.line", !pad.connected ? "Lift the pad's handle, so it can go above 6 km/h."
+                     : pad.limited ? String(format: "The handle is down (max %.0f km/h). Lift it.", pad.maxSpeedKmh) : "Handle is up")
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

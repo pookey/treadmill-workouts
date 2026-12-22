@@ -20,7 +20,7 @@ struct DeviceStatus: View {
                 if !pad.connected, peerHas.pad, let peer {
                     Text("Pad: connected to \(peer)").fixedSize()
                 } else {
-                    Text("Pad" + (pad.simulated ? " (simulated)" : "") + ": \(pad.status.rawValue)" + (pad.connected ? String(format: " · %.0f km/h max", pad.maxSpeedKmh) : ""))
+                    Text((pad.kind == .r3 ? "Pad" : "Treadmill") + (pad.simulated ? " (simulated)" : "") + ": \(pad.status.rawValue)" + (pad.connected ? String(format: " · %.0f km/h max", pad.maxSpeedKmh) : ""))
                         .fixedSize()
                 }
             } icon: { Circle().fill(pad.connected ? .green : peerHas.pad ? .blue : .orange).frame(width: 8, height: 8) }
@@ -96,7 +96,7 @@ struct LibraryView: View {
                 }
                 NoticeBanner(model: model, pad: model.pad)
                 if model.pad.status == .released || (model.peerHas.pad && !model.pad.connected) {
-                    Button { model.takePad() } label: { Label("Use the pad on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
+                    Button { model.takePad() } label: { Label("Use the \(model.pad.noun) on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                         .buttonStyle(.bordered)
                 }
                 TodayCard(model: model, showPlan: showing(.plan), showSetup: showing(.planSetup), showTest: showing(.test))

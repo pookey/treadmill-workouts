@@ -1,11 +1,13 @@
 import Foundation
 
-/// Byte-level protocol for the KingSmith R3 (BLE name `KS-AP-RQ3`).
+/// Byte-level protocol for the KingSmith R3 (BLE name `KS-AP-RQ3`). All but the Supplement channel and the
+/// Training Status meanings is FTMS, the Bluetooth standard, and the same for any treadmill that speaks it.
 /// A port of `kingsmith_r3/protocol.py`; see `docs/PROTOCOL.md`.
 public enum R3 {
     public static let namePrefix = "KS-AP-"
 
     public static let ftmsService = "1826"
+    public static let feature = "2ACC"
     public static let treadmillData = "2ACD"
     public static let trainingStatus = "2AD3"
     public static let speedRange = "2AD4"
@@ -116,6 +118,9 @@ public struct TreadmillData: Equatable {
     public var elapsedS: Int = 0
     public var steps: Int = 0
     public var moving: Bool { speedKmh > 0 }
+    /// Which totals the treadmill sends. Some leave out the distance, and most don't count steps.
+    public var hasDistance = false
+    public var hasSteps = false
 
     public init(speedKmh: Double = 0, distanceM: Int = 0, kcal: Int = 0, elapsedS: Int = 0, steps: Int = 0) {
         self.speedKmh = speedKmh
@@ -126,30 +131,35 @@ public struct TreadmillData: Equatable {
     }
 
     /// Parses FTMS Treadmill Data including KingSmith's bit-13 step count (the R3 sends flags 0x2484).
-    public static func parse(_ d: Data) -> TreadmillData? {
+    /// A treadmill may split a reading over several notifications, all but the last marked More Data and
+    /// without a speed, so what this one leaves out is kept from `last`.
+    public static func parse(_ d: Data, after last: TreadmillData = TreadmillData()) -> TreadmillData? {
         let b = [UInt8](d)
         guard b.count >= 2 else { return nil }
         let flags = Int(b[0]) | Int(b[1]) << 8
         var o = 2
-        var td = TreadmillData()
+        var td = last
         func u16() -> Int? { guard o + 2 <= b.count else { return nil }; defer { o += 2 }; return Int(b[o]) | Int(b[o + 1]) << 8 }
         func u24() -> Int? { guard o + 3 <= b.count else { return nil }; defer { o += 3 }; return Int(b[o]) | Int(b[o + 1]) << 8 | Int(b[o + 2]) << 16 }
         if flags & 0x0001 == 0 { guard let v = u16() else { return nil }; td.speedKmh = Double(v) / 100 }
         if flags & 0x0002 != 0 { o += 2 }
-        if flags & 0x0004 != 0 { guard let v = u24() else { return nil }; td.distanceM = v }
+        if flags & 0x0004 != 0 { guard let v = u24() else { return nil }; td.distanceM = v; td.hasDistance = true }
         if flags & 0x0008 != 0 { o += 4 }
         if flags & 0x0010 != 0 { o += 4 }
         if flags & 0x0020 != 0 { o += 1 }
         if flags & 0x0040 != 0 { o += 1 }
-        if flags & 0x0080 != 0 { guard let v = u16() else { return nil }; td.kcal = v; o += 3 }
+        if flags & 0x0080 != 0 { guard let v = u16() else { return nil }; if v != 0xFFFF { td.kcal = v }; o += 3 }  // 0xFFFF: not available
         if flags & 0x0100 != 0 { o += 1 }
         if flags & 0x0200 != 0 { o += 1 }
         if flags & 0x0400 != 0 { guard let v = u16() else { return nil }; td.elapsedS = v }
         if flags & 0x0800 != 0 { o += 2 }
         if flags & 0x1000 != 0 { o += 4 }
-        if flags & 0x2000 != 0 { guard let v = u24() else { return nil }; td.steps = v }
+        if flags & 0x2000 != 0 { guard let v = u24() else { return nil }; td.steps = v; td.hasSteps = true }
         return td
     }
+
+    /// More notifications of the same reading are on their way, the speed among them.
+    public static func isPartial(_ d: Data) -> Bool { d.first.map { $0 & 0x01 != 0 } ?? false }
 }
 
 /// Heart Rate Measurement (0x2A37): beats per minute.
