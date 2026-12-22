@@ -84,7 +84,7 @@ struct SettingsView<Extra: View>: View {
         .sheet(isPresented: $pairing) {
             PairingView(link: model.link) { model.link.pairingChanged(); model.objectWillChange.send() }
         }
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDone()
     }
 
     private func number(_ title: String, _ v: Binding<Int?>, _ prompt: String) -> some View {

@@ -92,7 +92,7 @@ struct LibraryView: View {
             }
             .padding(compactLayout ? 16 : 24)
         }
-        .sheet(item: $sheet) { which in content(which) }
+        .sheet(item: $sheet) { which in content(which).keyboardDone() }
     }
 
     private func showing(_ s: Sheet) -> Binding<Bool> {
