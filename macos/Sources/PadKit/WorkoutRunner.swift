@@ -55,6 +55,11 @@ public final class WorkoutRunner: ObservableObject {
             self.mode = mode; self.age = age; self.restingHR = restingHR; self.knownMaxHR = knownMaxHR
         }
         var maxHR: Double { knownMaxHR.map(Double.init) ?? FitnessTest.predictedMaxHR(age: age) }
+        /// What ends this test, for the workout screen.
+        public var ending: String {
+            mode == .maximal ? "Full test: keeps going until you press Stop Test."
+                : "Gentle test: stops by itself when your heart rate reaches \(FitnessTest.stopHeartRate(maxHR: maxHR)) bpm."
+        }
     }
     /// Set when this run is the fitness test.
     public var test: TestConfig?
@@ -620,7 +625,7 @@ public final class WorkoutRunner: ObservableObject {
     public static func journalURL(in dir: URL) -> URL { dir.appendingPathComponent("Workout in progress.jsonl") }
 
     /// Shorter workouts keep their FIT file but don't go to Apple Health or the history.
-    public static let minSessionSeconds = 60.0
+    public nonisolated static let minSessionSeconds = 60.0
 
     /// Writes the FIT file (once). Also used when quitting mid-workout.
     @discardableResult

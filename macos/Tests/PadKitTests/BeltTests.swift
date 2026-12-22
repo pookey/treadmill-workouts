@@ -288,7 +288,11 @@ final class BeltTests: XCTestCase {
         let r = testRun(.submaximal)
         await r.start()
         await until(40, "stage 1") { r.stepIndex == 1 }
-        strap.current = 170  // 85% of 180 is 153
+        XCTAssertTrue(r.test?.ending.contains("153 bpm") == true, "85% of 180, and the screen says so")
+        strap.current = 152
+        await pass(5)
+        XCTAssertEqual(r.stepIndex, 1, "not there yet")
+        strap.current = 156  // it goes by the last 20 readings
         await until(20, "cool down") { r.currentStep?.label == "Cool down" }
         await r.end()
     }

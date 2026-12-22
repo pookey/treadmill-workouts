@@ -141,6 +141,11 @@ struct RunScreen: View {
                 .font(state == .paused || state == .error ? .headline : .callout)
                 .foregroundStyle(state == .paused || state == .error ? Color.orange : .secondary)
             }
+            if let test = runner?.test, [.ready, .starting, .running, .paused].contains(state) {
+                Label(test.ending, systemImage: test.mode == .maximal ? "flag.checkered" : "heart.fill")
+                    .font(.callout.bold()).foregroundStyle(test.mode.colour)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let runner, !runner.pad.connected, model.peerName != nil, !runner.active {
                 Button { model.takePad() } label: { Label("Use the pad on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                     .buttonStyle(.bordered)
@@ -170,7 +175,8 @@ struct RunScreen: View {
     // MARK: Tiles
 
     private var mainTile: some View {
-        Tile(title: mainTitle, value: mainValue, size: landscape ? 40 : 68, accent: bandColour) {
+        Tile(title: mainTitle, value: mainValue, size: landscape ? 40 : 68, accent: bandColour,
+             valueColour: state == .paused ? .orange : MetricColour.time) {
             VStack(alignment: .leading, spacing: 3) {
                 if workout.free != nil {
                     if let goal { ProgressView(value: goal).tint(bandColour).accessibilityLabel("Goal") }
@@ -272,30 +278,31 @@ struct RunScreen: View {
             }
             if state != .ready {
                 HStack(spacing: 10) {
+                    Button { confirmEnd = true } label: { wide("End", "xmark") }
+                        .buttonStyle(WorkoutButtonStyle(.red))
+                        .accessibilityLabel("End and save")
                     if status.isTest {
-                        Button { send(.stopTest) } label: { wide("Stop Test", "flag.checkered") }.tint(.pink)
+                        Button { send(.stopTest) } label: { wide("Stop Test", "flag.checkered") }
+                            .buttonStyle(WorkoutButtonStyle(.green))
                     } else if workout.free == nil {
-                        Button { send(.skip) } label: { wide("Skip", "forward.end.fill") }.tint(.gray)
+                        Button { send(.skip) } label: { wide("Skip Step", "forward.end.fill") }
+                            .buttonStyle(WorkoutButtonStyle(.green))
                         Menu {
                             Button { send(.repeatStep) } label: { Label("Start This Step Again", systemImage: "arrow.counterclockwise") }
                             Button { send(.coolDown) } label: { Label("Cool Down Now", systemImage: "wind") }
                                 .disabled(!workout.canCoolDown(at: status.clock))
                         } label: { wide("More", "ellipsis") }
-                            .tint(.gray)
                             .menuIndicator(.hidden)
-                            #if os(macOS)
                             .menuStyle(.button)
+                            .buttonStyle(WorkoutButtonStyle(.white))
+                            #if os(macOS)
                             .fixedSize()
                             #endif
                     }
-                    Button { confirmEnd = true } label: { wide("End", "stop.fill") }.tint(.red)
-                        .accessibilityLabel("End and save")
                 }
                 .disabled(state == .finishing)
             }
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
         // The buttons are big already: past this size their words would wrap or be cut off.
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
@@ -305,8 +312,8 @@ struct RunScreen: View {
     }
 
     private func adjust(_ c: LiveCommand, _ symbol: String, _ label: String, _ key: KeyEquivalent) -> some View {
-        Button { send(c) } label: { Image(systemName: symbol).font(.title2.bold()).frame(width: 44, height: compactLayout ? 36 : 22) }
-            .tint(.gray)
+        Button { send(c) } label: { Image(systemName: symbol).font(.title2.bold()).frame(width: 40) }
+            .buttonStyle(WorkoutButtonStyle(.white))
             .keyboardShortcut(key, modifiers: [])
             .accessibilityLabel(label)
             .help(label)
@@ -314,13 +321,36 @@ struct RunScreen: View {
 
     private var primary: some View {
         Button { send(going ? .pause : .resume) } label: {
-            Label(going ? "Pause" : state == .ready ? "Start" : "Resume", systemImage: going ? "pause.fill" : "play.fill")
-                .font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.7)
-                .frame(maxWidth: compactLayout ? .infinity : nil, minHeight: compactLayout ? 36 : 22)
+            wide(going ? "Pause" : state == .ready ? "Start" : "Resume",
+                 going ? "pause.fill" : state == .ready ? "play.fill" : "arrow.clockwise").font(.title3.bold())
         }
-        .tint(going ? .orange : .green)
+        .buttonStyle(WorkoutButtonStyle(state == .ready ? .green : .yellow, filled: true))
         .keyboardShortcut(.space, modifiers: [])
         .disabled(state == .finishing || state == .error || (runner.map { !$0.pad.connected } ?? false))
+    }
+}
+
+/// A workout's buttons, in the Watch's colours: its symbol and words on a dark tint of the same colour.
+/// The main one is filled.
+struct WorkoutButtonStyle: ButtonStyle {
+    let colour: Color
+    let filled: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ colour: Color, filled: Bool = false) {
+        self.colour = colour
+        self.filled = filled
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .fontWeight(.semibold)
+            .foregroundStyle(filled ? Color.black : colour)
+            .padding(.horizontal, compactLayout ? 10 : 16)
+            .frame(height: compactLayout ? 50 : 36)
+            .background(Capsule().fill(colour.opacity(filled ? 1 : colour == .white ? 0.14 : 0.24)))
+            .contentShape(Capsule())
+            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.7 : 1)
     }
 }
 
@@ -340,14 +370,14 @@ struct FinishedView: View {
             Text(status.workout.name).font(.title.bold())
             if !status.message.isEmpty { WarningLine(text: status.message) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: compactLayout ? 150 : 200), spacing: 12)], spacing: 12) {
-                Tile(title: "Moving time", value: formatDuration(status.clock), size: 34)
-                Tile(title: "Distance", value: km(status.distanceM), size: 34)
-                if !moving.isEmpty { Tile(title: "Average speed", value: String(format: "%.1f km/h", moving.reduce(0, +) / Double(moving.count)), size: 34) }
-                Tile(title: "Steps", value: "\(status.steps)", size: 34)
-                Tile(title: "Energy", value: "\(status.kcal) kcal", size: 34)
+                Tile(title: "Total Time", value: formatDuration(movingSeconds), size: 34, valueColour: MetricColour.time)
+                Tile(title: "Distance", value: km(status.distanceM), size: 34, valueColour: MetricColour.distance)
+                Tile(title: "Active Energy", value: "\(status.kcal) kcal", size: 34, valueColour: MetricColour.energy)
                 if let top = hrs.max() {
-                    Tile(title: "Heart rate", value: "\(hrs.reduce(0, +) / hrs.count) avg · \(top) max", size: 26, valueColour: Zones.heartRed)
+                    Tile(title: "Heart Rate", value: "\(hrs.reduce(0, +) / hrs.count) avg · \(top) max", size: 26, valueColour: Zones.heartRed)
                 }
+                Tile(title: "Steps", value: "\(status.steps)", size: 34, valueColour: MetricColour.steps)
+                if !moving.isEmpty { Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", moving.reduce(0, +) / Double(moving.count)), size: 34) }
             }
             if let zones = model.hrZones, !hrs.isEmpty {
                 ZoneBars(zones: zones, seconds: zoneSeconds(zones))
@@ -375,6 +405,12 @@ struct FinishedView: View {
         }
         .padding(compactLayout ? 16 : 24)
         .frame(maxWidth: 900)
+    }
+
+    /// Without skipped steps, which the workout's clock counts.
+    private var movingSeconds: Double {
+        if let runner { return runner.movingSeconds }
+        return model.remoteTally.flatMap { $0.sessionID == status.sessionID ? $0.movingSeconds : nil } ?? status.clock
     }
 
     private func zoneSeconds(_ zones: [FitnessTest.Zone]) -> [Double] {
@@ -472,7 +508,7 @@ struct Tile<Extra: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
-            Text(value).font(.system(size: size, weight: .heavy, design: .rounded)).monospacedDigit().foregroundStyle(valueColour)
+            Text(value).font(.system(size: size, weight: .semibold, design: .rounded)).monospacedDigit().foregroundStyle(valueColour)
                 .lineLimit(1).minimumScaleFactor(0.4)
                 .frame(height: size * 1.2)  // the same for text that had to shrink
             extra()

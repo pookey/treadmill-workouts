@@ -26,7 +26,7 @@ struct WorkoutLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.trailing) {
                     VStack(alignment: .trailing, spacing: 2) {
                         HeartRate(bpm: s.heartRate).font(.headline)
-                        StepClock(s: s).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        StepClock(s: s).font(.caption.monospacedDigit()).foregroundStyle(timeColour(s))
                     }
                     .padding(.trailing, 4)
                 }
@@ -110,7 +110,7 @@ private struct SmartStackView: View {
                 if s.finished {
                     Text(String(format: "%.2f km", Double(s.distanceM) / 1000)).font(.title3.weight(.semibold))
                 } else {
-                    StepClock(s: s).font(.title3.weight(.semibold).monospacedDigit())
+                    StepClock(s: s).font(.system(.title3, design: .rounded).weight(.semibold).monospacedDigit()).foregroundStyle(timeColour(s))
                     Spacer()
                     Text(speed(s.targetKmh)).font(.caption)
                 }
@@ -151,6 +151,7 @@ private struct LockScreenView: View {
                     Spacer()
                     if !s.finished {
                         StepClock(s: s).font(.system(size: 32, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(timeColour(s))
                             .multilineTextAlignment(.trailing)
                     }
                 }
@@ -178,10 +179,13 @@ private struct PauseButton: View {
                 Label("Pause", systemImage: "pause.fill").font(.caption.weight(.semibold))
             }
             .buttonStyle(.bordered)
-            .tint(.orange)
+            .tint(.yellow)
         }
     }
 }
+
+/// Yellow like the time in the apps, orange while paused.
+private func timeColour(_ s: WorkoutActivityAttributes.ContentState) -> Color { s.state == "paused" ? .orange : .yellow }
 
 /// Time left in the step: counting down while the belt runs, held while paused.
 private struct StepClock: View {
@@ -218,7 +222,7 @@ private struct HeartRate: View {
     let bpm: Int?
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "heart.fill").foregroundStyle(Color(red: 1, green: 0.22, blue: 0.37))
+            Image(systemName: "heart.fill").foregroundStyle(.red)
             Text(bpm.map(String.init) ?? "--").monospacedDigit()
         }
     }

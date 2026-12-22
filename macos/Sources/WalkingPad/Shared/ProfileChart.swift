@@ -13,7 +13,16 @@ enum Zones {
     static func colour(_ zone: Int) -> Color { colours[max(1, min(6, zone)) - 1] }
     /// Heart-rate zone 0…4 (Z1 to Z5).
     static func heart(_ index: Int) -> Color { colour([1, 2, 3, 5, 6][max(0, min(4, index))]) }
-    static let heartRed = Color(red: 1, green: 0.22, blue: 0.37)
+    static let heartRed = Color.red
+}
+
+/// Each kind of figure's colour, as in Apple's Workout app and on the Watch (WalkingPadWatch/WorkoutViews.swift).
+/// Heart rate is `Zones.heartRed`, or its zone's colour.
+enum MetricColour {
+    static let time = Color.yellow
+    static let distance = Color.cyan
+    static let energy = Color.pink
+    static let steps = Color.green
 }
 
 /// The workout's shape: one block per step (height = speed, colour = zone), ramps as slopes.

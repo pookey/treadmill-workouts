@@ -188,7 +188,10 @@ struct WorkoutCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(item.title).font(.headline)
                 if let w = item.workout {
-                    Text("\(formatDuration(Double(w.duration))) · up to \(String(format: "%.1f", w.peakKmh)) km/h").font(.caption).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(formatDuration(Double(w.duration))).font(.system(.body, design: .rounded).monospacedDigit()).foregroundStyle(MetricColour.time)
+                        Text("up to \(String(format: "%.1f", w.peakKmh)) km/h").font(.caption).foregroundStyle(.secondary)
+                    }
                     ProfileChart(workout: w).frame(height: 64).clipShape(RoundedRectangle(cornerRadius: 4))
                 } else {
                     Text(item.error ?? "Can't read this file").font(.caption).foregroundStyle(.red)
