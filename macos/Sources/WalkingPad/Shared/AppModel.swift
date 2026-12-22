@@ -78,6 +78,16 @@ final class AppModel: ObservableObject {
             runner?.stepOff = pauseOnStepOff ? .init() : nil
         }
     }
+    /// The fastest the belt may ever be set, on any treadmill. Raise it to use a faster one.
+    @Published var topSpeedKmh: Double = {
+        let v = UserDefaults.standard.double(forKey: "topSpeedKmh"); return v > 0 ? v : 12
+    }() {
+        didSet { UserDefaults.standard.set(topSpeedKmh, forKey: "topSpeedKmh"); pad.capKmh = topSpeedKmh }
+    }
+    static let topSpeedRange = 3.0...25.0
+    /// The real Bluetooth connection; nil with a simulated pad.
+    var bluetooth: BluetoothPad? { pad.transport as? BluetoothPad }
+
     /// Something that happened outside a workout, shown above the workout list until it's dismissed.
     @Published var notice: String?
     /// Called with the workout list whenever it's loaded (the iPhone app hands it to the Watch).
@@ -119,11 +129,12 @@ final class AppModel: ObservableObject {
         latestTest = Self.adjusted(savedLatestTest, knownMaxHR: knownMaxHR, restingHR: restingHR)
         plan = loadPlan()
         hr.preferredName = hrName
+        pad.capKmh = topSpeedKmh
         link.onMessage = { [weak self] m in self?.handle(m) }
         link.onPeerChange = { [weak self] in self?.peerChanged() }
         settingsSync = $age.map { _ in () }.merge(with: $restingHR.map { _ in () }, $knownMaxHR.map { _ in () }, $manualThresholdKmh.map { _ in () },
                                                   $thresholdFromTest.map { _ in () }, $hrModeTopKmh.map { _ in () }, $hrModeMinutes.map { _ in () })
-            .merge(with: $hrModeZone.map { _ in () }, $pauseOnStepOff.map { _ in () })
+            .merge(with: $hrModeZone.map { _ in () }, $pauseOnStepOff.map { _ in () }, $topSpeedKmh.map { _ in () })
             .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.stampSettings() } }
         peerName = link.peerName
@@ -408,7 +419,7 @@ final class AppModel: ObservableObject {
         guard let zones = hrZones, zones.indices.contains(hrModeZone) else { return }
         let zone = zones[hrModeZone]
         let top = min(hrModeTopKmh, pad.topSpeedKmh)
-        let start = min(HeartRateWorkout.startSpeed(zoneIndex: hrModeZone, zone: zone, test: latestTest), top)
+        let start = min(HeartRateWorkout.startSpeed(zoneIndex: hrModeZone, zone: zone, test: latestTest, maxKmh: top), top)
         var w = HeartRateWorkout.make(zoneIndex: hrModeZone, zone: zone, minutes: hrModeMinutes, startKmh: start, maxKmh: top)
         w.thresholdKmh = thresholdKnown ? thresholdKmh : nil
         let r = makeRunner(w)
@@ -447,7 +458,7 @@ final class AppModel: ObservableObject {
     private var settingValues: [String: Double] {
         ["age": Double(age), "restingHR": Double(restingHR), "knownMaxHR": Double(knownMaxHR), "manualThresholdKmh": manualThresholdKmh,
          "thresholdFromTest": thresholdFromTest ? 1 : 0, "pauseOnStepOff": pauseOnStepOff ? 1 : 0,
-         "hrModeTopKmh": hrModeTopKmh, "hrModeMinutes": Double(hrModeMinutes), "hrModeZone": Double(hrModeZone)]
+         "hrModeTopKmh": hrModeTopKmh, "hrModeMinutes": Double(hrModeMinutes), "hrModeZone": Double(hrModeZone), "topSpeedKmh": topSpeedKmh]
     }
 
     private func apply(_ key: String, _ v: Double) {
@@ -459,7 +470,8 @@ final class AppModel: ObservableObject {
         case "manualThresholdKmh": manualThresholdKmh = min(v, 20)
         case "thresholdFromTest": thresholdFromTest = v != 0
         case "pauseOnStepOff": pauseOnStepOff = v != 0
-        case "hrModeTopKmh": hrModeTopKmh = min(max(v, 3), 12)
+        case "hrModeTopKmh": hrModeTopKmh = min(max(v, 3), Self.topSpeedRange.upperBound)
+        case "topSpeedKmh": topSpeedKmh = min(max(v, Self.topSpeedRange.lowerBound), Self.topSpeedRange.upperBound)
         case "hrModeMinutes": hrModeMinutes = min(max(Int(v), 5), 120)
         case "hrModeZone": hrModeZone = min(Int(v), 4)
         default: break
@@ -633,7 +645,7 @@ final class AppModel: ObservableObject {
 
     /// The belt is moving with no workout open here (after a crash, or started from the remote).
     func stopBelt() async {
-        do { try await pad.pause() } catch { notice = "The belt didn't stop: \(error.localizedDescription). Use the remote." }
+        do { try await pad.pause() } catch { notice = "The belt didn't stop: \(error.localizedDescription). Use \(pad.ownStop)." }
     }
 
     // MARK: - Training plan
@@ -661,7 +673,7 @@ final class AppModel: ObservableObject {
     /// Builds a plan from the latest fitness test. Replaces any plan there was.
     func createPlan(weeks: Int, sessionsPerWeek: Int, start: Date) throws {
         guard let t = latestTest else { throw TrainingPlan.PlanError.noThreshold }
-        savePlan(try TrainingPlan(test: t, weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start))
+        savePlan(try TrainingPlan(test: t, weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start, maxKmh: pad.topSpeedKmh))
     }
 
     func deletePlan() { savePlan(nil) }

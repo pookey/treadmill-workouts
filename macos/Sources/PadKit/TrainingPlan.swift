@@ -1,6 +1,6 @@
 import Foundation
 
-/// A 4 to 8 week treadmill plan built from a fitness test: flat ground, speeds 1–12 km/h.
+/// A 4 to 8 week treadmill plan built from a fitness test: flat ground, up to the top speed you allow.
 ///
 /// Every speed comes from the test's threshold speed (where heart rate reaches ~88% of max) and,
 /// when the test has one, the speed at VO2max (ACSM running equation solved for speed):

@@ -157,7 +157,7 @@ struct PlanSetup: View {
                 .pickerStyle(.radioGroup)
                 #endif
                 DatePicker("First session", selection: $start, displayedComponents: .date)
-                let p = TrainingPlan.paces(thresholdKmh: th, vo2max: t.vo2max)
+                let p = TrainingPlan.paces(thresholdKmh: th, vo2max: t.vo2max, maxKmh: model.pad.topSpeedKmh)
                 Text("Speeds").font(.headline)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
                     pace("Recovery", p.recoveryKmh, 2)
@@ -167,10 +167,10 @@ struct PlanSetup: View {
                     pace("30/15s", p.thirtyKmh, 6)
                 }
                 if p.capped {
-                    Label("Your hardest speeds are above the pad's 12 km/h, so they're held at 12. Push the effort with good form; heart rate is what counts.", systemImage: "info.circle")
+                    Label("Your hardest speeds are above the top speed of \(String(format: "%.1f", model.pad.topSpeedKmh)) km/h, so they're held there. Push the effort with good form; heart rate is what counts.", systemImage: "info.circle")
                         .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
-                if max(p.fourByFourKmh, p.thirtyKmh) > 6 {
+                if model.pad.hasHandle, max(p.fourByFourKmh, p.thirtyKmh) > 6 {
                     Label("Lift the handle for speeds over 6 km/h.", systemImage: "info.circle").font(.callout)
                 }
                 if model.plan != nil {

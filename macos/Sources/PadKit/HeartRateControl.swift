@@ -178,12 +178,12 @@ public enum HeartRateWorkout {
 
     /// A speed to start the zone at: from a fitness test's heart rate vs speed, else a default. Starts a
     /// little low so heart rate comes up into the zone rather than overshooting it.
-    public static func startSpeed(zoneIndex: Int, zone: FitnessTest.Zone, test: FitnessTest.Result?) -> Double {
+    public static func startSpeed(zoneIndex: Int, zone: FitnessTest.Zone, test: FitnessTest.Result?, maxKmh: Double = 12) -> Double {
         let mid = Double(zone.low + zone.high) / 2
         if let st = test?.stages, st.count >= 3,
            let f = FitnessTest.linearFit(st.map(\.kmh), st.map(\.heartRate)), f.b > 0 {
             let v = (mid - f.a) / f.b - 0.5
-            if v.isFinite { return (min(max(v, 2.5), 12) * 10).rounded() / 10 }
+            if v.isFinite { return (min(max(v, 2.5), maxKmh) * 10).rounded() / 10 }
         }
         return defaultStartKmh[min(max(zoneIndex, 0), defaultStartKmh.count - 1)]
     }
