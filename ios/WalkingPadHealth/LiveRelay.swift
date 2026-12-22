@@ -2,7 +2,6 @@ import Foundation
 import HealthKit
 import Network
 import PadKit
-import UIKit
 import WatchConnectivity
 
 /// This app's live link to the Apple Watch app and the Mac app.
@@ -93,7 +92,6 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
         if let model = AppDelegate.model, !model.localActive, let id = model.cutShort {
             model.cutShort = nil
             sendToWatch(.workoutEnded(sessionID: id))
-            if UIApplication.shared.applicationState == .background { model.stopBeltAfterCrash() }  // in front, you decide
         }
     }
 

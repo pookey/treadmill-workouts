@@ -23,7 +23,18 @@ final class BluetoothPad: NSObject, PadTransport {
     /// locked iPhone leaves the pad alone, for the Mac to use.
     private var urgent: Bool { client?.pauseOnLink ?? false }
 
-    func open() { central = CBCentralManager(delegate: self, queue: .main) }
+    /// The pad iOS kept connected while the app was gone, until Bluetooth is ready to use it.
+    private var restored: CBPeripheral?
+
+    func open() {
+        #if os(iOS)
+        // If the app crashes, iOS holds on to the pad and opens the app again at its next reading, a second later.
+        let options = [CBCentralManagerOptionRestoreIdentifierKey: "pad"]
+        #else
+        let options: [String: Any]? = nil
+        #endif
+        central = CBCentralManager(delegate: self, queue: .main, options: options)
+    }
 
     private func key(_ c: CBUUID) -> String { R3.uuid(c.uuidString) }
 
@@ -137,6 +148,19 @@ final class BluetoothPad: NSObject, PadTransport {
         }
     }
 
+    /// Carry on with the connection iOS kept. If that comes to nothing, search as usual.
+    private func resume(_ p: CBPeripheral) {
+        connect(p)  // reported at once when it's still connected
+        let now = connection
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, now == self.connection, self.peripheral === p, self.subscribeAttempt == 0 else { return }
+                self.central.cancelPeripheralConnection(p)
+                if p.state != .connected { self.peripheral = nil; self.scan() }  // else `lost` does it
+            }
+        }
+    }
+
     private func connect(_ p: CBPeripheral) {
         peripheral = p
         known = p
@@ -151,7 +175,13 @@ final class BluetoothPad: NSObject, PadTransport {
 extension BluetoothPad: CBCentralManagerDelegate, CBPeripheralDelegate {
     nonisolated func centralManagerDidUpdateState(_ c: CBCentralManager) {
         MainActor.assumeIsolated {
-            if c.state == .poweredOn { scan(); return }
+            if c.state == .poweredOn {
+                guard let p = restored else { scan(); return }
+                restored = nil
+                if held { c.cancelPeripheralConnection(p); scan() } else { resume(p) }
+                return
+            }
+            restored = nil
             // Bluetooth went off: there's no disconnect callback, and the old peripheral is useless.
             peripheral = nil
             chars = [:]
@@ -161,6 +191,16 @@ extension BluetoothPad: CBCentralManagerDelegate, CBPeripheralDelegate {
             client?.transportStatus(.bluetoothOff)
         }
     }
+
+    #if os(iOS)
+    /// Called before the first state update, when iOS kept the pad for us.
+    nonisolated func centralManager(_ c: CBCentralManager, willRestoreState dict: [String: Any]) {
+        MainActor.assumeIsolated {
+            restored = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first
+            restored?.delegate = self
+        }
+    }
+    #endif
 
     nonisolated func centralManager(_ c: CBCentralManager, didDiscover p: CBPeripheral, advertisementData adv: [String: Any], rssi: NSNumber) {
         MainActor.assumeIsolated {
