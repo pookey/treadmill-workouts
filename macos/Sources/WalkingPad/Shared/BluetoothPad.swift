@@ -19,7 +19,7 @@ final class BluetoothPad: NSObject, PadTransport {
     private var connection = 0
     /// The pad we had, to connect to again without searching for it.
     private var known: CBPeripheral?
-    /// The belt may be running with nobody in charge, so keep trying even with the screen locked. Otherwise a
+    /// The belt may be running with nobody in charge, so keep trying even on a locked iPhone. Otherwise a
     /// locked iPhone leaves the pad alone, for the Mac to use.
     private var urgent: Bool { client?.pauseOnLink ?? false }
 
@@ -62,7 +62,7 @@ final class BluetoothPad: NSObject, PadTransport {
         if let p = peripheral { central.cancelPeripheralConnection(p) }
     }
 
-    /// With the screen locked, a search only finds devices by the service they advertise.
+    /// On a locked iPhone, a search only finds devices by the service they advertise.
     private func scan() {
         guard !held else { client?.transportStatus(.released); return }
         guard central.state == .poweredOn else { client?.transportStatus(.bluetoothOff); return }

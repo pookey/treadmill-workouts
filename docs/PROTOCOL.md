@@ -30,7 +30,8 @@ The status markers mean:
 
 - Only **one central** can be connected at a time.
 - While connected, the pad stops advertising.
-- When it is off, the pad does not advertise at all. Its remote wakes it. ❓ How the remote does that (Bluetooth or another 2.4 GHz radio) is not known yet.
+- When it is off, the pad does not advertise at all. It goes off about 10 minutes after the last connection closes. ✅
+- Its remote (`KS-REMOTE-01`) wakes it over Bluetooth, with manufacturer data that changes on every press; the pad advertises within a second. Apple platforms don't let an app send manufacturer data, so the apps can't wake it. 🟡
 
 ## 2. GATT map
 

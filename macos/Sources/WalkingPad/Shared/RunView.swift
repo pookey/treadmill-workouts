@@ -27,7 +27,7 @@ struct RunView: View {
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         #else
-        // A Mac that locks itself can't search for the pad if the connection drops.
+        // As on the iPhone: the numbers stay readable, and the Mac doesn't lock itself with the belt running.
         .onAppear { awake = awake ?? ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleDisplaySleepDisabled], reason: "A workout is open") }
         .onDisappear { awake.map(ProcessInfo.processInfo.endActivity); awake = nil }
         #endif
