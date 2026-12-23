@@ -2,7 +2,7 @@ import Foundation
 
 /// Minimal FIT activity encoder for a treadmill run: file_id, timer events, one
 /// record per sample, one lap per workout step, a session and an activity.
-/// A port of `kingsmith_r3/fit.py`.
+/// Ported from an earlier Python version.
 public enum Fit {
     static let epoch: TimeInterval = 631_065_600  // 1989-12-31T00:00:00Z
 

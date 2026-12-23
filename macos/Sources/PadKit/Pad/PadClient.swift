@@ -1,7 +1,7 @@
 import Foundation
 
-/// Talks to the KingSmith R3, or another FTMS treadmill, over a `PadTransport`. Began as a port of
-/// `kingsmith_r3/client.py`.
+/// Talks to the KingSmith R3, or another FTMS treadmill, over a `PadTransport`. Ported from an
+/// earlier Python version.
 ///
 /// Safety notes carried over from the Python client:
 /// - The pad has no watchdog: if the app dies with the belt running, the belt keeps running.

@@ -2,7 +2,7 @@ import Foundation
 
 /// Byte-level protocol for the KingSmith R3 (BLE name `KS-AP-RQ3`). All but the Supplement channel and the
 /// Training Status meanings is FTMS, the Bluetooth standard, and the same for any treadmill that speaks it.
-/// A port of `kingsmith_r3/protocol.py`; see `docs/PROTOCOL.md`.
+/// Ported from an earlier Python version; see `docs/PROTOCOL.md`.
 public enum R3 {
     public static let namePrefix = "KS-AP-"
 
