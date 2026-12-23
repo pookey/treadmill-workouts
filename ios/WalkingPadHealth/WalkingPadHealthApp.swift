@@ -9,17 +9,18 @@ import UniformTypeIdentifiers
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = LiveRelay.shared
+        // A crash cut a workout short: the belt may still be running with nobody in charge. The pad's
+        // Bluetooth, the Watch's workout or our own one gets the app opened again, whichever is first.
+        MainActor.assumeIsolated {
+            if let model = Self.model, model.cutShort != nil { model.stopBeltAfterCrash() }
+        }
         return true
     }
 
-    /// iOS opened the app again because it crashed during a workout of its own (see `PhoneWorkoutSession`):
-    /// the belt may still be running with nobody in charge.
+    /// iOS opened the app again because it crashed during a workout of its own (see `PhoneWorkoutSession`).
     func application(_ application: UIApplication, configurationForConnecting scene: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         if #available(iOS 26.0, *), options.shouldHandleActiveWorkoutRecovery {
-            Task { @MainActor in
-                Self.model?.stopBeltAfterCrash()
-                await PhoneWorkoutSession.shared.endRecovered()
-            }
+            Task { @MainActor in await PhoneWorkoutSession.shared.endRecovered() }
         }
         return UISceneConfiguration(name: nil, sessionRole: scene.role)
     }
