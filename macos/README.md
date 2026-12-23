@@ -14,11 +14,13 @@ Needs Xcode (the script uses /Applications/Xcode.app). The first launch asks for
 
 An R3 is found by itself. Any other treadmill that speaks FTMS, the Bluetooth standard for gym machines, can be picked in **Settings › Treadmill › Choose Treadmill**; the app then uses only that one. Its speed range and step size are read from the treadmill, and **Top speed** (12 km/h until you change it) is the most the app will ever set.
 
-This has only been tested against a simulated treadmill, so try starting, changing speed and pausing from beside the belt first. Treadmills with their own protocol (older WalkingPads, most NordicTrack and ProForm) aren't supported, and neither is incline yet. Without a step count, stepping off isn't noticed.
+This has only been tested against a simulated treadmill, so try starting, changing speed and pausing from beside the belt first. Treadmills with their own protocol (older WalkingPads, most NordicTrack and ProForm) aren't supported. Without a step count, stepping off isn't noticed.
+
+**Incline** is offered if the treadmill gives its range and says apps can set it. It's only changed when a workout has hills or you press the incline buttons, it goes flat again at the end, and the fitness test is always flat. If the treadmill won't take an incline, the workout says so and carries on. What it climbs goes into the FIT file and Apple Health.
 
 ## Workouts
 
-- **Your own** live in `~/Documents/Walking pad/Workouts/`: `.txt` files or Zwift `.zwo` files. One step a line, in km/h (`5m 3.0-5.0 Warm up`) or in percent of your threshold speed (`4m 105% Hard`); `10x` repeats the indented lines below it.
+- **Your own** live in `~/Documents/Walking pad/Workouts/`: `.txt` files or Zwift `.zwo` files. One step a line, in km/h (`5m 3.0-5.0 Warm up`) or in percent of your threshold speed (`4m 105% Hard`); An incline goes after the speed (`4m 5.0 @6% Hill`). `10x` repeats the indented lines below it.
 - **Free walk**: + and − set the speed as you go, with a time or distance goal if you like.
 - **Heart-rate mode**: the belt follows your heart rate to keep you in a zone.
 - **Fitness test**: estimates VO2max, and sets your threshold speed and zones. **Training plan**: 4 to 8 weeks built from it.

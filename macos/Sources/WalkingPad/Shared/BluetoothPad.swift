@@ -334,12 +334,12 @@ extension PadClient {
     /// always in the iOS/watchOS Simulator, or with WALKINGPAD_SIMULATE=1 (or the user default simulatePad) on the Mac.
     static func forApp() -> PadClient {
         #if targetEnvironment(simulator)
-        return PadClient(transport: SimulatedPad(ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE_OTHER"] == "1" ? .init() : nil))
+        return PadClient(transport: SimulatedPad(ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE_OTHER"] == "1" ? .withIncline : nil))
         #else
         let pretend = ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE"] == "1" || UserDefaults.standard.bool(forKey: "simulatePad")
         guard pretend else { return PadClient(transport: BluetoothPad()) }
         // WALKINGPAD_SIMULATE_OTHER=1: a treadmill that isn't an R3.
-        let sim = SimulatedPad(ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE_OTHER"] == "1" ? .init() : nil)
+        let sim = SimulatedPad(ProcessInfo.processInfo.environment["WALKINGPAD_SIMULATE_OTHER"] == "1" ? .withIncline : nil)
         if ProcessInfo.processInfo.environment["WALKINGPAD_BELT_CHECK"] != nil { sim.someoneOn = false }  // it checks an empty belt
         return PadClient(transport: sim)
         #endif

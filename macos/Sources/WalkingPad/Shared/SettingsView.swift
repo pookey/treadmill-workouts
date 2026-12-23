@@ -79,7 +79,7 @@ struct SettingsView<Extra: View>: View {
                 #endif
             } header: { Text("Your own workouts") } footer: {
                 Text("Add .txt or Zwift .zwo files" + (compactLayout ? " in the Files app, under On My iPhone › Walking Pad › Workouts" : " to the workouts folder")
-                     + ". One step a line: \"5m 3.0-5.0 Warm up\" in km/h, or \"4m 105% Hard\" of your threshold. \"10x\" repeats the indented lines below it.")
+                     + ". One step a line: \"5m 3.0-5.0 Warm up\" in km/h, or \"4m 105% Hard\" of your threshold. \"@6%\" after the speed is an incline. \"10x\" repeats the indented lines below it.")
                     .footerText()
             }
         }
@@ -120,7 +120,8 @@ private struct TreadmillSection: View {
             Stepper(String(format: "Top speed: %.1f km/h", model.topSpeedKmh), value: $model.topSpeedKmh, in: AppModel.topSpeedRange, step: 0.5)
         } header: { Text("Treadmill") } footer: {
             Text("The app never sets the belt faster than this top speed, whatever the workout says or the treadmill can do. The training plan and the fitness test go by it too."
-                 + (pad.connected && pad.range.maxKmh < model.topSpeedKmh ? String(format: " This treadmill goes up to %.1f km/h.", pad.range.maxKmh) : ""))
+                 + (pad.connected && pad.range.maxKmh < model.topSpeedKmh ? String(format: " This treadmill goes up to %.1f km/h.", pad.range.maxKmh) : "")
+                 + (pad.connected && pad.inclineSettable ? " Its incline goes up to \(formatIncline(pad.inclineRange?.maxPct ?? 0))." : ""))
                 .footerText()
         }
     }

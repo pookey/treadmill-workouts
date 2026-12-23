@@ -34,7 +34,7 @@ The apps are called **Walking Pad**. They were written for the KingSmith R3 walk
 | Other treadmills with FTMS | Should work, but not yet tried on a real one. Choose yours in Settings › Treadmill |
 | Treadmills with their own protocol, such as older WalkingPads and most NordicTrack and ProForm | Not supported |
 
-The apps read the treadmill's speed range and never set more than the **Top speed** in Settings, which is 12 km/h until you change it. They don't control incline yet.
+The apps read the treadmill's speed range and never set more than the **Top speed** in Settings, which is 12 km/h until you change it. If it has an incline that apps can set, you get buttons for it, and workouts can have hills. The R3 has none, so incline has only been tried on a simulated treadmill.
 
 If you try another make, please open an issue to say how it went. Stand beside the belt for the first start, speed change and pause.
 
@@ -75,6 +75,8 @@ name: Norwegian 4x4
   3m 55% Easy
 5m 60-40% Cool down
 ```
+
+On a treadmill with an incline, put it after the speed: `4m 5.0 @6% Hill`. Without one, the same workout runs flat.
 
 Save it as a `.txt` file in `~/Documents/Walking pad/Workouts/` on the Mac. A linked iPhone gets it too.
 

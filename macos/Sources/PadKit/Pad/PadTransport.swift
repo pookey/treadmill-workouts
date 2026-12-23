@@ -37,6 +37,35 @@ public struct SpeedRange: Codable, Equatable, Sendable {
     }
 }
 
+/// The inclines a treadmill can be set to, in percent (its Supported Inclination Range).
+public struct InclineRange: Codable, Equatable, Sendable {
+    public var minPct: Double
+    public var maxPct: Double
+    public var stepPct: Double
+    public init(minPct: Double = 0, maxPct: Double = 15, stepPct: Double = 0.5) {
+        self.minPct = minPct; self.maxPct = maxPct; self.stepPct = stepPct
+    }
+
+    /// The characteristic's bytes: lowest and highest as sint16 LE, then the step as uint16 LE, all in 0.1 %.
+    /// Nil if it has no incline (the R3 sends zeros) or they make no sense.
+    public init?(_ d: Data) {
+        let b = [UInt8](d)
+        guard b.count >= 4 else { return nil }
+        func v(_ i: Int) -> Double { Double(Int16(truncatingIfNeeded: Int(b[i]) | Int(b[i + 1]) << 8)) / 10 }
+        guard v(2) > v(0), v(2) > 0, v(2) <= 50, v(0) >= -20 else { return nil }
+        let step = b.count >= 6 ? v(4) : 0
+        self.init(minPct: v(0), maxPct: v(2), stepPct: step > 0 && step <= 5 ? step : 0.5)
+    }
+
+    /// The nearest incline the treadmill takes.
+    public func nearest(_ pct: Double) -> Double {
+        let v = min(max(pct, minPct), maxPct)
+        var n = ((v - minPct) / stepPct).rounded()
+        if minPct + n * stepPct > maxPct + 1e-6 { n -= 1 }
+        return ((minPct + n * stepPct) * 10).rounded() / 10
+    }
+}
+
 /// How `PadClient` reaches a pad: Bluetooth in the apps (`BluetoothPad`), or `SimulatedPad`.
 /// Characteristics are named by the uppercase UUID strings in `R3`.
 @MainActor

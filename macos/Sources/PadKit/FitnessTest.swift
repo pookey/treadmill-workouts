@@ -59,12 +59,25 @@ public enum FitnessTest {
 
     public static func predictedMaxHR(age: Int) -> Double { 208 - 0.7 * Double(age) }
 
-    /// ACSM VO2 (ml/kg/min) for level treadmill at `kmh`; blends walking → running between 6 and 8 km/h.
-    public static func acsmVO2(kmh: Double) -> Double {
-        let s = kmh * 1000 / 60
-        let walk = 0.1 * s + 3.5, run = 0.2 * s + 3.5
+    /// ACSM VO2 (ml/kg/min) for a treadmill at `kmh`; blends walking → running between 6 and 8 km/h.
+    /// Going downhill counts as level: the equations don't cover it.
+    public static func acsmVO2(kmh: Double, inclinePct: Double = 0) -> Double {
+        let s = kmh * 1000 / 60, g = max(0, inclinePct) / 100
+        let walk = 0.1 * s + 1.8 * s * g + 3.5, run = 0.2 * s + 0.9 * s * g + 3.5
         let w = min(max((kmh - 6) / 2, 0), 1)
         return (1 - w) * walk + w * run
+    }
+
+    /// The speed on the flat that takes as much oxygen as `kmh` at this incline.
+    public static func flatKmh(_ kmh: Double, inclinePct: Double) -> Double {
+        guard inclinePct > 0, kmh > 0 else { return kmh }
+        let vo2 = acsmVO2(kmh: kmh, inclinePct: inclinePct)
+        var lo = kmh, hi = 60.0
+        for _ in 0..<30 {
+            let mid = (lo + hi) / 2
+            if acsmVO2(kmh: mid) < vo2 { lo = mid } else { hi = mid }
+        }
+        return (lo + hi) / 2
     }
 
     public struct Stage: Codable, Equatable, Sendable {

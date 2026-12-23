@@ -227,9 +227,11 @@ final class HealthImporter: ObservableObject {
             HKWorkoutEvent(type: .segment, dateInterval: DateInterval(start: $0.start, end: $0.end), metadata: nil)
         }
         if !laps.isEmpty { try await builder.addWorkoutEvents(laps) }
-        try await builder.addMetadata([HKMetadataKeyIndoorWorkout: true,
+        var metadata: [String: Any] = [HKMetadataKeyIndoorWorkout: true,
                                        HKMetadataKeyExternalUUID: s.id.uuidString,
-                                       "WalkingPadWorkout": s.name])
+                                       "WalkingPadWorkout": s.name]
+        if let up = s.ascentM, up > 0 { metadata[HKMetadataKeyElevationAscended] = HKQuantity(unit: meters, doubleValue: up) }
+        try await builder.addMetadata(metadata)
         try await builder.endCollection(at: s.end)
         // Nil without an error means it isn't there (seen with the iPhone locked). It's tried again later, and
         // `alreadyInHealth` finds it by its id if it did get in.

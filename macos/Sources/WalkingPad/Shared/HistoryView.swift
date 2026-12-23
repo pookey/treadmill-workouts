@@ -160,6 +160,7 @@ struct WorkoutDetail: View {
                         Tile(title: "Heart Rate", value: "\(a) avg · \(m) max", valueColour: Zones.heartRed)
                     }
                     Tile(title: "Steps", value: "\(summary.steps)", valueColour: MetricColour.steps)
+                    if let up = summary.ascentM, up >= 1 { Tile(title: "Climbed", value: "\(Int(up.rounded())) m") }
                     Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", summary.averageSpeedKmh))
                 }
                 if let zones = model.hrZones, !summary.secondsAtBpm.isEmpty { ZoneBars(zones: zones, seconds: summary.secondsInZones(zones)) }

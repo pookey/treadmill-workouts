@@ -12,9 +12,11 @@ public enum Fit {
         public var speedKmh: Double
         public var cadenceSpm: Int
         public var heartRate: Int?
-        public init(time: Date, distanceM: Double, speedKmh: Double, cadenceSpm: Int = 0, heartRate: Int? = nil) {
+        /// In percent. Nil without one, or when it isn't known.
+        public var inclinePct: Double?
+        public init(time: Date, distanceM: Double, speedKmh: Double, cadenceSpm: Int = 0, heartRate: Int? = nil, inclinePct: Double? = nil) {
             self.time = time; self.distanceM = distanceM; self.speedKmh = speedKmh
-            self.cadenceSpm = cadenceSpm; self.heartRate = heartRate
+            self.cadenceSpm = cadenceSpm; self.heartRate = heartRate; self.inclinePct = inclinePct
         }
     }
 
@@ -39,12 +41,25 @@ public enum Fit {
         public var steps = 0
         public var timerSeconds: Double?
         public init(start: Date) { self.start = start }
+
+        /// Metres climbed, or nil if the treadmill has no incline.
+        public var ascentM: Double? { ascent(from: .distantPast, to: .distantFuture) }
+        func ascent(from t0: Date, to t1: Date) -> Double? {
+            guard samples.contains(where: { $0.inclinePct != nil }) else { return nil }
+            return zip(samples, samples.dropFirst()).reduce(0) { sum, p in
+                guard p.1.time > t0, p.1.time <= t1 else { return sum }
+                return sum + Fit.climb(p.1.distanceM - p.0.distanceM, p.1.inclinePct)
+            }
+        }
     }
 
+    /// Metres climbed over `distanceM` metres of belt.
+    static func climb(_ distanceM: Double, _ inclinePct: Double?) -> Double { max(0, distanceM) * max(0, inclinePct ?? 0) / 100 }
+
     // base types
-    enum Base: UInt8 { case enumT = 0x00, uint8 = 0x02, uint16 = 0x84, uint32 = 0x86, uint32z = 0x8C
-        var size: Int { switch self { case .enumT, .uint8: 1; case .uint16: 2; case .uint32, .uint32z: 4 } }
-        var invalid: UInt64 { switch self { case .enumT, .uint8: 0xFF; case .uint16: 0xFFFF; case .uint32: 0xFFFF_FFFF; case .uint32z: 0 } }
+    enum Base: UInt8 { case enumT = 0x00, uint8 = 0x02, sint16 = 0x83, uint16 = 0x84, uint32 = 0x86, uint32z = 0x8C
+        var size: Int { switch self { case .enumT, .uint8: 1; case .sint16, .uint16: 2; case .uint32, .uint32z: 4 } }
+        var invalid: UInt64 { switch self { case .enumT, .uint8: 0xFF; case .sint16: 0x7FFF; case .uint16: 0xFFFF; case .uint32: 0xFFFF_FFFF; case .uint32z: 0 } }
     }
 
     typealias Field = (name: String, num: UInt8, base: Base, scale: Double)
@@ -55,13 +70,13 @@ public enum Fit {
                  ("serial_number", 3, .uint32z, 1), ("time_created", 4, .uint32, 1)],
         event: [("timestamp", 253, .uint32, 1), ("event", 0, .enumT, 1), ("event_type", 1, .enumT, 1)],
         record: [("timestamp", 253, .uint32, 1), ("distance", 5, .uint32, 100), ("speed", 6, .uint16, 1000),
-                 ("cadence", 4, .uint8, 1), ("heart_rate", 3, .uint8, 1)],
+                 ("cadence", 4, .uint8, 1), ("heart_rate", 3, .uint8, 1), ("grade", 9, .sint16, 100)],
         lap: [("timestamp", 253, .uint32, 1), ("message_index", 254, .uint16, 1), ("event", 0, .enumT, 1),
               ("event_type", 1, .enumT, 1), ("start_time", 2, .uint32, 1), ("total_elapsed_time", 7, .uint32, 1000),
               ("total_timer_time", 8, .uint32, 1000), ("total_distance", 9, .uint32, 100),
               ("total_calories", 11, .uint16, 1), ("avg_speed", 13, .uint16, 1000), ("max_speed", 14, .uint16, 1000),
               ("avg_heart_rate", 15, .uint8, 1), ("max_heart_rate", 16, .uint8, 1), ("sport", 25, .enumT, 1),
-              ("sub_sport", 39, .enumT, 1)],
+              ("sub_sport", 39, .enumT, 1), ("total_ascent", 21, .uint16, 1)],
         session: [("timestamp", 253, .uint32, 1), ("message_index", 254, .uint16, 1), ("event", 0, .enumT, 1),
                   ("event_type", 1, .enumT, 1), ("start_time", 2, .uint32, 1), ("sport", 5, .enumT, 1),
                   ("sub_sport", 6, .enumT, 1), ("total_elapsed_time", 7, .uint32, 1000),
@@ -69,7 +84,7 @@ public enum Fit {
                   ("total_strides", 10, .uint32, 1), ("total_calories", 11, .uint16, 1),
                   ("avg_speed", 14, .uint16, 1000), ("max_speed", 15, .uint16, 1000),
                   ("avg_heart_rate", 16, .uint8, 1), ("max_heart_rate", 17, .uint8, 1),
-                  ("first_lap_index", 25, .uint16, 1), ("num_laps", 26, .uint16, 1)],
+                  ("first_lap_index", 25, .uint16, 1), ("num_laps", 26, .uint16, 1), ("total_ascent", 22, .uint16, 1)],
         activity: [("timestamp", 253, .uint32, 1), ("total_timer_time", 0, .uint32, 1000), ("num_sessions", 1, .uint16, 1),
                    ("type", 2, .enumT, 1), ("event", 3, .enumT, 1), ("event_type", 4, .enumT, 1),
                    ("local_timestamp", 5, .uint32, 1)],
@@ -111,7 +126,9 @@ public enum Fit {
             buf.append(local[global]!)
             for f in layout {
                 var raw = f.base.invalid
-                if let maybe = values[f.name], let v = maybe {
+                if let maybe = values[f.name], let v = maybe, f.base == .sint16 {
+                    raw = UInt64(UInt16(bitPattern: Int16(max(-32768, min(32766, (v * f.scale).rounded())))))
+                } else if let maybe = values[f.name], let v = maybe {
                     let maxValid = f.base == .uint32z ? f.base.invalid : f.base.invalid - 1
                     let hi = f.base == .uint32z ? UInt64(0xFFFF_FFFF) : maxValid
                     raw = UInt64(max(0, min(Double(hi), (v * f.scale).rounded())))
@@ -154,7 +171,7 @@ public enum Fit {
         for s in a.samples {
             e.message(record, ["timestamp": ts(s.time), "distance": s.distanceM, "speed": s.speedKmh / 3.6,
                                "cadence": s.cadenceSpm > 0 ? Double(s.cadenceSpm) / 2 : nil,  // FIT running cadence: strides/min
-                               "heart_rate": s.heartRate.map(Double.init)])
+                               "heart_rate": s.heartRate.map(Double.init), "grade": s.inclinePct])
         }
         e.message(event, ["timestamp": ts(end), "event": 0, "event_type": 4])
         for (i, lap) in laps.enumerated() {
@@ -165,7 +182,8 @@ public enum Fit {
                                 "start_time": ts(lap.start), "total_elapsed_time": dur, "total_timer_time": dur,
                                 "total_distance": dist, "total_calories": Double(lap.kcal),
                                 "avg_speed": dur > 0 ? dist / dur : 0, "max_speed": lap.maxSpeedKmh / 3.6,
-                                "avg_heart_rate": avgHr, "max_heart_rate": maxHr, "sport": 1, "sub_sport": 1])
+                                "avg_heart_rate": avgHr, "max_heart_rate": maxHr, "sport": 1, "sub_sport": 1,
+                                "total_ascent": a.ascent(from: lap.start, to: lap.end)])
         }
         let (avgHr, maxHr) = hrStats(a.start, end)
         e.message(session, ["timestamp": ts(end), "message_index": 0, "event": 8, "event_type": 1,
@@ -174,7 +192,7 @@ public enum Fit {
                             "total_strides": a.steps >= 2 ? Double(a.steps / 2) : nil, "total_calories": Double(a.kcal),
                             "avg_speed": timer > 0 ? distance / timer : 0, "max_speed": maxSpeed / 3.6,
                             "avg_heart_rate": avgHr, "max_heart_rate": maxHr, "first_lap_index": 0,
-                            "num_laps": Double(laps.count)])
+                            "num_laps": Double(laps.count), "total_ascent": a.ascentM])
         let offset = Double(TimeZone.current.secondsFromGMT(for: end))
         e.message(activity, ["timestamp": ts(end), "total_timer_time": timer, "num_sessions": 1, "type": 0,
                              "event": 26, "event_type": 1, "local_timestamp": ts(end) + offset])

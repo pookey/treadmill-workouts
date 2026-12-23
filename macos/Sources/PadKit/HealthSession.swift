@@ -32,6 +32,8 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
     /// True when the Apple Watch app recorded this session as its own workout, so it is already in
     /// Apple Health and the iPhone importer must skip it. Missing in files from older versions.
     public var watchRecorded: Bool?
+    /// Metres climbed. Missing without an incline, and in files from older versions.
+    public var ascentM: Double?
 
     public var averageSpeedKmh: Double { activeSeconds > 0 ? distanceM / activeSeconds * 3.6 : 0 }
     /// Running if the average pace was faster than 7 km/h, otherwise walking.
@@ -48,6 +50,7 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
         distanceM = a.samples.last?.distanceM ?? 0
         kcal = Double(a.kcal)
         steps = a.steps
+        ascentM = a.ascentM
         var dist: [Point] = []
         for s in a.samples where dist.last.map({ s.time.timeIntervalSince($0.t) >= 5 }) ?? true {
             dist.append(Point(t: s.time, value: s.distanceM))
