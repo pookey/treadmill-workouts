@@ -6,7 +6,7 @@ public final class SessionJournal {
     struct Header: Codable { var id: UUID; var name: String; var start: Date }
     struct Sample: Codable {
         var t: Date; var d: Double; var v: Double; var c: Int; var h: Int?
-        var clock: Double; var kcal: Int; var steps: Int
+        var clock: Double; var kcal: Int; var steps: Int; var i: Double?
     }
     struct Lap: Codable { var start: Date; var end: Date; var from: Double; var to: Double; var kcal: Int; var top: Double }
     enum Line: Codable { case header(Header), sample(Sample), lap(Lap) }
@@ -34,7 +34,7 @@ public final class SessionJournal {
 
     func add(_ s: Fit.Sample, clock: Double, kcal: Int, steps: Int) {
         write(.sample(.init(t: s.time, d: s.distanceM, v: s.speedKmh, c: s.cadenceSpm, h: s.heartRate,
-                            clock: clock, kcal: kcal, steps: steps)))
+                            clock: clock, kcal: kcal, steps: steps, i: s.inclinePct)))
     }
 
     func add(_ l: Fit.Lap) {
@@ -61,7 +61,7 @@ public final class SessionJournal {
             switch l {
             case let .header(h): header = h; a.start = h.start
             case let .sample(s):
-                a.samples.append(.init(time: s.t, distanceM: s.d, speedKmh: s.v, cadenceSpm: s.c, heartRate: s.h))
+                a.samples.append(.init(time: s.t, distanceM: s.d, speedKmh: s.v, cadenceSpm: s.c, heartRate: s.h, inclinePct: s.i))
                 a.timerSeconds = s.clock; a.kcal = s.kcal; a.steps = s.steps
             case let .lap(l):
                 a.laps.append(.init(start: l.start, end: l.end, startDistanceM: l.from, endDistanceM: l.to, kcal: l.kcal, maxSpeedKmh: l.top))

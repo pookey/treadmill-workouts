@@ -61,7 +61,8 @@ public enum CuePlanner {
         let speed = s.isRamp
             ? "rising from \(spoken(s.speedFrom)) to \(spoken(s.speedEnd)) kilometres per hour"
             : "at \(spoken(s.speedFrom)) kilometres per hour"
-        return "\(label)\(spokenDuration(s.duration)) \(speed)"
+        let up = s.incline.map { ", \(spoken(abs($0))) percent \($0 < 0 ? "downhill" : "incline")" } ?? ""
+        return "\(label)\(spokenDuration(s.duration)) \(speed)\(up)"
     }
 
     /// 9.0 → "9", 5.5 → "5.5".

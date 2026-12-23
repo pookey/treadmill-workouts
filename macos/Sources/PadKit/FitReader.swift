@@ -50,7 +50,8 @@ extension Fit {
             return Sample(time: t, distanceM: Double(r[num(record, "distance")] ?? 0) / 100,
                           speedKmh: Double(r[num(record, "speed")] ?? 0) / 1000 * 3.6,
                           cadenceSpm: Int(r[num(record, "cadence")] ?? 0) * 2,
-                          heartRate: r[num(record, "heart_rate")].map(Int.init))
+                          heartRate: r[num(record, "heart_rate")].map(Int.init),
+                          inclinePct: r[num(record, "grade")].flatMap { $0 == 0x7FFF ? nil : Double(Int16(truncatingIfNeeded: $0)) / 100 })
         }
         a.laps = lapMsgs.compactMap { l in
             guard let s = date(l[num(lap, "start_time")]), let e = date(l[253]) else { return nil }

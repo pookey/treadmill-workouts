@@ -9,6 +9,8 @@ public struct WorkoutSummary: Codable, Equatable, Identifiable, Sendable {
     public var distanceM: Double
     public var kcal: Double
     public var steps: Int
+    /// Metres climbed. Missing without an incline.
+    public var ascentM: Double?
     /// Seconds spent at each heart rate (bpm), so time in zone can be worked out again when the zones change.
     public var secondsAtBpm: [Int: Double]
 
@@ -23,7 +25,7 @@ public struct WorkoutSummary: Codable, Equatable, Identifiable, Sendable {
     public init(_ s: HealthSession) {
         id = s.id; name = s.name; start = s.start
         activeSeconds = min(s.activeSeconds, s.end.timeIntervalSince(s.start))  // older versions counted skipped steps
-        distanceM = s.distanceM; kcal = s.kcal; steps = s.steps
+        distanceM = s.distanceM; kcal = s.kcal; steps = s.steps; ascentM = s.ascentM
         secondsAtBpm = [:]
         for (i, p) in s.heartRate.enumerated() where p.value > 0 {
             // Each reading lasts until the next one; a gap (paused, strap off) counts for no more than 5 s.

@@ -21,7 +21,16 @@ public final class SimulatedPad: PadTransport {
         public var quietAtRest = false
         /// START only works from its own button.
         public var refusesStart = false
+        /// Nil: it has no incline.
+        public var incline: InclineRange?
+        /// Whether apps can set the incline, and what it really does with the command.
+        public var inclineSettable = true, refusesIncline = false
+        /// Leaves the incline out of its readings: always, or while the belt is flat.
+        public enum InclineReadings { case always, notWhenFlat, never }
+        public var inclineReadings = InclineReadings.always
         public init() {}
+        /// With everything the apps can use.
+        public static var withIncline: Other { var o = Other(); o.incline = InclineRange(); return o }
     }
     public let other: Other?
     public var kind: PadKind { other == nil ? .r3 : .generic }
@@ -39,6 +48,8 @@ public final class SimulatedPad: PadTransport {
 
     public private(set) var speedKmh = 0.0
     public private(set) var targetKmh = 0.0
+    public private(set) var inclinePct = 0.0
+    private var targetIncline = 0.0
     private enum State { case idle, countdown(until: Date), running, pausing, paused }
     private var state = State.idle
     private var linked = false
@@ -98,6 +109,9 @@ public final class SimulatedPad: PadTransport {
     /// The remote's + and −.
     public func remoteSpeed(_ kmh: Double) { if case .running = state { targetKmh = min(max(kmh, slowest), limit) } }
 
+    /// The treadmill's own incline buttons.
+    public func ownIncline(_ pct: Double) { if let r = other?.incline { targetIncline = r.nearest(pct) } }
+
     public func setHeld(_ on: Bool) {
         held = on
         if on {
@@ -124,7 +138,19 @@ public final class SimulatedPad: PadTransport {
 
     public func read(_ characteristic: String) {
         if characteristic == R3.uuid(R3.speedRange) { notify(range, R3.speedRange) }
-        if characteristic == R3.uuid(R3.feature) { notify([0x44, 0x12, 0, 0, 0x01, 0, 0, 0], R3.feature) }
+        if characteristic == R3.uuid(R3.inclineRange) {
+            let r = other?.incline ?? InclineRange(minPct: 0, maxPct: 0, stepPct: 0)
+            notify([r.minPct, r.maxPct, r.stepPct].flatMap { Self.sint16($0 * 10) }, R3.inclineRange)
+        }
+        if characteristic == R3.uuid(R3.feature) {
+            let canSet: UInt8 = other.map { $0.incline != nil && $0.inclineSettable } == true ? 0x03 : 0x01
+            notify([0x44, 0x12, 0, 0, canSet, 0, 0, 0], R3.feature)
+        }
+    }
+
+    private static func sint16(_ v: Double) -> [UInt8] {
+        let i = UInt16(bitPattern: Int16(clamping: Int(v.rounded())))
+        return [UInt8(i & 0xFF), UInt8(i >> 8)]
     }
 
     /// Notifications arrive a moment after the write, never inside it.
@@ -165,6 +191,9 @@ public final class SimulatedPad: PadTransport {
                 return other.pause == .ignored ? R3.resultSuccess : 0x02
             case (R3.opStopPause, .running) where b.count >= 2 && b[1] == 0x01:
                 state = .pausing
+                return R3.resultSuccess
+            case (R3.opSetTargetIncline, _) where b.count >= 3 && other.incline != nil && other.inclineSettable && !other.refusesIncline:
+                targetIncline = Double(Int16(truncatingIfNeeded: Int(b[1]) | Int(b[2]) << 8)) / 10
                 return R3.resultSuccess
             default: break
             }
@@ -221,6 +250,7 @@ public final class SimulatedPad: PadTransport {
             }
         default: break
         }
+        inclinePct += min(max(targetIncline - inclinePct, -0.5 * dt), 0.5 * dt)
         guard speedKmh > 0 else { return }
         elapsed += dt
         if someoneOn {
@@ -255,6 +285,10 @@ public final class SimulatedPad: PadTransport {
         var flags = 0x0080 | 0x0400
         var rest: [UInt8] = []
         if o.sendsDistance { flags |= 0x0004; rest += le(distance, 3) }
+        if o.incline != nil, o.inclineReadings == .always || (o.inclineReadings == .notWhenFlat && abs(inclinePct) >= 0.05) {
+            flags |= 0x0008
+            rest += Self.sint16(inclinePct * 10) + [0xFF, 0x7F]
+        }
         rest += le(kcal, 2) + [0, 0, 0] + le(elapsed, 2)
         if o.sendsSteps { flags |= 0x2000; rest += le(steps, 3) }
         if o.splitReadings {

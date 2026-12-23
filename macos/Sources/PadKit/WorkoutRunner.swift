@@ -82,6 +82,9 @@ public final class WorkoutRunner: ObservableObject {
     /// The speed on a free walk.
     @Published public private(set) var freeKmh: Double
 
+    /// Percentage points on top of the workout's inclines, once you've changed it with + or −.
+    @Published public private(set) var inclineOffset: Double?
+
     // The belt
     /// The last speed the pad confirmed, nil until it has. A speed that wasn't confirmed is sent again.
     private var confirmed: Double?
@@ -89,6 +92,12 @@ public final class WorkoutRunner: ObservableObject {
     private var speedFailures = 0
     private var lastCommandAt = Date.distantPast
     private var forceSpeed = false
+    /// The last incline the treadmill confirmed since the belt started.
+    private var inclineConfirmed: Double?
+    private var inclineFailures = 0
+    /// It wouldn't take this one. Another is still tried.
+    @Published private var inclineRefused: Double?
+    private var lastInclineAt = Date.distantPast
     private var haltTask: Task<Void, Never>?
     private var pauseTask: Task<Void, Never>?
     private var limitsReadAt = Date.distantPast
@@ -117,6 +126,8 @@ public final class WorkoutRunner: ObservableObject {
     @Published public private(set) var distanceM = 0
     @Published public private(set) var steps = 0
     @Published public private(set) var kcal = 0
+    /// Metres climbed, on a treadmill with an incline.
+    @Published public private(set) var ascentM: Double?
 
     public init(workout: Workout, pad: PadClient, hr: HeartRateSource, link: SessionLink, cues: CueOutput, outDir: URL) {
         // To what the pad can ever do; the handle's limit applies as each speed is sent, since it can change.
@@ -156,6 +167,18 @@ public final class WorkoutRunner: ObservableObject {
         return workout.target(at: t).map { $0 * speedScale }
     }
 
+    /// The incline to be at now, or nil to leave it as it is: apps can't set it, or neither the workout nor
+    /// you have asked for one. The fitness test is always flat.
+    public var targetIncline: Double? {
+        guard pad.inclineSettable, let range = pad.inclineRange, let step = currentStep else { return nil }
+        if test != nil { return range.nearest(0) }
+        guard workout.hasIncline || inclineOffset != nil else { return nil }
+        return range.nearest((step.incline ?? 0) + (inclineOffset ?? 0))
+    }
+
+    /// The workout as this treadmill does it: without its inclines if it has none.
+    private var shown: Workout { pad.connected && !pad.hasIncline ? workout.level : workout }
+
     /// The belt takes a few seconds over a big change, so it's sent that much before the step starts and the
     /// belt is halfway there as it does. The fitness test keeps to its exact times.
     private var sendTarget: Double? {
@@ -178,16 +201,26 @@ public final class WorkoutRunner: ObservableObject {
             return String(format: "The handle is down, so the belt stops at %.0f km/h. Lift it for this workout's %.0f km/h.", pad.maxSpeedKmh, workout.peakKmh)
         }
         if pad.connected, pad.speedLocked { return "This treadmill says apps can't set its speed. You may have to do it yourself." }
+        if let i = inclineRefused, i == targetIncline {
+            return "The treadmill didn't take the incline. Set it to \(formatIncline(i)) yourself."
+        }
+        if test != nil, !pad.inclineSettable, let i = pad.inclinePct, i >= 0.5 { return "The test needs a flat belt. Set the incline to 0." }
+        if state == .ready, pad.connected, workout.hasIncline, !pad.inclineSettable {
+            return pad.hasIncline ? "This treadmill doesn't let apps set its incline. You'll have to do it yourself."
+                : "This workout has hills, but the \(pad.noun) doesn't let apps set an incline, so it's flat."
+        }
         if test != nil, hr.current == nil { return "No heart rate yet. The test needs a strap or your Watch." }
         return nil
     }
 
     /// For the other app's mirror screen.
     public var liveStatus: LiveStatus {
-        LiveStatus(sessionID: sessionID, device: link.deviceName, workout: workout, isTest: test != nil,
+        LiveStatus(sessionID: sessionID, device: link.deviceName, workout: shown, isTest: test != nil,
                    state: state.rawValue, message: message, clock: clock, speedKmh: pad.data.speedKmh,
                    distanceM: distanceM, steps: steps, kcal: kcal, cadence: cadence, heartRate: hr.current,
-                   targetKmh: target, speedScale: speedScale == 1 ? nil : speedScale, warning: warning, countsSteps: pad.countsSteps)
+                   targetKmh: target, speedScale: speedScale == 1 ? nil : speedScale, warning: warning, countsSteps: pad.countsSteps,
+                   inclinePct: pad.inclinePct, targetInclinePct: targetIncline,
+                   canIncline: pad.inclineSettable && canAdjust, ascentM: ascentM)
     }
 
     /// Also sent before the belt first starts, so the Watch can show the workout and a Start button.
@@ -208,6 +241,8 @@ public final class WorkoutRunner: ObservableObject {
         case .stopTest: stopTest()
         case .faster: adjust(up: true)
         case .slower: adjust(up: false)
+        case .steeper: adjustIncline(up: true)
+        case .flatter: adjustIncline(up: false)
         case .repeatStep: repeatStep()
         case .coolDown: coolDown()
         case .end: await end()
@@ -232,9 +267,12 @@ public final class WorkoutRunner: ObservableObject {
         distanceM += more.m
         steps += more.steps
         kcal += more.kcal
+        let incline = pad.inclinePct
+        if let i = incline { ascentM = (ascentM ?? 0) + Fit.climb(Double(more.m), i) }
         if more.m > 0 || more.steps > 0 { presentAt = now }
         cadence = cadenceEstimator.update(t: now.timeIntervalSince1970, steps: d.steps, moving: d.moving)
-        let s = Fit.Sample(time: now, distanceM: Double(distanceM), speedKmh: d.speedKmh, cadenceSpm: cadence, heartRate: hr.current)
+        let s = Fit.Sample(time: now, distanceM: Double(distanceM), speedKmh: d.speedKmh, cadenceSpm: cadence, heartRate: hr.current,
+                           inclinePct: incline)
         activity?.samples.append(s)
         journal?.add(s, clock: movingSeconds, kcal: kcal, steps: steps)
         if now.timeIntervalSince(lastWatchSend) >= 1 {
@@ -353,9 +391,9 @@ public final class WorkoutRunner: ObservableObject {
             openLap()
             link.send(.controller(device: link.deviceName, sessionID: sessionID))
             link.send(.workoutStarted(sessionID: sessionID, name: workout.name, run: workout.meanSpeedKmh >= 7))
-            if let first = workout.steps.first {
+            if let first = shown.steps.first {
                 let say = workout.free != nil ? "Free walk" : "First: " + CuePlanner.describe(first)
-                cues.play([.say(say)], workout: workout)
+                cues.play([.say(say)], workout: shown)
             }
         }
         do {
@@ -365,6 +403,9 @@ public final class WorkoutRunner: ObservableObject {
             confirmed = nil
             speedFailures = 0
             forceSpeed = true
+            inclineConfirmed = nil  // some go flat when the belt stops
+            inclineFailures = 0
+            inclineRefused = nil
             lastTick = now
             beltStartedAt = now
             presentAt = now
@@ -434,6 +475,19 @@ public final class WorkoutRunner: ObservableObject {
         sendStatus(force: true)
         if state == .running { driveBelt() }
     }
+
+    /// The incline's own + and −: at least half a percent, for the rest of the workout.
+    public func adjustIncline(up: Bool) {
+        guard canAdjust, pad.inclineSettable, let range = pad.inclineRange else { return }
+        let now = targetIncline ?? pad.inclinePct ?? 0
+        let next = range.nearest(now + (up ? 1 : -1) * max(range.stepPct, 0.5))
+        guard next != now else { return }
+        inclineOffset = next - (currentStep?.incline ?? 0)
+        inclineRefused = nil
+        inclineFailures = 0
+        sendStatus(force: true)
+        if state == .running { driveBelt() }
+    }
     public var canAdjust: Bool { test == nil && [.ready, .starting, .running, .paused].contains(state) }
 
     public var inRamp: Bool { currentStep.map { $0.label.hasPrefix("Stage") || $0.label == FitnessTest.holdLabel } == true }
@@ -466,7 +520,7 @@ public final class WorkoutRunner: ObservableObject {
         guard state == .running, speedTask == nil, pad.connected, pad.data.moving,  // a speed command never starts the belt
               let want = sendTarget else { return }
         let t = pad.clamped(want)
-        if let c = confirmed, abs(t - c) < 0.1 - 1e-9 { forceSpeed = false; return }
+        if let c = confirmed, abs(t - c) < 0.1 - 1e-9 { forceSpeed = false; driveIncline(); return }
         if !forceSpeed, PadTime.now.timeIntervalSince(lastCommandAt) < 2 { return }
         forceSpeed = false
         lastCommandAt = PadTime.now
@@ -489,6 +543,42 @@ public final class WorkoutRunner: ObservableObject {
                 driveBelt()  // the target may have moved on while this one was in flight
             }
         }
+    }
+
+    /// Once the speed is right, the incline: in turn with the speed, so the treadmill only gets one command at a time.
+    /// The speed matters more, so an incline it won't take is given up on, and the workout carries on.
+    private func driveIncline() {
+        guard let want = targetIncline, want != inclineRefused else { return }
+        if let c = inclineConfirmed, abs(want - c) < 0.05 { return }
+        if inclineFailures > 0, PadTime.now.timeIntervalSince(lastInclineAt) < 3 { return }
+        lastInclineAt = PadTime.now
+        speedTask = Task {
+            do {
+                inclineConfirmed = try await pad.setIncline(want)
+                inclineFailures = 0
+                inclineRefused = nil
+            } catch PadClient.PadError.superseded {
+            } catch PadClient.PadError.notConnected {
+            } catch {
+                inclineFailures += 1
+                if inclineFailures >= 3 { inclineRefused = want; inclineFailures = 0 }
+            }
+            lastInclineAt = PadTime.now
+            speedTask = nil
+            driveBelt()
+        }
+    }
+
+    /// The treadmill's own incline buttons: unless the workout has hills, carry on from what they set.
+    /// A steep one can take a minute to reach, so not before.
+    private func followOwnIncline() {
+        guard test == nil, !workout.hasIncline, inclineOffset != nil, speedTask == nil, pad.data.hasIncline,
+              let c = inclineConfirmed, let range = pad.inclineRange, targetIncline == c,
+              PadTime.now.timeIntervalSince(lastInclineAt) > 90 else { return }
+        let now = range.nearest(pad.data.inclinePct)
+        guard abs(now - c) > range.stepPct / 2 else { return }
+        inclineOffset = now
+        inclineConfirmed = now
     }
 
     private func tick() {
@@ -529,6 +619,7 @@ public final class WorkoutRunner: ObservableObject {
             forceSpeed = true
         }
         followRemote()
+        followOwnIncline()
         updateHeartRateMode(stepChanged: after != before)
         sendStatus()
         var over = after >= workout.steps.count
@@ -593,7 +684,8 @@ public final class WorkoutRunner: ObservableObject {
     /// Beeps and spoken cues for the clock moving on from `was` (see CuePlanner).
     private func cue(from was: Double) {
         guard workout.free == nil else { return }
-        cues.play(CuePlanner.cues(for: workout, from: was, to: clock), workout: workout)
+        let w = shown
+        cues.play(CuePlanner.cues(for: w, from: was, to: clock), workout: w)
     }
 
     // MARK: - Finishing
@@ -615,7 +707,11 @@ public final class WorkoutRunner: ObservableObject {
             testResult = r
             onTestResult?(r)
         }
-        if stopped { try? await pad.stop() }
+        if stopped {
+            // Flat again for the next person, if it was this workout that raised it.
+            if let i = inclineConfirmed, i != 0 { _ = try? await pad.setIncline(0) }
+            try? await pad.stop()
+        }
         state = .done
         message = stopped ? "" : "Check the belt has stopped. Use \(pad.ownStop) if it hasn't."
         sendStatus(force: true)

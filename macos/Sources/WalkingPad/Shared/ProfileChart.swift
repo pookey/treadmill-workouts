@@ -74,6 +74,19 @@ struct ProfileChart: View {
                 t0 += d
             }
 
+            // How steep the hills are, along the bottom, where a step is wide enough to say so.
+            if showAxes {
+                var t = 0.0
+                for s in workout.steps {
+                    if let up = s.incline {
+                        let label = ctx.resolve(Text(formatIncline(up)).font(.system(size: 10, weight: .bold)).foregroundStyle(.black.opacity(0.7)))
+                        let room = x(Double(s.duration)), m = label.measure(in: size)
+                        if m.width + 4 <= room { ctx.draw(label, at: CGPoint(x: x(t) + room / 2, y: h - m.height / 2 - 1)) }
+                    }
+                    t += Double(s.duration)
+                }
+            }
+
             if showAxes {
                 let tick: Double = total > 2400 ? 600 : total > 900 ? 300 : 60
                 var t = tick

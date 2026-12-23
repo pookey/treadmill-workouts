@@ -53,6 +53,10 @@ struct PadWorkoutView: View {
                     Text("→ " + String(format: "%.1f", t)).font(.system(size: unit * 0.55, weight: .semibold, design: .rounded))
                         .foregroundStyle(zoneColour).lineLimit(1)
                         .accessibilityLabel(String(format: "going to %.1f", t))
+                } else if let up = status.inclinePct, abs(up) >= 0.1 {
+                    Text(formatIncline(up)).font(.system(size: unit * 0.55, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary).lineLimit(1)
+                        .accessibilityLabel("Incline \(formatIncline(up))")
                 }
             }
             MetricLine(value: (workout.heartRate ?? status.heartRate).map(String.init) ?? "--", symbol: "heart.fill", size: unit)
@@ -133,12 +137,28 @@ struct PadWorkoutView: View {
                     if !status.isTest { SpeedButton(symbol: "plus", label: "Faster") { workout.command(.faster) } }
                 }
                 .disabled(status.state == "finishing" || status.state == "error")
+                if status.canIncline == true {
+                    HStack {
+                        SpeedButton(symbol: "arrow.down.right", label: "Less incline") { workout.command(.flatter) }
+                        VStack(spacing: 0) {
+                            Text((status.targetInclinePct ?? status.inclinePct).map(formatIncline) ?? "--")
+                                .font(.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.6)
+                            Text("INCLINE").font(.system(.caption2, design: .rounded).bold())
+                        }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .combine)
+                        SpeedButton(symbol: "arrow.up.right", label: "More incline") { workout.command(.steeper) }
+                    }
+                    .disabled(status.state == "finishing" || status.state == "error")
+                }
                 if !free {
                     MiniProfile(workout: status.workout, clock: status.clock)
                         .frame(height: 30).clipShape(RoundedRectangle(cornerRadius: 4))
                     if let next {
                         Text(next.label.isEmpty ? "Next step" : "Next: \(next.label)").foregroundStyle(.primary).lineLimit(1)
                         Text(String(format: next.isRamp ? "%.1f–%.1f km/h · " : "%.1f km/h · ", next.speedFrom, next.speedEnd)
+                             + (next.incline.map { formatIncline($0) + " · " } ?? "")
                              + formatDuration(Double(next.duration))).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                     } else {
                         Text("Last step").foregroundStyle(.primary)

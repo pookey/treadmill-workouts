@@ -102,17 +102,19 @@ struct RunScreen: View {
             if landscape {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(spacing: 8) { mainTile; speedRow }
-                    VStack(spacing: 8) { chart.frame(height: 104); totals }
+                    VStack(spacing: 8) { chart.frame(height: showIncline ? 64 : 104); inclineRow; totals }
                 }
                 .dynamicTypeSize(...DynamicTypeSize.large)  // so the belt speed stays above the buttons
             } else if compactLayout {
                 mainTile
                 speedRow
+                inclineRow
                 chart.frame(height: 130)
                 totals
             } else {
                 chart.frame(minHeight: 200, maxHeight: .infinity)
                 HStack(alignment: .top, spacing: 14) { mainTile; speedRow }.fixedSize(horizontal: false, vertical: true)
+                inclineRow
                 totals
             }
         }
@@ -231,6 +233,42 @@ struct RunScreen: View {
             Tile(title: zone.map { "Heart · Z\($0 + 1)" } ?? "Heart", value: heartRate.map(String.init) ?? "–", size: tileSize,
                  valueColour: zone.map { Zones.heart($0) } ?? Zones.heartRed)
         }
+    }
+
+    private var showIncline: Bool { status.canIncline == true || status.inclinePct != nil }
+
+    /// How steep the belt is, with its own + and − if apps can set it. Not there on a treadmill without an incline.
+    @ViewBuilder private var inclineRow: some View {
+        if showIncline {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Incline").font(.caption).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(status.inclinePct.map(formatIncline) ?? "–").font(.title2.weight(.semibold)).monospacedDigit()
+                        if let to = status.targetInclinePct, abs(to - (status.inclinePct ?? to)) >= 0.1 {
+                            Text("→ \(formatIncline(to))").font(.headline).foregroundStyle(.secondary).monospacedDigit()
+                                .accessibilityLabel("going to \(formatIncline(to))")
+                        }
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 8)
+                if status.canIncline == true, canAdjust {
+                    inclineButton(.flatter, "arrow.down.right", "Less incline")
+                    inclineButton(.steeper, "arrow.up.right", "More incline")
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, landscape ? 4 : 8)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+        }
+    }
+
+    private func inclineButton(_ c: LiveCommand, _ symbol: String, _ label: String) -> some View {
+        Button { send(c) } label: { Image(systemName: symbol).font(.headline).frame(width: 32) }
+            .buttonStyle(WorkoutButtonStyle(.white))
+            .accessibilityLabel(label)
+            .help(label)
     }
 
     private var onTarget: Bool { status.target.map { abs(status.speedKmh - $0) < 0.15 } ?? false }
@@ -377,6 +415,7 @@ struct FinishedView: View {
                     Tile(title: "Heart Rate", value: "\(hrs.reduce(0, +) / hrs.count) avg · \(top) max", size: 26, valueColour: Zones.heartRed)
                 }
                 Tile(title: "Steps", value: status.countsSteps == false ? "–" : "\(status.steps)", size: 34, valueColour: MetricColour.steps)
+                if let up = status.ascentM, up >= 1 { Tile(title: "Climbed", value: "\(Int(up.rounded())) m", size: 34) }
                 if !moving.isEmpty { Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", moving.reduce(0, +) / Double(moving.count)), size: 34) }
             }
             if let zones = model.hrZones, !hrs.isEmpty {
@@ -427,7 +466,10 @@ struct FinishedView: View {
 func km(_ m: Int) -> String { String(format: "%.2f km", Double(m) / 1000) }
 
 extension Step {
-    var speedText: String { isRamp ? String(format: "%.1f–%.1f km/h", speedFrom, speedEnd) : String(format: "%.1f km/h", speedFrom) }
+    var speedText: String {
+        (isRamp ? String(format: "%.1f–%.1f km/h", speedFrom, speedEnd) : String(format: "%.1f km/h", speedFrom))
+            + (incline.map { ", " + formatIncline($0) } ?? "")
+    }
 }
 
 /// The name of a speed band or heart-rate zone on its colour.
