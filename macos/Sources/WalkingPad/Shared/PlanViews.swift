@@ -148,6 +148,11 @@ private extension View {
         navigationTitle(title)
         #endif
     }
+
+    /// The Mac right-aligns a form section's footer unless told otherwise.
+    func footerAligned() -> some View {
+        multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 /// Choose the plan's length and days, from the latest fitness test, and look through it before creating it.
@@ -219,7 +224,7 @@ struct PlanSetup: View {
                 DatePicker("Start Date", selection: $start, in: plannable, displayedComponents: .date)
                 if let draft { LabeledContent("Last Session", value: dayText(draft.end())) }
             } footer: {
-                if let note = startNote(t.date) { Text(note) }
+                if let note = startNote(t.date) { Text(note).footerAligned() }
             }
             Section {
                 Stepper(value: $weeks, in: TrainingPlan.weekRange) { LabeledContent("Length", value: "\(weeks) weeks") }
@@ -227,7 +232,7 @@ struct PlanSetup: View {
                     ForEach(Array(TrainingPlan.sessionsPerWeekRange), id: \.self) { Text("\($0)").tag($0) }
                 }
             } footer: {
-                Text("Each week has a Norwegian 4×4, an easy session, and 30/15s or threshold intervals. A fourth session is a long easy one. The last week ends with a retest.")
+                Text("Each week has a Norwegian 4×4, an easy session, and 30/15s or threshold intervals. A fourth session is a long easy one. The last week ends with a retest.").footerAligned()
             }
             if let draft {
                 Section { NavigationLink { preview(draft) } label: { Label("Preview Plan", systemImage: "calendar") } }
@@ -244,6 +249,7 @@ struct PlanSetup: View {
                 Text("From your fitness test on \(t.date.formatted(date: .abbreviated, time: .omitted))."
                      + (p.capped ? " Your hardest speeds are held at your top speed of \(String(format: "%.1f", model.pad.topSpeedKmh)) km/h." : "")
                      + (model.pad.hasHandle && max(p.fourByFourKmh, p.thirtyKmh) > 6 ? " Lift the handle for speeds over 6 km/h." : ""))
+                .footerAligned()
             }
         }
         .formStyle(.grouped)
@@ -317,7 +323,7 @@ struct PlanReschedule: View {
                         DatePicker("Move To", selection: $date, in: plannable, displayedComponents: .date)
                         LabeledContent("Last Session", value: dayText(moved.end()))
                     } footer: {
-                        Text("Every session after it moves by the same number of days. What you've done stays as it is.")
+                        Text("Every session after it moves by the same number of days. What you've done stays as it is.").footerAligned()
                     }
                 } else {
                     Text("There's nothing left to move.")
