@@ -120,6 +120,41 @@ final class TrainingPlanTests: XCTestCase {
         XCTAssertEqual(p.progress, 1)
     }
 
+    func testSuggestedStartLeavesARestDayAfterTheTest() {
+        let today = utc.startOfDay(for: start)
+        func suggested(_ daysAgo: Double) -> Date {
+            TrainingPlan.suggestedStart(afterTest: start.addingTimeInterval(-daysAgo * 86400), now: start, calendar: utc)
+        }
+        XCTAssertEqual(suggested(0), today.addingTimeInterval(2 * 86400))
+        XCTAssertEqual(suggested(1), today.addingTimeInterval(86400))
+        XCTAssertEqual(suggested(2), today)
+        XCTAssertEqual(suggested(30), today)
+    }
+
+    func testReschedule() throws {
+        let day = 86400.0
+        var p = try plan(weeks: 4)
+        let before = p.sessions.map { p.date(of: $0, calendar: utc) }
+        // Nothing done yet: the whole plan moves, start and all.
+        p.reschedule(nextTo: start.addingTimeInterval(2 * day), calendar: utc)
+        XCTAssertEqual(p.start, before[0].addingTimeInterval(2 * day))
+        XCTAssertEqual(p.sessions.map { p.date(of: $0, calendar: utc) }, before.map { $0.addingTimeInterval(2 * day) })
+        XCTAssertEqual(p.end(calendar: utc), before.last!.addingTimeInterval(2 * day))
+
+        // With a session done, that one keeps its date and the rest move together, either way.
+        p.mark("w1s1", .done)
+        p.reschedule(nextTo: before[1].addingTimeInterval(7 * day), calendar: utc)
+        XCTAssertEqual(p.date(of: p.sessions[0], calendar: utc), before[0].addingTimeInterval(2 * day))
+        XCTAssertEqual(p.sessions.dropFirst().map { p.date(of: $0, calendar: utc) }, before.dropFirst().map { $0.addingTimeInterval(7 * day) })
+        p.reschedule(nextTo: before[1].addingTimeInterval(3 * day), calendar: utc)
+        XCTAssertEqual(p.date(of: p.sessions[1], calendar: utc), before[1].addingTimeInterval(3 * day))
+
+        for s in p.sessions { p.mark(s.id, .done) }
+        let done = p
+        p.reschedule(nextTo: start, calendar: utc)
+        XCTAssertEqual(p, done)
+    }
+
     func testRoundTrip() throws {
         var p = try plan(weeks: 5, perWeek: 4)
         p.mark("w1s1", .done)

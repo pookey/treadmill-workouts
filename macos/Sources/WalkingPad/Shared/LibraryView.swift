@@ -76,7 +76,7 @@ struct NoticeBanner: View {
 struct LibraryView: View {
     @ObservedObject var model: AppModel
     @State private var sheet: Sheet?
-    enum Sheet: String, Identifiable { case test, result, heartRate, freeWalk, plan, planSetup, settings, history, pairing; var id: String { rawValue } }
+    enum Sheet: String, Identifiable { case test, result, heartRate, freeWalk, plan, planSetup, planMove, settings, history, pairing; var id: String { rawValue } }
     private let columns = [GridItem(.adaptive(minimum: compactLayout ? 300 : 260), spacing: 12)]
 
     var body: some View {
@@ -99,7 +99,7 @@ struct LibraryView: View {
                     Button { model.takePad() } label: { Label("Use the \(model.pad.noun) on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                         .buttonStyle(.bordered)
                 }
-                TodayCard(model: model, showPlan: showing(.plan), showSetup: showing(.planSetup), showTest: showing(.test))
+                TodayCard(model: model, showPlan: showing(.plan), showSetup: showing(.planSetup), showMove: showing(.planMove), showTest: showing(.test))
                 quickStarts
                 Text("Workouts").font(.title2.bold()).padding(.top, 4)
                 LazyVGrid(columns: columns, spacing: 12) {
@@ -159,7 +159,8 @@ struct LibraryView: View {
         case .freeWalk: FreeWalkSetup(model: model, isPresented: showing(.freeWalk))
         case .planSetup: PlanSetup(model: model, isPresented: showing(.planSetup))
         case .plan:
-            PlanView(model: model, onClose: { sheet = nil }, onNewPlan: { sheet = .planSetup })
+            PlanView(model: model, onClose: { sheet = nil }, onNewPlan: { sheet = .planSetup }, onMove: { sheet = .planMove })
+        case .planMove: PlanReschedule(model: model, isPresented: showing(.planMove))
         case .result:
             if let t = model.latestTest { FitnessTestResultView(model: model, result: t) { sheet = nil } }
         case .pairing: PairingView(link: model.link) { model.link.pairingChanged(); model.objectWillChange.send() }

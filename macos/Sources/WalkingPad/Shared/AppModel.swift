@@ -670,10 +670,22 @@ final class AppModel: ObservableObject {
         if share { sendSync() }
     }
 
+    /// A plan from the latest fitness test, not saved: for the preview, and for `createPlan`.
+    func draftPlan(weeks: Int, sessionsPerWeek: Int, start: Date) throws -> TrainingPlan {
+        guard let t = latestTest else { throw TrainingPlan.PlanError.noThreshold }
+        return try TrainingPlan(test: t, weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start, maxKmh: pad.topSpeedKmh)
+    }
+
     /// Builds a plan from the latest fitness test. Replaces any plan there was.
     func createPlan(weeks: Int, sessionsPerWeek: Int, start: Date) throws {
-        guard let t = latestTest else { throw TrainingPlan.PlanError.noThreshold }
-        savePlan(try TrainingPlan(test: t, weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start, maxKmh: pad.topSpeedKmh))
+        savePlan(try draftPlan(weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start))
+    }
+
+    /// Moves the plan so its next session is on `date`.
+    func reschedulePlan(nextTo date: Date) {
+        guard var p = plan else { return }
+        p.reschedule(nextTo: date)
+        savePlan(p)
     }
 
     func deletePlan() { savePlan(nil) }

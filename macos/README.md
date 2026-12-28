@@ -23,7 +23,7 @@ This has only been tested against a simulated treadmill, so try starting, changi
 - **Your own** live in `~/Documents/Walking pad/Workouts/`: `.txt` files or Zwift `.zwo` files. One step a line, in km/h (`5m 3.0-5.0 Warm up`) or in percent of your threshold speed (`4m 105% Hard`); An incline goes after the speed (`4m 5.0 @6% Hill`). `10x` repeats the indented lines below it.
 - **Free walk**: + and − set the speed as you go, with a time or distance goal if you like.
 - **Heart-rate mode**: the belt follows your heart rate to keep you in a zone.
-- **Fitness test**: estimates VO2max, and sets your threshold speed and zones. **Training plan**: 4 to 8 weeks built from it.
+- **Fitness test**: estimates VO2max, and sets your threshold speed and zones. **Training plan**: 4 to 8 weeks built from it, from the start date you choose. You can look through every session first, and reschedule or delete the plan later.
 - During a workout: space pauses and resumes, ↑ and ↓ (or + and −) change the speed by 5%, or half a km/h on a free walk. **More** starts a step again or goes straight to the cool-down.
 
 ## Safety

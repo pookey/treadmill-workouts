@@ -136,6 +136,14 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         sessions = Self.build(weeks: weeks, perWeek: perWeek, paces: p, maxKmh: maxKmh)
     }
 
+    /// The first day to offer for a new plan: a full rest day after the test, because the plan opens with
+    /// a hard session. Today when the test is older than that.
+    public static func suggestedStart(afterTest test: Date, now: Date = Date(), calendar: Calendar = .current) -> Date {
+        let today = calendar.startOfDay(for: now)
+        let rested = calendar.date(byAdding: .day, value: 2, to: calendar.startOfDay(for: test)) ?? today
+        return max(today, rested)
+    }
+
     static func build(weeks: Int, perWeek: Int, paces p: Paces, maxKmh: Double) -> [Session] {
         let days = perWeek == 3 ? [0, 2, 4] : [0, 1, 3, 5]
         let deloadWeek = weeks >= 6 ? 4 : nil
@@ -225,6 +233,23 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
 
     public func date(of s: Session, calendar: Calendar = .current) -> Date {
         calendar.date(byAdding: .day, value: s.day, to: start) ?? start
+    }
+
+    /// The day of the last session.
+    public func end(calendar: Calendar = .current) -> Date {
+        sessions.map { date(of: $0, calendar: calendar) }.max() ?? start
+    }
+
+    /// Moves the next session to `date`, and every other unfinished one by the same number of days.
+    /// Finished sessions keep their dates. Does nothing when the plan is complete.
+    public mutating func reschedule(nextTo date: Date, calendar: Calendar = .current) {
+        guard let n = next else { return }
+        let shift = calendar.dateComponents([.day], from: self.date(of: n, calendar: calendar), to: calendar.startOfDay(for: date)).day ?? 0
+        if completions.isEmpty {
+            start = calendar.date(byAdding: .day, value: shift, to: start) ?? start
+        } else {
+            for i in sessions.indices where !isFinished(sessions[i].id) { sessions[i].day += shift }
+        }
     }
 
     public func completion(_ id: String) -> Completion? { completions.last { $0.sessionID == id } }
