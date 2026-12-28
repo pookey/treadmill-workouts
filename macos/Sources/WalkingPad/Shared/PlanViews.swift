@@ -139,14 +139,26 @@ private func dayText(_ d: Date) -> String { d.formatted(.dateTime.weekday(.wide)
 /// Days a plan's session can be put on: today or later.
 private var plannable: PartialRangeFrom<Date> { Calendar.current.startOfDay(for: Date())... }
 
+private extension View {
+    /// A small title in the bar, between the sheet's Cancel and its main button.
+    func inlineTitle(_ title: String) -> some View {
+        #if os(iOS)
+        navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        #else
+        navigationTitle(title)
+        #endif
+    }
+}
+
 /// Choose the plan's length and days, from the latest fitness test, and look through it before creating it.
+/// Laid out as Apple's guidelines ask of a sheet: Cancel leads, the one prominent button trails, and the preview is a second page.
 struct PlanSetup: View {
     @ObservedObject var model: AppModel
     @Binding var isPresented: Bool
     @State private var weeks = 6
     @State private var perWeek = 3
     @State private var start: Date
-    @State private var previewing = false
+    @State private var confirmReplace = false
     @State private var error: String?
 
     init(model: AppModel, isPresented: Binding<Bool>) {
@@ -156,131 +168,121 @@ struct PlanSetup: View {
     }
 
     var body: some View {
-        if previewing, let draft {
-            preview(draft)
-        } else {
-            #if os(iOS)
-            ScrollView { sheet }
-            #else
-            sheet
-            #endif
+        NavigationStack {
+            Group {
+                if let t = model.latestTest, let th = t.thresholdKmh {
+                    form(t, th)
+                } else {
+                    ContentUnavailableView("Fitness Test Needed", systemImage: "heart.text.square",
+                                           description: Text("Do a fitness test with your heart-rate strap first. The plan's speeds come from its threshold speed."))
+                }
+            }
+            .inlineTitle("New Plan")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { isPresented = false } }
+                if model.latestTest?.thresholdKmh != nil { createItem }
+            }
         }
+        #if os(macOS)
+        .frame(width: 560, height: 680)
+        #endif
     }
 
     private var draft: TrainingPlan? { try? model.draftPlan(weeks: weeks, sessionsPerWeek: perWeek, start: start) }
 
+    private var createItem: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Create") {
+                // One tap in the corner shouldn't throw away weeks of progress.
+                if model.plan?.completions.isEmpty == false { confirmReplace = true } else { create() }
+            }
+            .buttonStyle(.borderedProminent).tint(.green)
+            .confirmationDialog("Replace your current plan and its progress?", isPresented: $confirmReplace, titleVisibility: .visible) {
+                Button("Replace Plan", role: .destructive, action: create)
+            }
+        }
+    }
+
     private func create() {
         do { try model.createPlan(weeks: weeks, sessionsPerWeek: perWeek, start: start); isPresented = false }
-        catch { self.error = error.localizedDescription; previewing = false }
+        catch { self.error = error.localizedDescription }
     }
 
-    private var startPicker: some View { DatePicker("Start date", selection: $start, in: plannable, displayedComponents: .date) }
+    private func form(_ t: FitnessTest.Result, _ th: Double) -> some View {
+        let p = TrainingPlan.paces(thresholdKmh: th, vo2max: t.vo2max, maxKmh: model.pad.topSpeedKmh)
+        return Form {
+            if let error { Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) } }
+            if model.plan != nil {
+                Section { Label("This replaces your current plan and its progress.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            Section {
+                DatePicker("Start Date", selection: $start, in: plannable, displayedComponents: .date)
+                if let draft { LabeledContent("Last Session", value: dayText(draft.end())) }
+            } footer: {
+                if let note = startNote(t.date) { Text(note) }
+            }
+            Section {
+                Stepper(value: $weeks, in: TrainingPlan.weekRange) { LabeledContent("Length", value: "\(weeks) weeks") }
+                Picker("Sessions a Week", selection: $perWeek) {
+                    ForEach(Array(TrainingPlan.sessionsPerWeekRange), id: \.self) { Text("\($0)").tag($0) }
+                }
+            } footer: {
+                Text("Each week has a Norwegian 4×4, an easy session, and 30/15s or threshold intervals. A fourth session is a long easy one. The last week ends with a retest.")
+            }
+            if let draft {
+                Section { NavigationLink { preview(draft) } label: { Label("Preview Plan", systemImage: "calendar") } }
+            }
+            Section {
+                pace("Recovery", p.recoveryKmh, 2)
+                pace("Easy", p.easyKmh, 3)
+                pace("Threshold", p.thresholdKmh, 4)
+                pace("Norwegian 4×4", p.fourByFourKmh, 5)
+                pace("30/15s", p.thirtyKmh, 6)
+            } header: {
+                Text("Speeds")
+            } footer: {
+                Text("From your fitness test on \(t.date.formatted(date: .abbreviated, time: .omitted))."
+                     + (p.capped ? " Your hardest speeds are held at your top speed of \(String(format: "%.1f", model.pad.topSpeedKmh)) km/h." : "")
+                     + (model.pad.hasHandle && max(p.fourByFourKmh, p.thirtyKmh) > 6 ? " Lift the handle for speeds over 6 km/h." : ""))
+            }
+        }
+        .formStyle(.grouped)
+    }
 
-    /// Every week and session as they'd be with these choices. Nothing is saved until Create Plan.
+    /// Every week and session as they'd be with these choices. Nothing is saved until Create.
     private func preview(_ plan: TrainingPlan) -> some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Plan preview").font(.title.bold())
-                    Text("\(plan.weeks) weeks, \(plan.sessions.count) sessions, from \(dayText(plan.start)) to \(dayText(plan.end())).")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    startPicker
-                    PlanWeeks(plan: plan) { PlanSessionRow(plan: plan, session: $0, preview: true) { EmptyView() } }
-                }
-                .padding(24)
+        Form {
+            Section {
+                DatePicker("Start Date", selection: $start, in: plannable, displayedComponents: .date)
+                LabeledContent("Last Session", value: dayText(plan.end()))
+                LabeledContent("Sessions", value: "\(plan.sessions.count) over \(plan.weeks) weeks")
             }
-            Divider()
-            HStack {
-                Button("Back") { previewing = false }.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Create Plan", action: create).buttonStyle(.borderedProminent).tint(.green).keyboardShortcut(.defaultAction)
-            }
-            .controlSize(.large)
-            .padding(16)
-        }
-        #if os(macOS)
-        .frame(width: 680, height: 720)
-        #endif
-    }
-
-    private var sheet: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Training plan").font(.title.bold())
-            if let t = model.latestTest, let th = t.thresholdKmh {
-                Text("Built from your fitness test on \(t.date.formatted(date: .abbreviated, time: .omitted)): threshold speed \(String(format: "%.1f", th)) km/h" + (t.vo2max.map { String(format: ", VO2max %.0f", $0) } ?? "") + ". Each week has a Norwegian 4×4, an easy session and either 30/15s or threshold intervals. Sessions get longer week by week, week 4 is easier on plans of 6 weeks or more, and the last week ends with a retest.")
-                    .fixedSize(horizontal: false, vertical: true)
-                Stepper("Length: \(weeks) weeks", value: $weeks, in: TrainingPlan.weekRange)
-                Picker("Sessions a week", selection: $perWeek) {
-                    Text("3 a week").tag(3)
-                    Text("4 a week (adds a long easy session)").tag(4)
+            ForEach(1...plan.weeks, id: \.self) { w in
+                Section(plan.weekTitle(w)) {
+                    ForEach(plan.sessions.filter { $0.week == w }) { PlanSessionRow(plan: plan, session: $0, preview: true) { EmptyView() } }
                 }
-                #if os(macOS)
-                .pickerStyle(.radioGroup)
-                #endif
-                startPicker
-                if let draft {
-                    Text(startNote(t.date) + "The last session is on \(dayText(draft.end())).")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                let p = TrainingPlan.paces(thresholdKmh: th, vo2max: t.vo2max, maxKmh: model.pad.topSpeedKmh)
-                Text("Speeds").font(.headline)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
-                    pace("Recovery", p.recoveryKmh, 2)
-                    pace("Easy", p.easyKmh, 3)
-                    pace("Threshold", p.thresholdKmh, 4)
-                    pace("4×4", p.fourByFourKmh, 5)
-                    pace("30/15s", p.thirtyKmh, 6)
-                }
-                if p.capped {
-                    Label("Your hardest speeds are above the top speed of \(String(format: "%.1f", model.pad.topSpeedKmh)) km/h, so they're held there. Push the effort with good form; heart rate is what counts.", systemImage: "info.circle")
-                        .font(.callout).fixedSize(horizontal: false, vertical: true)
-                }
-                if model.pad.hasHandle, max(p.fourByFourKmh, p.thirtyKmh) > 6 {
-                    Label("Lift the handle for speeds over 6 km/h.", systemImage: "info.circle").font(.callout)
-                }
-                if model.plan != nil {
-                    Label("This replaces your current plan and its progress.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                }
-                if let error { Text(error).foregroundStyle(.red) }
-            } else {
-                Text("Do a fitness test with your heart-rate strap first. The plan's speeds come from its threshold speed.")
-            }
-            if model.latestTest?.thresholdKmh != nil {
-                Button { previewing = true } label: {
-                    Label("Preview Plan", systemImage: "calendar").frame(maxWidth: compactLayout ? .infinity : nil)
-                }
-                .buttonStyle(.bordered).controlSize(.large)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { isPresented = false }
-                Button("Create Plan", action: create)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(model.latestTest?.thresholdKmh == nil)
             }
         }
-        .padding(24)
-        #if os(macOS)
-        .frame(width: 560)
-        #endif
+        .formStyle(.grouped)
+        .inlineTitle("Preview")
+        .toolbar { createItem }
     }
 
-    /// Why the date starts where it does, or a caution when it's sooner than that.
-    private func startNote(_ test: Date) -> String {
+    /// Why the date starts where it does, or a caution when it's sooner than that. Nil when the test was days ago.
+    private func startNote(_ test: Date) -> String? {
         let suggested = TrainingPlan.suggestedStart(afterTest: test)
-        guard suggested > Calendar.current.startOfDay(for: Date()) else { return "" }
+        guard suggested > Calendar.current.startOfDay(for: Date()) else { return nil }
         return start < suggested
-            ? "The first session is a hard one, and this is less than a full rest day after your test. "
-            : "The first session is a hard one, so leave at least a rest day after your test. "
+            ? "The first session is a hard one, and this is less than a full rest day after your test."
+            : "The first session is a hard one, so leave at least a rest day after your test."
     }
 
     private func pace(_ name: String, _ v: Double, _ zone: Int) -> some View {
-        VStack(alignment: .leading) {
-            Text(name).font(.caption.bold())
-            Text(String(format: "%.1f km/h", v)).font(.title3.monospacedDigit())
+        LabeledContent {
+            Text(String(format: "%.1f km/h", v)).monospacedDigit()
+        } label: {
+            Label { Text(name) } icon: { Image(systemName: "circle.fill").imageScale(.small).foregroundStyle(Zones.colour(zone)) }
         }
-        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Zones.colour(zone).opacity(0.35)))
     }
 }
 
@@ -299,49 +301,51 @@ struct PlanReschedule: View {
         _date = State(initialValue: max(now, suggested))
     }
 
+    private var moved: TrainingPlan? {
+        var p = model.plan
+        p?.reschedule(nextTo: date)
+        return p
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Reschedule plan").font(.title.bold())
-            if let plan = model.plan, let s = plan.next {
-                let moved: TrainingPlan = { var p = plan; p.reschedule(nextTo: date); return p }()
-                Text("Next is \(s.kind.title), planned for \(dayText(plan.date(of: s))).")
-                    .fixedSize(horizontal: false, vertical: true)
-                DatePicker("Move it to", selection: $date, in: plannable, displayedComponents: .date)
-                Text("Every session after it moves by the same number of days. The plan would end on \(dayText(moved.end())). What you've done stays as it is.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button("Cancel") { isPresented = false }.keyboardShortcut(.cancelAction)
-                    Spacer()
-                    Button("Reschedule") { model.reschedulePlan(nextTo: date); isPresented = false }
-                        .buttonStyle(.borderedProminent).tint(.green).keyboardShortcut(.defaultAction)
-                        .disabled(moved == plan)
+        NavigationStack {
+            Form {
+                if let plan = model.plan, let s = plan.next, let moved {
+                    Section {
+                        LabeledContent("Next Session", value: s.kind.title)
+                        LabeledContent("Planned For", value: dayText(plan.date(of: s)))
+                        DatePicker("Move To", selection: $date, in: plannable, displayedComponents: .date)
+                        LabeledContent("Last Session", value: dayText(moved.end()))
+                    } footer: {
+                        Text("Every session after it moves by the same number of days. What you've done stays as it is.")
+                    }
+                } else {
+                    Text("There's nothing left to move.")
                 }
-                .controlSize(.large)
-            } else {
-                Text("There's nothing left to move.")
-                Button("Close") { isPresented = false }.keyboardShortcut(.cancelAction)
+            }
+            .formStyle(.grouped)
+            .inlineTitle("Reschedule")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { isPresented = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { model.reschedulePlan(nextTo: date); isPresented = false }
+                        .buttonStyle(.borderedProminent).tint(.green)
+                        .disabled(moved == model.plan)
+                }
             }
         }
-        .padding(24)
         #if os(macOS)
-        .frame(width: 460)
+        .frame(width: 460, height: 320)
         #else
-        .frame(maxHeight: .infinity, alignment: .top)
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         #endif
     }
 }
 
-/// Every week's heading and sessions, for the plan and its preview.
-struct PlanWeeks<Row: View>: View {
-    let plan: TrainingPlan
-    @ViewBuilder let row: (TrainingPlan.Session) -> Row
-
-    var body: some View {
-        ForEach(1...plan.weeks, id: \.self) { w in
-            Text("Week \(w)" + (w == plan.weeks ? " · taper and retest" : (w == 4 && plan.weeks >= 6 ? " · easier week" : ""))).font(.headline).padding(.top, 6)
-            ForEach(plan.sessions.filter { $0.week == w }) { row($0) }
-        }
+private extension TrainingPlan {
+    func weekTitle(_ w: Int) -> String {
+        "Week \(w)" + (w == weeks ? " · taper and retest" : (w == 4 && weeks >= 6 ? " · easier week" : ""))
     }
 }
 
@@ -363,11 +367,9 @@ struct PlanSessionRow<Trailing: View>: View {
                     .font(.title3)
             }
             VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Label(s.kind.title, systemImage: s.kind.symbol).font(.headline).foregroundStyle(s.kind.colour)
-                    Text(plan.date(of: s).formatted(.dateTime.weekday(.abbreviated).day().month())).foregroundStyle(.secondary)
-                    Text(formatDuration(Double(s.workout.duration))).foregroundStyle(.secondary)
-                }
+                Label(s.kind.title, systemImage: s.kind.symbol).font(.headline).foregroundStyle(s.kind.colour)
+                Text("\(plan.date(of: s).formatted(.dateTime.weekday(.abbreviated).day().month())) · \(formatDuration(Double(s.workout.duration)))")
+                    .font(.subheadline)
                 Text(s.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if preview, s.kind != .retest {
                     ProfileChart(workout: s.workout).frame(height: 36).clipShape(RoundedRectangle(cornerRadius: 4)).padding(.top, 4)
@@ -382,8 +384,9 @@ struct PlanSessionRow<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing()
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(isNext ? 0.10 : 0.04)))
+        // The preview's rows sit in a form, which draws its own.
+        .padding(preview ? 0 : 10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(preview ? 0 : isNext ? 0.10 : 0.04)))
     }
 }
 
@@ -426,7 +429,10 @@ struct PlanView: View {
                 Tile(title: "VO2max", value: vo2Text(plan))
                 Tile(title: "Threshold km/h", value: thresholdText(plan))
             }
-            PlanWeeks(plan: plan) { row(plan, $0) }
+            ForEach(1...plan.weeks, id: \.self) { w in
+                Text(plan.weekTitle(w)).font(.headline).padding(.top, 6)
+                ForEach(plan.sessions.filter { $0.week == w }) { row(plan, $0) }
+            }
             Button("New Plan from Latest Test") { onNewPlan() }.padding(.top, 8)
         }
         .confirmationDialog("Delete the training plan and its progress?", isPresented: $confirmDelete) {
