@@ -40,7 +40,11 @@ struct MirrorView: View {
     let status: LiveStatus
 
     var body: some View {
-        RunScreen(model: model, status: status, trace: model.remoteTrace, runner: nil) { model.sendCommand($0) }
+        if status.outdoor == true {
+            OutdoorScreen(model: model, status: status, trace: model.remoteTrace, runner: nil) { model.sendCommand($0) }
+        } else {
+            RunScreen(model: model, status: status, trace: model.remoteTrace, runner: nil) { model.sendCommand($0) }
+        }
     }
 }
 
@@ -314,6 +318,10 @@ struct RunScreen: View {
                     adjust(.faster, "plus", workout.free != nil ? "Half a km/h faster" : "5% faster", .upArrow)
                 }
             }
+            if state == .ready, let runner, runner.test == nil, runner.heartRateMode == nil, model.canRunOutside {
+                Button { model.startOutside(model.chosen ?? workout) } label: { wide("Run Outside Instead", "figure.run") }
+                    .buttonStyle(WorkoutButtonStyle(.white))
+            }
             if state != .ready {
                 HStack(spacing: 10) {
                     Button { confirmEnd = true } label: { wide("End", "xmark") }
@@ -419,7 +427,7 @@ struct FinishedView: View {
                 if !moving.isEmpty { Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", moving.reduce(0, +) / Double(moving.count)), size: 34) }
             }
             if let zones = model.hrZones, !hrs.isEmpty {
-                ZoneBars(zones: zones, seconds: zoneSeconds(zones))
+                ZoneBars(zones: zones, seconds: zoneSeconds(zones, trace))
             }
             ProfileChart(workout: status.workout.free == nil ? status.workout : Workout(name: "", steps: [Step(max(1, Int(status.clock)), 0)]),
                          clock: status.clock, trace: trace, showAxes: true)
@@ -451,14 +459,15 @@ struct FinishedView: View {
         if let runner { return runner.movingSeconds }
         return model.remoteTally.flatMap { $0.sessionID == status.sessionID ? $0.movingSeconds : nil } ?? status.clock
     }
+}
 
-    private func zoneSeconds(_ zones: [FitnessTest.Zone]) -> [Double] {
-        var out = [Double](repeating: 0, count: zones.count)
-        for (a, b) in zip(trace, trace.dropFirst()) {
-            if let bpm = a.hr, let z = zones.lastIndex(where: { bpm >= $0.low }) { out[z] += min(max(b.t - a.t, 0), 5) }
-        }
-        return out
+/// How long the heart rate was in each zone.
+func zoneSeconds(_ zones: [FitnessTest.Zone], _ trace: [(t: Double, speed: Double, hr: Int?)]) -> [Double] {
+    var out = [Double](repeating: 0, count: zones.count)
+    for (a, b) in zip(trace, trace.dropFirst()) {
+        if let bpm = a.hr, let z = zones.lastIndex(where: { bpm >= $0.low }) { out[z] += min(max(b.t - a.t, 0), 5) }
     }
+    return out
 }
 
 // MARK: - Pieces

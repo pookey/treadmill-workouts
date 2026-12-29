@@ -12,7 +12,8 @@ import Foundation
 public enum LiveMessage: Codable, Equatable, Sendable {
     /// Mac to Watch: a pad workout started. `sessionID` becomes the Mac session's id, so the Watch's
     /// Health workout and the Mac's session file can be matched (and not saved twice).
-    case workoutStarted(sessionID: UUID, name: String, run: Bool)
+    /// `outdoor`: it's run outside, guided by the phone's GPS. Nil from older versions.
+    case workoutStarted(sessionID: UUID, name: String, run: Bool, outdoor: Bool? = nil)
     /// Mac to Watch: pad readings since the workout started, about once a second.
     case pad(PadSample)
     /// Mac to Watch: the pad workout finished; the Watch ends its workout too.
@@ -105,14 +106,24 @@ public struct LiveStatus: Codable, Equatable, Sendable {
     public var canIncline: Bool?
     /// Metres climbed.
     public var ascentM: Double?
+    /// Run outside: no belt. Speeds are shown as pace, and the target is something to aim for.
+    public var outdoor: Bool?
+    /// Outside, whether to speed up or ease off. Nil when there's nothing to say (see `PaceGuide`).
+    public var paceHint: PaceHint?
 
     /// What the belt should be doing now.
-    public var target: Double? { targetKmh ?? workout.target(at: clock) }
+    public var target: Double? {
+        // A free run outside has none: the workout's own is only where the treadmill would start.
+        if outdoor == true, workout.free != nil { return targetKmh }
+        return targetKmh ?? workout.target(at: clock)
+    }
 
     public init(sessionID: UUID, device: String, workout: Workout, isTest: Bool, state: String, message: String,
                 clock: Double, speedKmh: Double, distanceM: Int, steps: Int, kcal: Int, cadence: Int, heartRate: Int?,
                 targetKmh: Double? = nil, speedScale: Double? = nil, warning: String? = nil, countsSteps: Bool? = nil,
-                inclinePct: Double? = nil, targetInclinePct: Double? = nil, canIncline: Bool? = nil, ascentM: Double? = nil) {
+                inclinePct: Double? = nil, targetInclinePct: Double? = nil, canIncline: Bool? = nil, ascentM: Double? = nil,
+                outdoor: Bool? = nil, paceHint: PaceHint? = nil) {
+        self.outdoor = outdoor; self.paceHint = paceHint
         self.inclinePct = inclinePct; self.targetInclinePct = targetInclinePct
         self.canIncline = canIncline; self.ascentM = ascentM
         self.countsSteps = countsSteps

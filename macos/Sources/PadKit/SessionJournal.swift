@@ -3,10 +3,12 @@ import Foundation
 /// A workout's recording, written to disk line by line as it happens, so a crash, a flat battery or iOS
 /// closing the app loses at most a second or two. Deleted once the finished workout is saved.
 public final class SessionJournal {
-    struct Header: Codable { var id: UUID; var name: String; var start: Date }
+    struct Header: Codable { var id: UUID; var name: String; var start: Date; var outdoor: Bool? }
     struct Sample: Codable {
         var t: Date; var d: Double; var v: Double; var c: Int; var h: Int?
         var clock: Double; var kcal: Int; var steps: Int; var i: Double?
+        /// Outside: latitude, longitude, height, their accuracies, and seconds from `t` to the reading.
+        var p: [Double]?
     }
     struct Lap: Codable { var start: Date; var end: Date; var from: Double; var to: Double; var kcal: Int; var top: Double }
     enum Line: Codable { case header(Header), sample(Sample), lap(Lap) }
@@ -14,13 +16,13 @@ public final class SessionJournal {
     public let url: URL
     private var file: FileHandle?
 
-    public init?(url: URL, id: UUID, name: String, start: Date) {
+    public init?(url: URL, id: UUID, name: String, start: Date, outdoor: Bool = false) {
         self.url = url
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard FileManager.default.createFile(atPath: url.path, contents: nil),
               let f = try? FileHandle(forWritingTo: url) else { return nil }
         file = f
-        write(.header(.init(id: id, name: name, start: start)))
+        write(.header(.init(id: id, name: name, start: start, outdoor: outdoor ? true : nil)))
     }
 
     private static let encoder: JSONEncoder = { let e = JSONEncoder(); e.dateEncodingStrategy = .millisecondsSince1970; return e }()
@@ -34,7 +36,8 @@ public final class SessionJournal {
 
     func add(_ s: Fit.Sample, clock: Double, kcal: Int, steps: Int) {
         write(.sample(.init(t: s.time, d: s.distanceM, v: s.speedKmh, c: s.cadenceSpm, h: s.heartRate,
-                            clock: clock, kcal: kcal, steps: steps, i: s.inclinePct)))
+                            clock: clock, kcal: kcal, steps: steps, i: s.inclinePct,
+                            p: s.place.map(\.rounded).map { [$0.lat, $0.lon, $0.alt, $0.hAcc, $0.vAcc, $0.t.timeIntervalSince(s.time)] })))
     }
 
     func add(_ l: Fit.Lap) {
@@ -59,9 +62,12 @@ public final class SessionJournal {
         for raw in d.split(separator: 0x0A) {
             guard let l = try? decoder.decode(Line.self, from: Data(raw)) else { continue }
             switch l {
-            case let .header(h): header = h; a.start = h.start
+            case let .header(h): header = h; a.start = h.start; a.outdoor = h.outdoor ?? false
             case let .sample(s):
-                a.samples.append(.init(time: s.t, distanceM: s.d, speedKmh: s.v, cadenceSpm: s.c, heartRate: s.h, inclinePct: s.i))
+                let place = s.p.flatMap { p in
+                    p.count == 6 ? GeoPoint(t: s.t.addingTimeInterval(p[5]), lat: p[0], lon: p[1], alt: p[2], hAcc: p[3], vAcc: p[4]) : nil
+                }
+                a.samples.append(.init(time: s.t, distanceM: s.d, speedKmh: s.v, cadenceSpm: s.c, heartRate: s.h, inclinePct: s.i, place: place))
                 a.timerSeconds = s.clock; a.kcal = s.kcal; a.steps = s.steps
             case let .lap(l):
                 a.laps.append(.init(start: l.start, end: l.end, startDistanceM: l.from, endDistanceM: l.to, kcal: l.kcal, maxSpeedKmh: l.top))

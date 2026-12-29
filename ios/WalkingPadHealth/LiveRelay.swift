@@ -100,10 +100,11 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
     /// From a pad workout, run here or on the Mac: opens the Watch app when it starts.
     private func toWatch(_ m: LiveMessage) {
         switch m {
-        case let .workoutStarted(_, _, run) where mirrored == nil:
+        case let .workoutStarted(_, _, run, out) where mirrored == nil:
             let canOpen = !watchMissing
             handoff.workoutStarted(m, opening: canOpen)
-            if canOpen { openWatchApp(run: run) } else if runsHere { PhoneWorkoutSession.shared.start(run: run) }
+            let outdoor = out ?? false
+            if canOpen { openWatchApp(run: run, outdoor: outdoor) } else if runsHere { PhoneWorkoutSession.shared.start(run: run, outdoor: outdoor) }
         case .workoutEnded:
             opening?.cancel()
             watchNote = nil
@@ -131,26 +132,26 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
 
     /// A pad workout started: open the Watch app on a matching workout. The Watch can miss it (just put on,
     /// out of reach for a moment), so ask up to three times, and say so if it still hasn't joined.
-    private func openWatchApp(run: Bool) {
+    private func openWatchApp(run: Bool, outdoor: Bool) {
         opening?.cancel()
         watchNote = nil
         opening = Task { [weak self] in
             for _ in 0..<3 {
-                self?.askWatchToOpen(run: run)
+                self?.askWatchToOpen(run: run, outdoor: outdoor)
                 try? await Task.sleep(for: .seconds(8))
                 guard !Task.isCancelled, self?.mirrored == nil else { return }
             }
-            if self?.runsHere == true { PhoneWorkoutSession.shared.start(run: run) }
+            if self?.runsHere == true { PhoneWorkoutSession.shared.start(run: run, outdoor: outdoor) }
             self?.watchNote = "Your Apple Watch hasn't joined. If you're wearing it, open Walking Pad on it."
             try? await Task.sleep(for: .seconds(20))
             if !Task.isCancelled { self?.watchNote = nil }
         }
     }
 
-    private func askWatchToOpen(run: Bool) {
+    private func askWatchToOpen(run: Bool, outdoor: Bool) {
         let config = HKWorkoutConfiguration()
         config.activityType = run ? .running : .walking
-        config.locationType = .indoor
+        config.locationType = outdoor ? .outdoor : .indoor
         store.startWatchApp(with: config) { ok, error in
             if !ok { NSLog("Watch app didn't open: %@", error?.localizedDescription ?? "no reason given") }
         }
@@ -165,6 +166,21 @@ final class LiveRelay: NSObject, ObservableObject, SessionLink {
             case .hello, .chooseWorkout: break  // for this iPhone only
             default: sendToMac(m)  // heart rate, Watch state, and commands for a workout the Mac runs
             }
+        }
+    }
+
+    // MARK: Runs the Watch did by itself
+
+    /// Hands runs from the Watch to the app. One stays in the inbox until the app has it on disk, so none is
+    /// lost if iOS opens this app in the background just for the file and closes it again.
+    func emptyInbox() {
+        guard let model = AppDelegate.model else { return }  // called again once there is one
+        for url in WatchInbox.files {
+            guard let d = try? Data(contentsOf: url), let s = try? HealthSession.decoder.decode(HealthSession.self, from: d) else {
+                NSLog("Can't read a run from the Watch: %@", url.lastPathComponent)
+                continue
+            }
+            if model.takeFromWatch(s) { try? FileManager.default.removeItem(at: url) }
         }
     }
 
@@ -300,9 +316,42 @@ extension LiveRelay: WCSessionDelegate {
         Task { @MainActor in self.fromWatch([messageData]) }
     }
 
+    /// A run the Watch did by itself. WatchConnectivity deletes the file when this returns, so it's copied first.
+    /// The Watch keeps its own copy until it's told that this one is safe, also for one that came before.
+    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard file.metadata?["kind"] as? String == "outdoorSession" else { return }
+        if let id = WatchInbox.add(file.fileURL) { session.transferUserInfo(["outdoorReceived": id.uuidString]) }
+        Task { @MainActor in self.emptyInbox() }
+    }
+
     /// The reply tells the Watch its button press arrived.
     nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data, replyHandler: @escaping (Data) -> Void) {
         replyHandler(Data([1]))
         Task { @MainActor in self.fromWatch([messageData]) }
+    }
+}
+
+/// Files from the Watch that the app hasn't taken in yet.
+enum WatchInbox {
+    private static var folder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Walking Pad/From Watch")
+    }
+
+    static var files: [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+    }
+
+    /// The run's id once it's safely here; nil if it isn't, or can't be read. Sent again, it takes its own place.
+    static func add(_ file: URL) -> UUID? {
+        do {
+            let d = try Data(contentsOf: file)
+            let s = try HealthSession.decoder.decode(HealthSession.self, from: d)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try d.write(to: folder.appendingPathComponent("\(s.id.uuidString).json"), options: .atomic)
+            return s.id
+        } catch {
+            NSLog("Couldn't keep a run from the Watch: %@", error.localizedDescription)
+            return nil
+        }
     }
 }

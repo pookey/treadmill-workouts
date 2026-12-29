@@ -34,6 +34,19 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
     public var watchRecorded: Bool?
     /// Metres climbed. Missing without an incline, and in files from older versions.
     public var ascentM: Double?
+    /// Done outside. Missing for a treadmill, and in files from older versions.
+    public var outdoor: Bool?
+    /// The way you went, oldest first. Only outside.
+    public var route: [GeoPoint]? {
+        get { path?.points }
+        set { path = newValue.map(RoutePath.init) }
+    }
+    private var path: RoutePath?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, start, end, activeSeconds, distanceM, kcal, steps, distance, stepCount, heartRate, laps
+        case watchRecorded, ascentM, outdoor, path = "route"
+    }
 
     public var averageSpeedKmh: Double { activeSeconds > 0 ? distanceM / activeSeconds * 3.6 : 0 }
     /// Running if the average pace was faster than 7 km/h, otherwise walking.
@@ -51,6 +64,11 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
         kcal = Double(a.kcal)
         steps = a.steps
         ascentM = a.ascentM
+        outdoor = a.outdoor ? true : nil
+        // A reading can last over several samples: keep it once, and only if it's valid.
+        var places: [GeoPoint] = []
+        for p in a.samples.compactMap(\.place) where p.hAcc >= 0 && places.last.map({ p.t > $0.t }) ?? true { places.append(p) }
+        path = places.isEmpty ? nil : RoutePath(places)
         var dist: [Point] = []
         for s in a.samples where dist.last.map({ s.time.timeIntervalSince($0.t) >= 5 }) ?? true {
             dist.append(Point(t: s.time, value: s.distanceM))
@@ -126,5 +144,38 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
         }
         if let last = raw.last, out.last?.t != last.0 { out.append(Point(t: last.0, value: target)) }
         return out
+    }
+}
+
+extension GeoPoint {
+    /// As precise as GPS can be (0.1 m, 0.1 s), to keep files small.
+    var rounded: GeoPoint {
+        func r(_ v: Double, _ k: Double) -> Double { (v * k).rounded() / k }
+        return GeoPoint(t: Date(timeIntervalSince1970: r(t.timeIntervalSince1970, 10)), lat: r(lat, 1e6), lon: r(lon, 1e6),
+                        alt: r(alt, 10), hAcc: r(hAcc, 10), vAcc: r(vAcc, 10))
+    }
+}
+
+/// A route in a session file: one string, "time,lat,lon,alt,hAcc,vAcc;…" with the time in seconds since 1970.
+/// As JSON objects an hour outside would be over half a megabyte; this is about a third of that.
+struct RoutePath: Codable, Equatable, Sendable {
+    var points: [GeoPoint]
+    init(_ points: [GeoPoint]) { self.points = points.map(\.rounded) }
+
+    init(from d: Decoder) throws {
+        // A damaged point is left out, rather than losing the workout.
+        points = try d.singleValueContainer().decode(String.self).split(separator: ";").compactMap { s in
+            let v = s.split(separator: ",").compactMap { Double($0) }
+            guard v.count == 6 else { return nil }
+            return GeoPoint(t: Date(timeIntervalSince1970: v[0]), lat: v[1], lon: v[2], alt: v[3], hAcc: v[4], vAcc: v[5])
+        }
+    }
+
+    func encode(to e: Encoder) throws {
+        var c = e.singleValueContainer()
+        // Rounded again: a Date counts from 2001, so its seconds since 1970 can come back as ….0999999.
+        try c.encode(points.map { p in
+            "\((p.t.timeIntervalSince1970 * 10).rounded() / 10),\(p.lat),\(p.lon),\(p.alt),\(p.hAcc),\(p.vAcc)"
+        }.joined(separator: ";"))
     }
 }

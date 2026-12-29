@@ -72,10 +72,19 @@ struct TodayCard: View {
                     }
                     let buttons = compactLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
                     buttons {
-                        Button { model.startPlanSession(s) } label: {
-                            Label(s.kind == .retest ? "Start Retest" : "Start", systemImage: "play.fill").frame(maxWidth: compactLayout ? .infinity : nil)
+                        HStack(spacing: 10) {
+                            Button { model.startPlanSession(s) } label: {
+                                Label(s.kind == .retest ? "Start Retest" : "Start", systemImage: "play.fill").frame(maxWidth: compactLayout ? .infinity : nil)
+                            }
+                            .buttonStyle(.borderedProminent).tint(.green)
+                            if model.canRunOutside, s.kind != .retest {
+                                Button { model.startOutside(s.workout) } label: {
+                                    Label("Run Outside", systemImage: "figure.run").frame(maxWidth: compactLayout ? .infinity : nil)
+                                }
+                                .buttonStyle(.bordered).tint(.green)
+                            }
                         }
-                        .buttonStyle(.borderedProminent).tint(.green)
+                        .lineLimit(1).minimumScaleFactor(0.8)
                         HStack(spacing: 10) {
                             Button("Skip") { model.markPlan(s.id, .skipped) }
                             Button("Plan") { showPlan = true }
@@ -469,6 +478,9 @@ struct PlanView: View {
             Menu {
                 if model.runner == nil {
                     Button(s.kind == .retest ? "Start Retest" : "Start") { onClose(); model.startPlanSession(s) }
+                    if model.canRunOutside, s.kind != .retest {
+                        Button { onClose(); model.startOutside(s.workout) } label: { Label("Run Outside", systemImage: "figure.run") }
+                    }
                 }
                 if c?.outcome != .done { Button("Mark as Done") { model.markPlan(s.id, .done) } }
                 if c == nil { Button("Skip") { model.markPlan(s.id, .skipped) } }
