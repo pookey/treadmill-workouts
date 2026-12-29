@@ -108,6 +108,8 @@ struct RootView: View {
                     .tabItem { Label("Workouts", systemImage: "figure.walk") }
                 NavigationStack { HistoryView(model: model, history: model.history).navigationTitle("History") }
                     .tabItem { Label("History", systemImage: "chart.bar.fill") }
+                NavigationStack { BodyTab(model: model).navigationTitle("Body") }
+                    .tabItem { Label("Body", systemImage: "figure.arms.open") }
                 NavigationStack {
                     SettingsView(model: model) { HealthSection(importer: importer) }.navigationTitle("Settings")
                 }

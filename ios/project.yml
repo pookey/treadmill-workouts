@@ -30,10 +30,11 @@ targets:
         CFBundleDisplayName: Walking Pad
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSHealthShareUsageDescription: Walking Pad checks which sessions are already in Apple Health.
-        NSHealthUpdateUsageDescription: Walking Pad saves your walking pad sessions to Apple Health as workouts, with distance, calories and heart rate.
+        NSHealthShareUsageDescription: Walking Pad checks which sessions are already in Apple Health. For body tracking, if you ask it to, it reads your weight, height, sex and age.
+        NSHealthUpdateUsageDescription: Walking Pad saves your walking pad sessions to Apple Health as workouts, with distance, calories and heart rate. If you turn it on, it also saves your waist and estimated body fat from body tracking.
         NSLocalNetworkUsageDescription: Walking Pad links up with the Mac app on your network, so either can run a workout and the other shows it, with your Apple Watch heart rate.
         NSBluetoothAlwaysUsageDescription: Walking Pad connects to your walking pad or treadmill to set its speed, and to your heart-rate strap.
+        NSCameraUsageDescription: Walking Pad measures your body from photos you take in a check-in. The photos are measured and kept on this iPhone only.
         # audio: workout cues while the screen is locked. workout-processing: a workout without the Watch.
         UIBackgroundModes: [bluetooth-central, audio, workout-processing]
         UIFileSharingEnabled: true
