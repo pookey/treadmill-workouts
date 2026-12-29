@@ -1,0 +1,212 @@
+import Foundation
+
+/// The person in a mask as runs of pixels, row by row from crown to feet. Specks away from the body are left out.
+struct BodyShape {
+    struct Run { var from: Int, to: Int; var width: Int { to - from }; var middle: Double { Double(from + to) / 2 } }  // `to` is one past the end
+    var rows: [[Run]]
+    /// Rows above the crown in the photo.
+    let top: Int
+    let maskWidth: Int, maskHeight: Int
+    var height: Int { rows.count }
+    let pixels: Int
+    /// The furthest left and right pixels.
+    let left: Int, right: Int
+
+    init?(_ mask: BodyMask) {
+        let w = mask.width, h = mask.height
+        var all: [(row: Int, run: Run)] = []
+        mask.pixels.withUnsafeBufferPointer { p in
+            for y in 0..<h {
+                var x = y * w
+                let start = x, end = x + w
+                while x < end {
+                    while x < end, !p[x] { x += 1 }
+                    guard x < end else { break }
+                    let a = x
+                    while x < end, p[x] { x += 1 }
+                    all.append((y, Run(from: a - start, to: x - start)))
+                }
+            }
+        }
+        guard !all.isEmpty else { return nil }
+        // Join runs that touch from one row to the next; the biggest piece is the person.
+        var parent = Array(all.indices)
+        func root(_ i: Int) -> Int { var i = i; while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }; return i }
+        var above = 0
+        for i in all.indices {
+            while above < i, all[above].row < all[i].row - 1 { above += 1 }
+            var j = above
+            while j < i, all[j].row == all[i].row - 1 {
+                if all[j].run.from < all[i].run.to, all[i].run.from < all[j].run.to { parent[root(j)] = root(i) }
+                j += 1
+            }
+        }
+        var size: [Int: Int] = [:]
+        for i in all.indices { size[root(i), default: 0] += all[i].run.width }
+        guard let best = size.max(by: { $0.value < $1.value }) else { return nil }
+        let kept = all.indices.filter { root($0) == best.key }.map { all[$0] }
+        // A single row or two of hair or noise isn't the crown: start and end at two pixels or more.
+        guard let first = kept.first(where: { $0.run.width > 1 })?.row, let last = kept.last(where: { $0.run.width > 1 })?.row, last > first else { return nil }
+        rows = Array(repeating: [], count: last - first + 1)
+        for k in kept where k.row >= first && k.row <= last { rows[k.row - first].append(k.run) }
+        top = first; maskWidth = w; maskHeight = h; pixels = best.value
+        left = kept.map(\.run.from).min()!; right = kept.map(\.run.to).max()!
+    }
+
+    /// Rows from `a` to `b` percent of the way from crown to feet.
+    func band(_ a: Double, _ b: Double) -> Range<Int> {
+        let lo = min(max(Int(a * Double(height) / 100), 0), height)
+        return lo..<max(lo, min(Int(b * Double(height) / 100), height))
+    }
+
+    /// The middle of the body, left to right: the middle of the widest run between the ribs and the hips.
+    var centre: Double {
+        let m = band(34, 46).compactMap { rows[$0].max { $0.width < $1.width }?.middle }.sorted()
+        return m.isEmpty ? Double(left + right) / 2 : m[m.count / 2]
+    }
+
+    /// One arm in the front view, from the armpit down: the first row it shows apart from the body, and its run in each row.
+    struct Arm { var from: Int; var runs: [(row: Int, run: Run)] }
+
+    func arms(centre c: Double) -> [Arm] {
+        let speck = 0.012 * Double(height), limit = Int(0.02 * Double(height))
+        return [false, true].compactMap { onRight in
+            var found: [(row: Int, run: Run)] = []
+            for y in band(22, 55) {
+                guard let torso = rows[y].first(where: { Double($0.from) <= c && c < Double($0.to) }) else { continue }
+                let out = rows[y].filter { Double($0.width) >= speck && (onRight ? $0.from >= torso.to : $0.to <= torso.from) }
+                if let r = out.min(by: { abs($0.middle - c) < abs($1.middle - c) }) { found.append((y, r)) }
+                else if found.count < limit { found = [] }  // a fold in the clothes, not the armpit
+            }
+            guard let first = found.first, found.count > height / 10 else { return nil }
+            return Arm(from: first.row, runs: found)
+        }
+    }
+}
+
+/// Sizes around the body from a front and a side outline.
+///
+/// Each size is worked out from widths near that part only, so growth shows where it happens: a body-wide model
+/// is a little steadier, but lets a bigger waist move the arm figure. Every width counts upwards, never down.
+/// The factors were fitted on one photo each of 2,018 people in Amazon's BodyM set (CC BY-NC 4.0, silhouettes with
+/// 3D-scan sizes), and checked on 87 other people photographed about 18 times each.
+public enum BodyMeasurer {
+    /// Widths as a share of the person's height in the photo, by band: percent of the way from crown to feet.
+    struct Front {
+        /// Across the body itself.
+        var torso: [Int: Double] = [:]
+        /// Both legs together.
+        var legs: [Int: Double] = [:]
+        /// One lower leg. Missing when they touch.
+        var calf: [Int: Double] = [:]
+        /// One upper arm, square to its own line. Missing when the arms touch the body.
+        var arm: Double?
+    }
+    struct Side { var depth: [Int: Double] = [:] }
+
+    static func front(_ s: BodyShape) -> Front {
+        let h = Double(s.height), speck = 0.012 * h, c = s.centre
+        var out = Front()
+        for b in [24, 28, 32, 36, 40, 44, 48, 50, 52] {
+            let w = s.band(Double(b), Double(b + 4)).compactMap { y in
+                s.rows[y].first { Double($0.from) <= c && c < Double($0.to) && Double($0.width) >= speck }.map { Double($0.width) }
+            }
+            if let m = mean(w) { out.torso[b] = m / h }
+        }
+        out.legs[66] = mean(s.band(66, 70).map { y in
+            s.rows[y].filter { abs($0.middle - c) < 0.2 * h }.reduce(0) { $0 + Double($1.width) }
+        }).map { $0 / h }
+        for b in [72, 76] {
+            let sides = [-1.0, 1.0].compactMap { side in
+                mean(s.band(Double(b), Double(b + 4)).compactMap { y in
+                    s.rows[y].filter { ($0.middle - c) * side > 0.01 * h && !(Double($0.from) <= c && c < Double($0.to)) && Double($0.width) >= speck }
+                        .min { abs($0.middle - c) < abs($1.middle - c) }.map { Double($0.width) }
+                })
+            }
+            if let m = mean(sides) { out.calf[b] = m / h }
+        }
+        // The first 6% of the height below the armpit, corrected for the arm's slant.
+        out.arm = mean(s.arms(centre: c).compactMap { arm in
+            let part = arm.runs.filter { Double($0.row - arm.from) < 0.06 * h }
+            guard part.count > 8 else { return nil }
+            let k = slope(part.map { (Double($0.row), $0.run.middle) })
+            return mean(part.map { Double($0.run.width) }).map { $0 / (1 + k * k).squareRoot() }
+        }).map { $0 / h }
+        return out
+    }
+
+    static func side(_ s: BodyShape) -> Side {
+        var out = Side()
+        for b in [24, 28, 32, 36, 44, 50, 52, 58] {
+            out.depth[b] = mean(s.band(Double(b), Double(b + 4)).compactMap { y in s.rows[y].map(\.width).max().map(Double.init) }).map { $0 / Double(s.height) }
+        }
+        return out
+    }
+
+    /// cm = Σ factor × width in cm + height × `perCm` + `base` (+ `male` for men).
+    private struct Fit {
+        var torso: [Int: Double] = [:], legs: [Int: Double] = [:], calf: [Int: Double] = [:], arm = 0.0, depth: [Int: Double] = [:]
+        var perCm: Double, male: Double, base: Double
+        /// Anything outside this isn't a person's: something went wrong.
+        var possible: ClosedRange<Double>
+    }
+    private static let fits: [BodyPart: Fit] = [
+        .upperArm: Fit(arm: 2.928, perCm: 0.0166, male: 0.94, base: 0.35, possible: 15...65),
+        .chest: Fit(torso: [24: 0.451, 28: 0.048, 32: 0.062, 36: 0.568], depth: [24: 1.415, 32: 0.064, 36: 0.328], perCm: -0.0057, male: 0.93, base: 14.61, possible: 60...180),
+        .waist: Fit(torso: [36: 0.423, 40: 1.470, 44: 0.432], depth: [36: 0.618, 44: 0.327], perCm: -0.0768, male: 4.80, base: 3.96, possible: 45...200),
+        .hips: Fit(torso: [44: 0.781, 48: 0.669, 52: 0.452], depth: [44: 0.524, 52: 0.378], perCm: -0.0036, male: 1.54, base: 14.33, possible: 60...200),
+        .thigh: Fit(torso: [50: 0.801], legs: [66: 0.741], depth: [50: 0.161, 58: 0.063], perCm: 0.0353, male: 0.49, base: -4.75, possible: 30...110),
+        .calf: Fit(calf: [72: 0.718, 76: 1.776], perCm: 0.0328, male: -0.05, base: 4.84, possible: 20...75),
+    ]
+
+    static func sizes(_ f: Front, _ s: Side, _ p: BodyProfile) -> [BodyPart: Double] {
+        var out: [BodyPart: Double] = [:]
+        for (part, fit) in fits {
+            var cm = fit.base + fit.perCm * p.heightCm + (p.sex == .male ? fit.male : 0)
+            var whole = true
+            func add(_ factors: [Int: Double], _ widths: [Int: Double]) {
+                for (band, k) in factors { if let w = widths[band] { cm += k * w * p.heightCm } else { whole = false } }
+            }
+            add(fit.torso, f.torso); add(fit.legs, f.legs); add(fit.calf, f.calf); add(fit.depth, s.depth)
+            if fit.arm > 0 { if let a = f.arm { cm += fit.arm * a * p.heightCm } else { whole = false } }
+            if whole, fit.possible.contains(cm) { out[part] = cm }
+        }
+        return out
+    }
+
+    /// The shots averaged. Nil unless at least one front and one side photo show a whole person.
+    /// A part that can't be seen (arms against the body, say) is left out.
+    public static func measure(_ frames: [BodyFrame], profile: BodyProfile) -> BodyResult? {
+        guard (100...230).contains(profile.heightCm) else { return nil }
+        func shapes(_ v: BodyView) -> [BodyShape] { frames.filter { $0.view == v }.compactMap { BodyShape($0.mask) }.filter(\.isWhole) }
+        let fronts = shapes(.front), sides = shapes(.side)
+        guard !fronts.isEmpty, !sides.isEmpty else { return nil }
+        let f = fronts.map(front), s = sides.map(side)
+        let shots: [[BodyPart: Double]] = (0..<max(f.count, s.count)).map { i in sizes(f[i % f.count], s[i % s.count], profile) }
+        var found: [BodyPart: BodySize] = [:]
+        for part in BodyPart.allCases {
+            let v: [Double] = shots.compactMap { $0[part] }
+            guard let m = mean(v) else { continue }
+            let squares = v.reduce(0.0) { (t: Double, x: Double) in t + (x - m) * (x - m) }
+            found[part] = BodySize(cm: m, spread: v.count > 1 ? (squares / Double(v.count - 1)).squareRoot() : nil, shots: v.count)
+        }
+        guard !found.isEmpty else { return nil }
+        return BodyResult(sizes: found, bodyFat: found[.waist].flatMap { BodyFat.estimate(waistCm: $0.cm, profile: profile) },
+                          front: BodyOutline(tracing: fronts[0]), side: BodyOutline(tracing: sides[0]))
+    }
+
+    private static func mean(_ v: [Double]) -> Double? { v.isEmpty ? nil : v.reduce(0, +) / Double(v.count) }
+
+    /// How far x moves for each row down, by least squares.
+    private static func slope(_ p: [(Double, Double)]) -> Double {
+        let my = p.map(\.0).reduce(0, +) / Double(p.count), mx = p.map(\.1).reduce(0, +) / Double(p.count)
+        var over = 0.0, d = 0.0
+        for (y, x) in p { over += (y - my) * (x - mx); d += (y - my) * (y - my) }
+        return d > 0 ? over / d : 0
+    }
+}
+
+extension BodyShape {
+    /// Head and feet are in the photo, and big enough to measure.
+    var isWhole: Bool { height >= 150 && top > 0 && top + height < maskHeight }
+}
