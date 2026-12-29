@@ -20,6 +20,17 @@ With a free Apple developer account, the app has to be re-installed from Xcode e
 - The Mac can't write to Apple Health. It sends its workouts to the iPhone when the two are linked, and also leaves a copy in **iCloud Drive › Walking pad › Sessions**. Choose that folder once, under Settings › Apple Health, to pick up workouts the Mac ran while the iPhone app was closed.
 - A workout that Health already has is skipped: one with the same id, or a walk or run that covers at least half of the same time.
 
+## Body tracking
+
+The **Body** tab turns front and side photos into sizes for the arms, chest, waist, hips, thighs and calves, and a rough range for body fat. Tape measurements can go beside them, as a series of their own.
+
+- **What counts as a change:** photos of the same body differ by a centimetre or more, so smaller changes say "no clear change". It starts from typical figures. After four or more check-ins within three days it uses your own scatter; about ten is better.
+- **What it can't do:** shape doesn't tell muscle from fat, and it isn't medical advice.
+- **Where it's kept:** only on the iPhone, in the app's private folder and encrypted while the phone is locked. Photos also stay out of backups, and nothing goes to the Mac.
+- **Apple Health:** it can fill in height, sex, age and weight. Saving waist and body fat is off until you turn it on.
+
+In the Simulator, set `WALKINGPAD_BODY_DEMO=1` to see example check-ins.
+
 ## Linking the Mac
 
 Pair once: **Settings › Pair with iPhone…** on the Mac and **Settings › Pair with Mac…** on the iPhone, then check that both show the same six digits. After that the link is encrypted with a key only the two of them have. When they're on the same network:
