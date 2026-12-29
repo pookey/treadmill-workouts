@@ -50,7 +50,8 @@ struct SettingsView<Extra: View>: View {
                 Toggle("Spoken \"Next: …\" cues", isOn: $speech)
                 Toggle("Pause the belt when I step off", isOn: $model.pauseOnStepOff)
             } header: { Text("During a workout") } footer: {
-                Text("Stepping off is only noticed on a treadmill that counts steps, as the R3 does.").footerText()
+                Text("Stepping off is only noticed on a treadmill that counts steps, as the R3 does."
+                     + (model.canRunOutside ? " Outside, the cues also tell you when to speed up or ease off." : "")).footerText()
             }
             Section {
                 LabeledContent("Strap name") {

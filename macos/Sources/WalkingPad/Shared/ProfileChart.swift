@@ -32,6 +32,8 @@ struct ProfileChart: View {
     var clock: Double? = nil
     var trace: [(t: Double, speed: Double, hr: Int?)] = []
     var showAxes = false
+    /// Label the speeds as pace, as they're read outside.
+    var pace = false
 
     var body: some View {
         Canvas { ctx, size in
@@ -128,7 +130,7 @@ struct ProfileChart: View {
                 while v < top {
                     let ly = max(8, y(v))
                     if lastY - ly >= 18 {
-                        let label = ctx.resolve(Text("\(Int(v)) km/h").font(.system(size: 10, weight: .medium)).foregroundStyle(.white))
+                        let label = ctx.resolve(Text(pace ? "\(Pace.text(v)) /km" : "\(Int(v)) km/h").font(.system(size: 10, weight: .medium)).foregroundStyle(.white))
                         let s = label.measure(in: size)
                         let box = CGRect(x: right ? size.width - s.width - 8 : 0, y: ly - s.height / 2, width: s.width + 8, height: s.height)
                         ctx.fill(Path(roundedRect: box, cornerRadius: 4), with: .color(.black.opacity(0.6)))

@@ -6,6 +6,15 @@ import WatchKit
 /// Opens a workout when the iPhone app starts us for a pad workout begun there or on the Mac
 /// (`startWatchApp`). The app is then in front when you raise your wrist, for as long as the workout runs.
 final class WatchDelegate: NSObject, WKApplicationDelegate {
+    func applicationDidFinishLaunching() {
+        Task { @MainActor in await OutdoorWorkout.shared.recover() }
+    }
+
+    /// Opened again after a crash mid-workout. Only a run outside leaves something to put right here.
+    func handleActiveWorkoutRecovery() {
+        Task { @MainActor in await OutdoorWorkout.shared.recover() }
+    }
+
     func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
         Task { @MainActor in await WorkoutManager.shared.openedForPad(workoutConfiguration) }
     }
@@ -17,23 +26,41 @@ struct WalkingPadWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(workout: WorkoutManager.shared)
+            RootView(workout: WorkoutManager.shared, outdoor: OutdoorWorkout.shared)
         }
     }
 }
 
 struct RootView: View {
     @ObservedObject var workout: WorkoutManager
+    @ObservedObject var outdoor: OutdoorWorkout
+    /// The workout page opened from the list.
+    @State private var path: [String] = []
+
+    /// Showing the list, with nothing under way.
+    private var home: Bool {
+        outdoor.result == nil && outdoor.workout == nil && workout.summary == nil && !workout.padLinked && !workout.running
+    }
 
     var body: some View {
-        NavigationStack {
-            if let r = workout.summary {
+        NavigationStack(path: $path) {
+            // A run outside keeps the screen, whatever the iPhone or Mac is doing.
+            if let r = outdoor.result {
+                SummaryView(result: r) { outdoor.closeResult() }
+            } else if let w = outdoor.workout {
+                if let s = outdoor.status, s.state != "ready" {
+                    PadWorkoutView(status: s, heartRate: s.heartRate, hold: { outdoor.hold($0) }, command: { outdoor.command($0) })
+                } else {
+                    OutdoorReadyView(outdoor: outdoor, workout: w)
+                }
+            } else if let r = workout.summary {
                 SummaryView(result: r) { workout.closeSummary() }
             } else if let s = workout.status, workout.padLinked {
                 if s.state == "ready" {
                     ReadyView(workout: workout, status: s)
                 } else {
-                    PadWorkoutView(workout: workout, status: s)
+                    PadWorkoutView(status: s, heartRate: workout.heartRate ?? s.heartRate, commandState: workout.commandState,
+                                   command: { if $0 == .end { workout.end() } else { workout.command($0) } })
                 }
             } else if workout.running {
                 RecordView(workout: workout)
@@ -41,6 +68,7 @@ struct RootView: View {
                 StartView(workout: workout)
             }
         }
+        .onChange(of: home) { _, now in if !now { path = [] } }  // or its page would stay on top
         .onAppear { workout.hello() }
     }
 }

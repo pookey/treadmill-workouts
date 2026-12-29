@@ -8,6 +8,8 @@ public enum Cue: Equatable, Sendable {
     case stepStarted(Int)
     /// A line to say aloud, e.g. "Next: 30 seconds at 9 kilometres per hour".
     case say(String)
+    /// Outside: speed up, ease off, or back on pace. Said as `CuePlanner.spoken(_:)`, with a tap on the Watch.
+    case nudge(PaceHint)
 }
 
 /// Works out which cues fall between two readings of the workout clock. Pure, so it can be tested.
@@ -21,7 +23,8 @@ public enum CuePlanner {
     /// A clock change bigger than this is a jump, not normal progress.
     public static let jumpThreshold = 5.0
 
-    public static func cues(for workout: Workout, from: Double, to: Double) -> [Cue] {
+    /// `outdoor`: speeds are said as pace.
+    public static func cues(for workout: Workout, from: Double, to: Double, outdoor: Bool = false) -> [Cue] {
         guard to > from else { return [] }
         let (before, _) = workout.locate(from)
         let (after, _) = workout.locate(to)
@@ -36,7 +39,7 @@ public enum CuePlanner {
             // Announce what comes after step i.
             let announceAt = max(end - announceLead, start + 0.5)
             if step.duration >= 2, from < announceAt, announceAt <= to {
-                out.append(.say(announcement(after: i, in: workout)))
+                out.append(.say(announcement(after: i, in: workout, outdoor: outdoor)))
             }
             for n in stride(from: countdownFrom, through: 1, by: -1) {
                 let at = end - Double(n)
@@ -50,9 +53,33 @@ public enum CuePlanner {
 
     /// "Next: 30 seconds at 9 kilometres per hour", "Next: Cool down, 5 minutes at 4 kilometres per hour",
     /// or "Last 10 seconds" before the end.
-    public static func announcement(after index: Int, in workout: Workout) -> String {
+    public static func announcement(after index: Int, in workout: Workout, outdoor: Bool = false) -> String {
         guard index + 1 < workout.steps.count else { return "Last \(Int(announceLead)) seconds" }
-        return "Next: " + describe(workout.steps[index + 1])
+        return "Next: " + (outdoor ? describeOutside(workout.steps[index + 1], in: workout) : describe(workout.steps[index + 1]))
+    }
+
+    public static func spoken(_ hint: PaceHint) -> String {
+        switch hint {
+        case .faster: "Speed up"
+        case .slower: "Ease off"
+        case .onPace: "On pace"
+        }
+    }
+
+    /// "Hard, 4 minutes at 5 minutes 27 per kilometre", "Easy, 15 seconds, walk or jog",
+    /// "Warm up, 10 minutes, building from a walk or jog to 6 minutes per kilometre".
+    ///
+    /// Nobody recovers to the second, so an easy speed under 7 km/h is just a walk or jog.
+    public static func describeOutside(_ s: Step, in workout: Workout) -> String {
+        let label = s.label.isEmpty || s.label.hasPrefix("Stage") ? "" : "\(s.label), "
+        func loose(_ v: Double) -> Bool { v < 7 && workout.zone(v) <= 2 }
+        let time = label + spokenDuration(s.duration)
+        guard s.isRamp else { return time + (loose(s.speedFrom) ? ", walk or jog" : " at \(Pace.spoken(s.speedFrom))") }
+        if loose(s.speedFrom), loose(s.speedEnd) { return time + ", walk or jog" }
+        let up = s.speedEnd > s.speedFrom
+        let from = loose(s.speedFrom) ? "a walk or jog" : Pace.spokenMinutes(s.speedFrom)
+        let to = loose(s.speedEnd) ? "a walk or jog" : Pace.spoken(s.speedEnd)
+        return time + (up ? ", building from \(from) to \(to)" : ", easing from \(from) to \(to)")
     }
 
     /// "30 seconds at 9 kilometres per hour", "Cool down, 5 minutes at 4 kilometres per hour".

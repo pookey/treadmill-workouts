@@ -17,9 +17,9 @@ struct WorkoutLiveActivity: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label { Text(speed(s.targetKmh)) } icon: { Image(systemName: "figure.walk") }
+                        Label { Text(aim(s)) } icon: { Image(systemName: figure(s)) }
                             .font(.headline).foregroundStyle(colour)
-                        Text("now \(speed(s.speedKmh))").font(.caption).foregroundStyle(.secondary)
+                        Text(now(s)).font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(.leading, 4)
                 }
@@ -48,14 +48,14 @@ struct WorkoutLiveActivity: Widget {
                 }
             } compactLeading: {
                 HStack(spacing: 3) {
-                    Image(systemName: s.running ? "figure.walk" : "pause.fill")
-                    Text(shortSpeed(s.targetKmh)).monospacedDigit()
+                    Image(systemName: s.running ? figure(s) : "pause.fill")
+                    Text(shortSpeed(s)).monospacedDigit()
                 }
                 .foregroundStyle(colour)
             } compactTrailing: {
                 StepClock(s: s).monospacedDigit().frame(maxWidth: 44).foregroundStyle(colour)
             } minimal: {
-                Image(systemName: s.running ? "figure.walk" : "pause.fill").foregroundStyle(colour)
+                Image(systemName: s.running ? figure(s) : "pause.fill").foregroundStyle(colour)
             }
             .keylineTint(colour)
         }
@@ -112,7 +112,7 @@ private struct SmartStackView: View {
                 } else {
                     StepClock(s: s).font(.system(.title3, design: .rounded).weight(.semibold).monospacedDigit()).foregroundStyle(timeColour(s))
                     Spacer()
-                    Text(speed(s.targetKmh)).font(.caption)
+                    Text(aim(s)).font(.caption)
                 }
             }
             HStack {
@@ -145,7 +145,7 @@ private struct LockScreenView: View {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title(s)).font(.subheadline.weight(.semibold)).foregroundStyle(colour).lineLimit(1)
-                        Text(s.finished ? "\(String(format: "%.2f", Double(s.distanceM) / 1000)) km" : "\(speed(s.targetKmh)) · now \(speed(s.speedKmh))")
+                        Text(s.finished ? "\(String(format: "%.2f", Double(s.distanceM) / 1000)) km" : [s.outdoor == true && s.targetKmh == nil ? nil : aim(s), now(s)].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -170,7 +170,7 @@ private struct LockScreenView: View {
     }
 }
 
-/// Pauses the belt. Resuming is done in the app or on the Watch (see PauseBeltIntent).
+/// Pauses the workout, and the belt with it. Resuming is done in the app or on the Watch (see PauseBeltIntent).
 private struct PauseButton: View {
     let s: WorkoutActivityAttributes.ContentState
     var body: some View {
@@ -187,7 +187,7 @@ private struct PauseButton: View {
 /// Yellow like the time in the apps, orange while paused.
 private func timeColour(_ s: WorkoutActivityAttributes.ContentState) -> Color { s.state == "paused" ? .orange : .yellow }
 
-/// Time left in the step: counting down while the belt runs, held while paused.
+/// Time left in the step: counting down while the workout runs, held while paused.
 private struct StepClock: View {
     let s: WorkoutActivityAttributes.ContentState
     var body: some View {
@@ -237,8 +237,8 @@ private func statusLine(_ s: WorkoutActivityAttributes.ContentState, stale: Bool
     switch s.state {
     case "done": return s.message.isEmpty ? "Saved" : s.message
     case "paused": return "Paused" + (s.message.isEmpty ? "" : " · \(s.message)")
-    case "starting": return "Belt starting…"
-    case "finishing": return "Stopping the belt…"
+    case "starting": return s.outdoor == true ? "Starting…" : "Belt starting…"
+    case "finishing": return s.outdoor == true ? "Saving…" : "Stopping the belt…"
     case "error": return s.message.isEmpty ? "Lost the pad" : s.message
     default: break
     }
@@ -247,8 +247,23 @@ private func statusLine(_ s: WorkoutActivityAttributes.ContentState, stale: Bool
     return s.stepCount == 1 ? "On \(device)" : "Last step · on \(device)"
 }
 
-private func speed(_ kmh: Double?) -> String { kmh.map { String(format: "%.1f km/h", $0) } ?? "--" }
-private func shortSpeed(_ kmh: Double?) -> String { kmh.map { String(format: "%.1f", $0) } ?? "--" }
+/// The speed to aim for, "9.0 km/h", or outside the pace, "6:40 /km".
+private func aim(_ s: WorkoutActivityAttributes.ContentState) -> String { speed(s.targetKmh, s) }
+private func now(_ s: WorkoutActivityAttributes.ContentState) -> String {
+    "now \(speed(s.speedKmh, s))" + (s.hint.map { " · \($0)" } ?? "")
+}
+private func speed(_ kmh: Double?, _ s: WorkoutActivityAttributes.ContentState) -> String {
+    guard let kmh else { return "--" }
+    return s.outdoor == true ? "\(pace(kmh)) /km" : String(format: "%.1f km/h", kmh)
+}
+/// For the small Dynamic Island. A free run has no target, so it shows the pace now.
+private func shortSpeed(_ s: WorkoutActivityAttributes.ContentState) -> String {
+    if s.outdoor == true { return pace(s.targetKmh ?? s.speedKmh) }
+    return s.targetKmh.map { String(format: "%.1f", $0) } ?? "--"
+}
+/// As `Pace.text` in PadKit, which the extension does without.
+private func pace(_ kmh: Double) -> String { kmh >= 0.95 ? clock(3600 / kmh) : "–:––" }
+private func figure(_ s: WorkoutActivityAttributes.ContentState) -> String { s.outdoor == true ? "figure.run" : "figure.walk" }
 
 private func clock(_ seconds: Double) -> String {
     let t = max(0, Int(seconds.rounded()))

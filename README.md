@@ -22,6 +22,7 @@ The apps are called **Walking Pad**. They were written for the KingSmith R3 walk
 - **Heart-rate mode.** The belt speeds up and slows down to keep you in a heart-rate zone.
 - **Fitness test and training plan.** The test estimates your VO2max and sets your zones, then the app builds a 4 to 8 week plan from them.
 - **One workout on every device.** Start on the Mac or the iPhone, and see and control it from the other or from the Watch.
+- **Run it outside.** Take the same workouts and training sessions out with the iPhone or just the Watch: it tells you each step and its pace, says when to speed up or ease off, and records the route.
 - **Heart rate** from a Bluetooth strap (such as a Polar H10) or the Apple Watch.
 - **Apple Health, FIT files and history.** Workouts are saved to Apple Health by the iPhone, and as FIT files for Garmin Connect, Strava and others.
 - **Body tracking (iPhone).** Front and side photos show where your body is changing over months, with a rough body fat range. Everything stays on the phone.
@@ -44,6 +45,7 @@ If you try another make, please open an issue to say how it went. Stand beside t
 - The belt starts only when you press Start, and the app never restarts it by itself.
 - **If an app closes unexpectedly, the belt can keep running.** Keep the treadmill's own remote or stop button within reach.
 - On a treadmill that doesn't count steps, the app can't tell that you've stepped off.
+- Outside, watch where you're going, not the screen: the voice and the taps are there so you don't have to look.
 - The fitness test gives an estimate and isn't a medical test. Stop at once if you feel dizzy or faint, or have chest pain.
 
 There is more in the [Mac app's notes](macos/README.md#safety).

@@ -27,6 +27,15 @@ final class AppModel: ObservableObject {
 
     @Published var library: [LibraryItem] = []
     @Published var runner: WorkoutRunner?
+    /// The workout open in `runner`, as it was before it was fitted to the treadmill.
+    private(set) var chosen: Workout?
+    /// A workout run outside, guided by the iPhone's GPS, instead of one on the treadmill.
+    @Published private(set) var outdoor: OutdoorRunner?
+    /// Set by the iPhone app: gives a run outside its positions while it's open (nil: it's closed). The Mac has no GPS.
+    var onOutside: ((OutdoorRunner?) -> Void)?
+    var canRunOutside: Bool { onOutside != nil }
+    /// Your weight from Apple Health, for the calories of a run outside. Set by the iPhone app.
+    var bodyMassKg: (() async -> Double?)?
     /// A workout running on the other device.
     @Published private(set) var remote: LiveStatus?
     /// The mirrored workout's time without skipped steps, for its summary.
@@ -168,21 +177,28 @@ final class AppModel: ObservableObject {
     }
 
     /// For screenshots and tests, with the simulated pad only: WALKINGPAD_DEMO=<workout name> opens that
-    /// workout at launch; WALKINGPAD_DEMO_START=1 also starts it.
+    /// workout at launch; WALKINGPAD_DEMO_START=1 also starts it. WALKINGPAD_DEMO_OUTDOOR=<workout name> (iPhone)
+    /// opens and starts it outside, with a made-up route; with WALKINGPAD_DEMO_START=0 it isn't started.
     private func startDemoIfAsked() {
         let env = ProcessInfo.processInfo.environment
-        guard pad.simulated, let name = env["WALKINGPAD_DEMO"] else { return }
+        let outside = env["WALKINGPAD_DEMO_OUTDOOR"]
+        guard pad.simulated, let name = outside ?? env["WALKINGPAD_DEMO"] else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let w = self.workouts.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) else { return }
+                if outside != nil {
+                    self.startOutside(w)
+                    if env["WALKINGPAD_DEMO_START"] != "0", let r = self.outdoor { Task { await r.start() } }
+                    return
+                }
                 self.choose(w)
                 if env["WALKINGPAD_DEMO_START"] == "1", let r = self.runner { Task { await r.start() } }
             }
         }
     }
 
-    /// True while a workout runs here (the belt has been started and it hasn't finished).
-    var localActive: Bool { beltCheck || runner?.active ?? false }
+    /// True while a workout runs here, on the belt or outside (it has been started and hasn't finished).
+    var localActive: Bool { beltCheck || runner?.active ?? false || outdoor?.active ?? false }
     /// A belt check has the pad: never let go of it for a paired iPhone, or the belt could be left running.
     private let beltCheck = ProcessInfo.processInfo.environment["WALKINGPAD_BELT_CHECK"] != nil
 
@@ -199,7 +215,7 @@ final class AppModel: ObservableObject {
                 pad.release(true)
             }
         case .releasePad:
-            if !localActive { pad.release(true, for: 120) }
+            if !localActive, outdoor == nil { pad.release(true, for: 120) }  // with a run outside open, it's let go already
         case let .status(s):
             guard !localActive else { return }
             pad.release(true)
@@ -211,6 +227,11 @@ final class AppModel: ObservableObject {
             if s.state != "ready" { onLiveStatus?(s) }
             if s.state == "done" { remoteGone(keep: true) }
         case let .command(c):
+            if let o = outdoor {
+                // Resume before the start is Start pressed on the Watch, with the iPhone already in a pocket.
+                if o.active || (c == .resume && o.state == .ready) { Task { await o.perform(c) } }
+                return
+            }
             guard let r = runner else { return }
             if r.active {
                 Task { await r.perform(c) }
@@ -222,7 +243,8 @@ final class AppModel: ObservableObject {
             link.send(.library(workouts))
         case let .chooseWorkout(name):
             // From the Watch: open it here, ready to start, unless a workout is already under way somewhere.
-            guard !localActive, remote == nil || remote?.state == "done" else { return }
+            guard !localActive, remote == nil || remote?.state == "done", outdoor == nil || outdoor?.state == .done else { return }
+            closeOutside()
             if runner != nil { back() }
             if runner == nil, let w = workouts.first(where: { $0.name == name }) { choose(w) }
         case let .healthSession(s):
@@ -253,8 +275,8 @@ final class AppModel: ObservableObject {
 
     /// The other device's workout finished or it went away: show it no more, and look for the pad again.
     private func remoteGone(keep: Bool = false) {
-        if !keep { remote = nil; remoteTrace = []; onLiveStatus?(nil) }
-        pad.release(false)
+        if !keep { remote = nil; remoteTrace = []; if outdoor == nil { onLiveStatus?(nil) } }
+        if outdoor == nil { pad.release(false) }  // it's of no use outside
     }
 
     /// Close the finished mirror screen.
@@ -320,19 +342,67 @@ final class AppModel: ObservableObject {
         dismissRemote()
         let r = WorkoutRunner(workout: w, pad: pad, hr: hr, link: link, cues: CuePlayer.shared, outDir: baseDir)
         r.stepOff = pauseOnStepOff ? .init() : nil
-        r.onSession = { [weak self] s in
-            self?.recordPlan(s)
-            self?.keep(s)
-            return await self?.saveSession?(s)
-        }
+        r.onSession = { [weak self] s in await self?.finished(s) }
         r.onStatus = { [weak self] s in self?.onLiveStatus?(s) }
         if !pad.connected, peerName != nil { takePad() } else { pad.release(false) }
         pad.lookNow()
         return r
     }
 
+    /// A workout run here is over: ticks off the plan, keeps it and saves it to Apple Health. Returns a note to show.
+    private func finished(_ s: HealthSession) async -> String? {
+        recordPlan(s)
+        keep(s)
+        return await saveSession?(s)
+    }
+
     func choose(_ w: Workout) {
+        chosen = w
         runner = makeRunner(w)
+    }
+
+    // MARK: - Outside
+
+    /// Opens a workout to run outside, ready to start. The treadmill plays no part: it's let go of until the run is closed.
+    func startOutside(_ w: Workout) {
+        guard canRunOutside, !localActive, outdoor == nil else { return }
+        if runner != nil { back() }
+        guard runner == nil else { return }
+        if pad.connected, pad.data.moving {
+            // Letting go of it now would leave it running with no way to stop it from here.
+            notice = "The belt is still running. Stop it first."
+            return
+        }
+        dismissRemote()
+        if !stoppingBelt { pad.release(true) }  // else once that's done
+        let o = OutdoorRunner(workout: w, device: link.deviceName, hr: hr, link: link, cues: CuePlayer.shared, outDir: baseDir)
+        o.onSession = { [weak self] s in await self?.finished(s) }
+        o.onStatus = { [weak self] s in self?.onLiveStatus?(s) }
+        outdoor = o
+        onOutside?(o)
+        Task { [weak self, weak o] in
+            if let kg = await self?.bodyMassKg?() { o?.weightKg = kg }
+        }
+    }
+
+    /// Closes a run outside that hasn't started or has finished.
+    func closeOutside() {
+        guard let o = outdoor, !o.active else { return }
+        link.send(.controller(device: link.deviceName, sessionID: nil))
+        onOutside?(nil)
+        outdoor = nil
+        onLiveStatus?(nil)
+        pad.release(false)
+        reload()
+    }
+
+    /// A run the Watch did by itself, handed over when it was back in reach. The Watch has already saved it to
+    /// Apple Health. The same one can come twice. False if it couldn't be kept, so it's to be tried again.
+    func takeFromWatch(_ s: HealthSession) -> Bool {
+        guard keep(s) else { return false }
+        recordPlan(s)
+        Task { _ = await saveSession?(s) }  // only notes that Apple Health has it
+        return true
     }
 
     var testsDir: URL { baseDir.appendingPathComponent("Fitness tests") }
@@ -588,49 +658,61 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private var recovered: HealthSession?
+    private var recovered: [HealthSession] = []
 
     /// The workout a crash cut short in the last few minutes: the belt, and the Watch's workout, may still be going.
     var cutShort: UUID?
+    /// It was a run outside, so there's no belt to stop.
+    private var cutShortOutside = false
 
     /// The app closed in the middle of a workout (a crash, a flat battery): save what was recorded.
     private func recoverRecording() {
-        let url = WorkoutRunner.journalURL(in: baseDir)
+        recover(OutdoorRunner.journalURL(in: baseDir), outside: true)
+        recover(WorkoutRunner.journalURL(in: baseDir), outside: false)  // last: if both were cut short, there's a belt to stop
+    }
+
+    private func recover(_ url: URL, outside: Bool) {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
-        if let r = SessionJournal.recover(url) {
+        if var r = SessionJournal.recover(url) {
+            r.activity.outdoor = outside
             guard (try? Fit.save(r.activity, to: baseDir, name: r.name)) != nil else { return }  // try again next time
             if r.activity.timerSeconds ?? 0 >= WorkoutRunner.minSessionSeconds {
                 let s = HealthSession(activity: r.activity, name: r.name, id: r.id)
                 guard keep(s) else { return }
-                recovered = s
+                recovered.append(s)
                 recordPlan(s)
             }
-            if let last = r.activity.samples.last, Date().timeIntervalSince(last.time) < 600 { cutShort = r.id }
+            if let last = r.activity.samples.last, Date().timeIntervalSince(last.time) < 600 { cutShort = r.id; cutShortOutside = outside }
             notice = "The app closed during \(r.name). The \(formatDuration(r.activity.timerSeconds ?? 0)) up to then is saved."
         }
         try? FileManager.default.removeItem(at: url)
     }
 
     private func handOverRecovered() async {
-        guard let s = recovered, let saveSession else { return }
-        recovered = nil
-        _ = await saveSession(s)
+        guard let saveSession else { return }
+        let all = recovered
+        recovered = []
+        for s in all { _ = await saveSession(s) }
     }
 
     /// The app is about to be closed: stop the belt and keep the recording.
     func shutdown() async {
-        if let r = runner { await r.shutdown() } else if pad.connected, pad.data.moving { try? await pad.pause() }
+        if let o = outdoor { await o.shutdown() } else if let r = runner { await r.shutdown() } else if pad.connected, pad.data.moving { try? await pad.pause() }
     }
+
+    /// `stopBeltAfterCrash` is still at it.
+    private var stoppingBelt = false
 
     /// The app was opened again after a crash mid-workout: stop the belt as soon as the pad is back, for up to
     /// two minutes, unless the other device has it or a workout is started here.
     func stopBeltAfterCrash() {
-        guard !localActive else { return }
+        guard !localActive, outdoor == nil, !cutShortOutside, !stoppingBelt else { return }
+        stoppingBelt = true
         pad.pauseOnLink = true
         pad.lookNow()
         Task {
             let limit = Date().addingTimeInterval(120)
-            while Date() < limit, !pad.held, !localActive {
+            while Date() < limit, !pad.held, !beltCheck, runner?.active != true {
                 if pad.connected {
                     if (try? await pad.pause()) != nil {
                         notice = (notice.map { $0 + " " } ?? "") + "The belt was stopped."
@@ -639,7 +721,9 @@ final class AppModel: ObservableObject {
                 }
                 try? await Task.sleep(for: .seconds(0.5))
             }
-            if !localActive { pad.pauseOnLink = false }
+            if runner?.active != true { pad.pauseOnLink = false }  // a running one sees to it itself
+            stoppingBelt = false
+            if outdoor != nil { pad.release(true) }  // a run outside was opened meanwhile
         }
     }
 
@@ -670,10 +754,22 @@ final class AppModel: ObservableObject {
         if share { sendSync() }
     }
 
+    /// A plan from the latest fitness test, not saved: for the preview, and for `createPlan`.
+    func draftPlan(weeks: Int, sessionsPerWeek: Int, start: Date) throws -> TrainingPlan {
+        guard let t = latestTest else { throw TrainingPlan.PlanError.noThreshold }
+        return try TrainingPlan(test: t, weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start, maxKmh: pad.topSpeedKmh)
+    }
+
     /// Builds a plan from the latest fitness test. Replaces any plan there was.
     func createPlan(weeks: Int, sessionsPerWeek: Int, start: Date) throws {
-        guard let t = latestTest else { throw TrainingPlan.PlanError.noThreshold }
-        savePlan(try TrainingPlan(test: t, weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start, maxKmh: pad.topSpeedKmh))
+        savePlan(try draftPlan(weeks: weeks, sessionsPerWeek: sessionsPerWeek, start: start))
+    }
+
+    /// Moves the plan so its next session is on `date`.
+    func reschedulePlan(nextTo date: Date) {
+        guard var p = plan else { return }
+        p.reschedule(nextTo: date)
+        savePlan(p)
     }
 
     func deletePlan() { savePlan(nil) }
@@ -692,7 +788,7 @@ final class AppModel: ObservableObject {
 
     /// Opens a plan session, ready to start. The retest is the fitness test itself.
     func startPlanSession(_ s: TrainingPlan.Session) {
-        guard runner == nil, !localActive else { return }
+        guard runner == nil, outdoor == nil, !localActive else { return }
         if s.kind == .retest { startFitnessTest(mode: plan?.testMode ?? latestTest?.mode ?? .submaximal) } else { choose(s.workout) }
     }
 
@@ -704,6 +800,7 @@ final class AppModel: ObservableObject {
         pad.onData = nil
         pad.onDisconnect = nil
         runner = nil
+        chosen = nil
         onLiveStatus?(nil)
         reload()
     }
