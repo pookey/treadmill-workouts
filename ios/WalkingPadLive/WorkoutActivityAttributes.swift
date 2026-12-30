@@ -1,7 +1,7 @@
 import ActivityKit
 import SwiftUI
 
-/// The Live Activity for a running pad workout (Lock Screen and Dynamic Island).
+/// The Live Activity for a running workout, on the pad or outside (Lock Screen and Dynamic Island).
 ///
 /// Compiled into both the iPhone app, which starts and updates it, and the widget extension, which draws
 /// it. It holds plain values only, so the extension doesn't need PadKit.
@@ -33,6 +33,10 @@ struct WorkoutActivityAttributes: ActivityAttributes {
         var distanceM: Int
         /// A free walk with no time goal: count up from here instead of down to `stepEnds`.
         var since: Date?
+        /// Run outside: speeds are shown as pace, and there's no belt.
+        var outdoor: Bool?
+        /// Outside, "Speed up" or "Ease off".
+        var hint: String?
 
         var running: Bool { state == "running" }
         var finished: Bool { state == "done" }

@@ -32,6 +32,19 @@ public final class PadClient: ObservableObject {
     public var capKmh: Double = 12 { didSet { updateLimit() } }
     /// It says apps can't set its speed.
     @Published public private(set) var speedLocked = false
+    /// The inclines it says it has. Nil without any.
+    @Published public private(set) var inclineRange: InclineRange?
+    private var inclineUnlocked = false
+    /// Apps can set its incline.
+    public var inclineSettable: Bool { inclineRange != nil && inclineUnlocked }
+    /// It has an incline, set from here or on the treadmill.
+    public var hasIncline: Bool { inclineSettable || data.hasIncline }
+    /// How steep the belt is, as it says, or as it was last set when it doesn't. Nil when that isn't known.
+    public var inclinePct: Double? { data.hasIncline ? data.inclinePct : inclineSettable ? inclineSet : nil }
+    private var inclineSet: Double?
+    /// The reading under way has an incline in it, and how many have come without since the last that had.
+    private var inclineInReading = false
+    private var readingsWithoutIncline = 0
     /// It counts steps, so stepping off can be noticed.
     @Published public private(set) var countsSteps = false
     @Published public private(set) var trainingState: UInt8?
@@ -81,6 +94,8 @@ public final class PadClient: ObservableObject {
         handleLimitKmh = nil
         speedLocked = false
         countsSteps = kind == .r3
+        inclineRange = nil
+        inclineUnlocked = false
         lastError = nil
         range = known ?? SpeedRange()
         updateLimit()
@@ -140,6 +155,7 @@ public final class PadClient: ObservableObject {
         lastError = nil
         handleLimitKmh = nil
         transport.read(R3.uuid(R3.speedRange))
+        transport.read(R3.uuid(R3.inclineRange))
         transport.read(R3.uuid(R3.feature))
         Task { await refreshLimits() }
     }
@@ -152,6 +168,8 @@ public final class PadClient: ObservableObject {
         if let w = suppWaiter { suppWaiter = nil; w.cont.resume(returning: nil) }
         data = TreadmillData()
         partial = nil
+        inclineSet = nil
+        inclineInReading = false
         trainingState = nil
         startSentAt = nil
         status = held ? .released : .searching
@@ -162,9 +180,14 @@ public final class PadClient: ObservableObject {
     public func received(_ v: Data, from characteristic: String) {
         switch characteristic {
         case R3.uuid(R3.treadmillData):
-            guard let td = TreadmillData.parse(v, after: partial ?? data) else { return }
+            guard var td = TreadmillData.parse(v, after: partial ?? data) else { return }
+            if TreadmillData.parse(v)?.hasIncline == true { inclineInReading = true }
             if TreadmillData.isPartial(v) { partial = td; return }
             partial = nil
+            // Some leave the incline out while the belt is flat; others only send it with every second reading.
+            readingsWithoutIncline = inclineInReading ? 0 : readingsWithoutIncline + 1
+            inclineInReading = false
+            if td.hasIncline, readingsWithoutIncline >= 3 { td.inclinePct = 0 }
             data = td
             dataTime = PadTime.now
             if td.hasSteps, !countsSteps { countsSteps = true }
@@ -179,10 +202,12 @@ public final class PadClient: ObservableObject {
                 range = r
                 updateLimit()
             }
+        case R3.uuid(R3.inclineRange):
+            inclineRange = InclineRange(v)
         case R3.uuid(R3.feature):
-            // The second half says what apps can set; its first bit is the speed.
+            // The second half says what apps can set; its first bit is the speed, the second the incline.
             let b = [UInt8](v)
-            if b.count >= 8 { speedLocked = b[4] & 0x01 == 0 }
+            if b.count >= 8 { speedLocked = b[4] & 0x01 == 0; inclineUnlocked = b[4] & 0x02 != 0 }
         case R3.supplementNotify:
             guard let f = R3.parseSuppFrame(v) else { return }
             if f.cmd == 0x72, f.flags == 0x80, let l = R3.parseProperties(f.payload)[R3.propMaxLimitSpeed], l > 0 {
@@ -208,7 +233,7 @@ public final class PadClient: ObservableObject {
     // MARK: - Control
 
     public enum PadError: LocalizedError, Equatable {
-        case notConnected, notMoving, superseded, didNotStart, startRefused, stillMoving
+        case notConnected, notMoving, superseded, noIncline, didNotStart, startRefused, stillMoving
         case noReply(UInt8)
         case refused(UInt8, UInt8)
         public var errorDescription: String? {
@@ -216,6 +241,7 @@ public final class PadClient: ObservableObject {
             case .notConnected: "it isn't connected"
             case .notMoving: "the belt isn't moving"
             case .superseded: "overtaken by a pause"
+            case .noIncline: "apps can't set its incline"
             case .didNotStart: "the belt didn't start"
             case .startRefused: "the treadmill refused. Check its safety key. If it only starts from its own button, press that, then Resume here"
             case .stillMoving: "the belt is still moving"
@@ -313,6 +339,34 @@ public final class PadClient: ObservableObject {
         if await PadTime.wait(3, { abs(self.data.speedKmh - v) < max(0.05, self.range.stepKmh / 2) || self.pauses != at }), pauses == at { return v }
         try check()
         throw PadError.noReply(R3.opSetTargetSpeed)
+    }
+
+    /// Set the incline, to the nearest the treadmill has. Returns the one set, which it may take a minute to reach.
+    @discardableResult
+    public func setIncline(_ pct: Double) async throws -> Double {
+        guard inclineSettable, let range = inclineRange else { throw PadError.noIncline }
+        let at = pauses
+        let v = range.nearest(pct)
+        func check() throws {
+            if pauses != at { throw PadError.superseded }
+            if !connected { throw PadError.notConnected }
+        }
+        try check()
+        _ = await controlPoint(R3.cmdRequestControl(), timeout: 1.5)
+        try check()
+        let was = data.inclinePct
+        if let r = await controlPoint(R3.cmdSetIncline(v), timeout: 2) {
+            if r.ok { inclineSet = v; return v }
+            try check()
+            throw PadError.refused(r.request, r.result)
+        }
+        // A dropped reply is fine if the belt is on its way.
+        if data.hasIncline, await PadTime.wait(3, { abs(self.data.inclinePct - v) < abs(was - v) - 0.05 || self.pauses != at }), pauses == at {
+            inclineSet = v
+            return v
+        }
+        try check()
+        throw PadError.noReply(R3.opSetTargetIncline)
     }
 
     /// What `setSpeed` would really set.

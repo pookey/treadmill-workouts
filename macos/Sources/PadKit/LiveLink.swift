@@ -12,7 +12,8 @@ import Foundation
 public enum LiveMessage: Codable, Equatable, Sendable {
     /// Mac to Watch: a pad workout started. `sessionID` becomes the Mac session's id, so the Watch's
     /// Health workout and the Mac's session file can be matched (and not saved twice).
-    case workoutStarted(sessionID: UUID, name: String, run: Bool)
+    /// `outdoor`: it's run outside, guided by the phone's GPS. Nil from older versions.
+    case workoutStarted(sessionID: UUID, name: String, run: Bool, outdoor: Bool? = nil)
     /// Mac to Watch: pad readings since the workout started, about once a second.
     case pad(PadSample)
     /// Mac to Watch: the pad workout finished; the Watch ends its workout too.
@@ -70,7 +71,7 @@ public enum LiveMessage: Codable, Equatable, Sendable {
     public static func decode(_ data: Data) throws -> LiveMessage { try LiveLink.decoder.decode(LiveMessage.self, from: data) }
 }
 
-public enum LiveCommand: String, Codable, Sendable { case pause, resume, skip, stopTest, end, faster, slower, repeatStep, coolDown }
+public enum LiveCommand: String, Codable, Sendable { case pause, resume, skip, stopTest, end, faster, slower, repeatStep, coolDown, steeper, flatter }
 
 /// A running workout, as the controller shows it, for the other app's mirror screen.
 public struct LiveStatus: Codable, Equatable, Sendable {
@@ -97,13 +98,34 @@ public struct LiveStatus: Codable, Equatable, Sendable {
     public var warning: String?
     /// False when the treadmill doesn't count steps, so there are none to show. Missing from older versions.
     public var countsSteps: Bool?
+    /// How steep the belt is, in percent. Nil without an incline, when it isn't known, and from older versions.
+    public var inclinePct: Double?
+    /// The incline it's being asked for. Nil while it's left as it was set on the treadmill.
+    public var targetInclinePct: Double?
+    /// The + and − for the incline work.
+    public var canIncline: Bool?
+    /// Metres climbed.
+    public var ascentM: Double?
+    /// Run outside: no belt. Speeds are shown as pace, and the target is something to aim for.
+    public var outdoor: Bool?
+    /// Outside, whether to speed up or ease off. Nil when there's nothing to say (see `PaceGuide`).
+    public var paceHint: PaceHint?
 
     /// What the belt should be doing now.
-    public var target: Double? { targetKmh ?? workout.target(at: clock) }
+    public var target: Double? {
+        // A free run outside has none: the workout's own is only where the treadmill would start.
+        if outdoor == true, workout.free != nil { return targetKmh }
+        return targetKmh ?? workout.target(at: clock)
+    }
 
     public init(sessionID: UUID, device: String, workout: Workout, isTest: Bool, state: String, message: String,
                 clock: Double, speedKmh: Double, distanceM: Int, steps: Int, kcal: Int, cadence: Int, heartRate: Int?,
-                targetKmh: Double? = nil, speedScale: Double? = nil, warning: String? = nil, countsSteps: Bool? = nil) {
+                targetKmh: Double? = nil, speedScale: Double? = nil, warning: String? = nil, countsSteps: Bool? = nil,
+                inclinePct: Double? = nil, targetInclinePct: Double? = nil, canIncline: Bool? = nil, ascentM: Double? = nil,
+                outdoor: Bool? = nil, paceHint: PaceHint? = nil) {
+        self.outdoor = outdoor; self.paceHint = paceHint
+        self.inclinePct = inclinePct; self.targetInclinePct = targetInclinePct
+        self.canIncline = canIncline; self.ascentM = ascentM
         self.countsSteps = countsSteps
         self.targetKmh = targetKmh; self.speedScale = speedScale; self.warning = warning
         self.sessionID = sessionID; self.device = device; self.workout = workout; self.isTest = isTest

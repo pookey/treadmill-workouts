@@ -1,11 +1,11 @@
 import Foundation
 import HealthKit
 
-/// The iPhone's own workout session (iOS 26), for a pad workout run here without the Watch.
+/// The iPhone's own workout session (iOS 26), for a workout run here, on the pad or outside, without the Watch.
 ///
 /// It tells iOS a workout is going on, so the app is opened again if it crashes with the belt running (see
 /// `AppDelegate`). It records nothing: there's no workout builder or data source, and `HealthImporter`
-/// saves the pad's own data as always, so nothing is counted twice. With the Watch in the workout, its
+/// saves the workout's own data as always, so nothing is counted twice. With the Watch in the workout, its
 /// session does this job, so this one is ended.
 @MainActor
 final class PhoneWorkoutSession: NSObject {
@@ -14,11 +14,11 @@ final class PhoneWorkoutSession: NSObject {
     private let store = HKHealthStore()
     private var session: HKWorkoutSession?
 
-    func start(run: Bool) {
+    func start(run: Bool, outdoor: Bool = false) {
         guard #available(iOS 26.0, *), session == nil, HKHealthStore.isHealthDataAvailable() else { return }
         let config = HKWorkoutConfiguration()
         config.activityType = run ? .running : .walking
-        config.locationType = .indoor
+        config.locationType = outdoor ? .outdoor : .indoor
         do {
             let s = try HKWorkoutSession(healthStore: store, configuration: config)
             s.delegate = self

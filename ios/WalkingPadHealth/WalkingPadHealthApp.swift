@@ -61,9 +61,22 @@ struct WalkingPadHealthApp: App {
         // Its Pause button, on the workout wherever it runs.
         PauseBeltIntent.pause = { [weak model] in
             guard let model else { return }
-            if let r = model.runner, r.active { await r.perform(.pause) } else if model.remote != nil { model.sendCommand(.pause) }
+            if let o = model.outdoor { o.pause() } else if let r = model.runner, r.active { await r.perform(.pause) } else if model.remote != nil { model.sendCommand(.pause) }
         }
         model.onLibrary = { LiveRelay.shared.publishLibrary($0) }
+        // Running outside: this iPhone's GPS, and your weight for the calories.
+        LocationSource.shared.demoHeartRate = { [weak model] in model?.hr.watchReading($0) }
+        LocationSource.shared.onGiveUp = { [weak model] in
+            model?.closeOutside()
+            model?.notice = "The run outside was closed, as it wasn't started."
+        }
+        model.onOutside = { LocationSource.shared.follow($0) }
+        model.bodyMassKg = { [weak importer] in
+            guard !LocationSource.isDemo else { return nil }
+            while LocationSource.shared.asking { try? await Task.sleep(for: .seconds(0.5)) }  // one permission at a time
+            return await importer?.bodyMassKg()
+        }
+        LiveRelay.shared.emptyInbox()
         // Create the controller now so it ends any Live Activity left over from a killed run.
         _ = LiveActivityController.shared
         _importer = StateObject(wrappedValue: importer)
@@ -109,6 +122,8 @@ struct RootView: View {
                     .tabItem { Label("Workouts", systemImage: "figure.walk") }
                 NavigationStack { HistoryView(model: model, history: model.history).navigationTitle("History") }
                     .tabItem { Label("History", systemImage: "chart.bar.fill") }
+                NavigationStack { BodyTab(model: model).navigationTitle("Body") }
+                    .tabItem { Label("Body", systemImage: "figure.arms.open") }
                 NavigationStack {
                     SettingsView(model: model) { HealthSection(importer: importer) }.navigationTitle("Settings")
                 }

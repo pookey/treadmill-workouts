@@ -9,12 +9,15 @@ public struct Step: Equatable, Hashable, Codable, Sendable {
     public var speedFrom: Double
     public var speedTo: Double?
     public var label: String
+    /// How steep, in percent. Nil is flat, and what files and messages from older versions have.
+    public var incline: Double?
 
-    public init(_ duration: Int, _ speedFrom: Double, _ speedTo: Double? = nil, _ label: String = "") {
+    public init(_ duration: Int, _ speedFrom: Double, _ speedTo: Double? = nil, _ label: String = "", incline: Double? = nil) {
         self.duration = duration
         self.speedFrom = speedFrom
         self.speedTo = speedTo
         self.label = label
+        self.incline = incline == 0 ? nil : incline
     }
 
     public var isRamp: Bool { speedTo != nil && speedTo != speedFrom }
@@ -28,8 +31,14 @@ public struct Step: Equatable, Hashable, Codable, Sendable {
 
     public var summary: String {
         let sp = isRamp ? String(format: "%.1f–%.1f", speedFrom, speedEnd) : String(format: "%.1f", speedFrom)
-        return "\(formatDuration(Double(duration))) @ \(sp) km/h" + (label.isEmpty ? "" : " \(label)")
+        return "\(formatDuration(Double(duration))) @ \(sp) km/h" + (incline.map { ", \(formatIncline($0))" } ?? "") + (label.isEmpty ? "" : " \(label)")
     }
+}
+
+/// 5 → "5%", 2.5 → "2.5%".
+public func formatIncline(_ pct: Double) -> String {
+    let r = (pct * 10).rounded() / 10
+    return (r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)) + "%"
 }
 
 public func formatDuration(_ s: Double) -> String {
@@ -81,6 +90,15 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
     }
     public var peakKmh: Double { steps.map { max($0.speedFrom, $0.speedEnd) }.max() ?? 0 }
 
+    public var hasIncline: Bool { steps.contains { $0.incline != nil } }
+    /// The same without its hills, as a treadmill with no incline runs it.
+    public var level: Workout {
+        guard hasIncline else { return self }
+        var w = self
+        for i in w.steps.indices { w.steps[i].incline = nil }
+        return w
+    }
+
     /// (step index, seconds into that step). Past the end: (steps.count, 0).
     public func locate(_ t: Double) -> (Int, Double) {
         var rest = t
@@ -109,7 +127,7 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
     public func clamped(min lo: Double, max hi: Double) -> Workout {
         func c(_ v: Double) -> Double { (Swift.min(Swift.max(v, lo), hi) * 10).rounded() / 10 }
         return Workout(name: name,
-                       steps: steps.map { Step($0.duration, c($0.speedFrom), $0.speedTo.map(c), $0.label) },
+                       steps: steps.map { Step($0.duration, c($0.speedFrom), $0.speedTo.map(c), $0.label, incline: $0.incline) },
                        thresholdKmh: thresholdKmh, heartRateZone: heartRateZone, free: free)
     }
 
@@ -126,12 +144,13 @@ public struct Workout: Equatable, Identifiable, Codable, Sendable {
         return heartRateZone != nil ? "Z\(z)" : Self.speedBands[min(max(z, 1), 6) - 1]
     }
 
-    /// Zone 1–6 for a speed in step `step`. Heart-rate mode workouts go by the step, not the speed.
+    /// Zone 1–6 for a speed in step `step`: uphill, by the speed on the flat that's as hard. Heart-rate mode workouts go by the step, not the speed.
     public func zone(_ kmh: Double, step: Int) -> Int {
         if let z = heartRateZone {
             return steps.indices.contains(step) && steps[step].label == HeartRateWorkout.stepLabel ? z : 1
         }
-        return zone(kmh)
+        let up = steps.indices.contains(step) ? steps[step].incline ?? 0 : 0
+        return zone(FitnessTest.flatKmh(kmh, inclinePct: up))
     }
 
     /// Zone 1–6 at workout time `t` (for a heart-rate mode workout, whatever speed heart rate has set).
@@ -181,8 +200,9 @@ public func parseDuration(_ tok: String) throws -> Int {
     return total
 }
 
-/// One step per line: `<duration> <speed or a-b> [label]`; `Nx` repeats the indented lines below; `#` comments; `name: …`.
+/// One step per line: `<duration> <speed or a-b> [@incline] [label]`; `Nx` repeats the indented lines below; `#` comments; `name: …`.
 /// A speed is in km/h, or a percentage of your threshold speed: `4m 105% Hard`, `5m 50-70% Warm up`.
+/// An incline is in percent, after an @: `4m 5.0 @6% Hill`.
 public func parseWorkoutText(_ text: String, defaultName: String = "Workout", thresholdKmh: Double = defaultThresholdKmh) throws -> Workout {
     var name = defaultName
     var relative = false
@@ -235,7 +255,17 @@ public func parseWorkoutText(_ text: String, defaultName: String = "Workout", th
             do { dur = try parseDuration(parts[0]) } catch { throw WorkoutError.parse("line \(n): bad duration '\(parts[0])'") }
             guard dur > 0 else { throw WorkoutError.parse("line \(n): duration must be positive") }
             guard let (a, b) = speeds(parts[1]) else { throw WorkoutError.parse("line \(n): bad speed '\(parts[1])'") }
-            out.append(Step(dur, a, b, parts.count > 2 ? parts[2] : ""))
+            var label = parts.count > 2 ? parts[2] : "", incline: Double?
+            if label.hasPrefix("@"), let c = label.dropFirst().first, c.isNumber || "+-.".contains(c) {
+                let tok = label.prefix { $0 != " " }
+                let num = tok.dropFirst()
+                guard let v = Double(num.hasSuffix("%") ? num.dropLast() : num), abs(v) <= 40 else {
+                    throw WorkoutError.parse("line \(n): bad incline '\(tok)'")
+                }
+                incline = v
+                label = label.dropFirst(tok.count).trimmingCharacters(in: .whitespaces)
+            }
+            out.append(Step(dur, a, b, label, incline: incline))
             i += 1
         }
         return (out, i)
@@ -270,19 +300,21 @@ private final class ZwoDelegate: NSObject, XMLParserDelegate {
             return def
         }
         func sp(_ f: Double?) -> Double { ((f ?? 0) * threshold * 100).rounded() / 100 }
+        // Not from Zwift, but other apps write it for treadmills, as a fraction (0.05) or in percent (5).
+        let up = v("Incline").map { abs($0) <= 0.4 ? $0 * 100 : $0 }.map { min(max(($0 * 10).rounded() / 10, -40), 40) }
         switch el {
         case "Warmup", "Cooldown", "Ramp":
-            steps.append(Step(Int(v("Duration") ?? 0), sp(v("PowerLow")), sp(v("PowerHigh")), el))
+            steps.append(Step(Int(v("Duration") ?? 0), sp(v("PowerLow")), sp(v("PowerHigh")), el, incline: up))
         case "SteadyState":
-            steps.append(Step(Int(v("Duration") ?? 0), sp(v("Power"))))
+            steps.append(Step(Int(v("Duration") ?? 0), sp(v("Power")), incline: up))
         case "IntervalsT":
-            let on = Step(Int(v("OnDuration") ?? 0), sp(v("OnPower")), nil, "On")
-            let off = Step(Int(v("OffDuration") ?? 0), sp(v("OffPower")), nil, "Off")
+            let on = Step(Int(v("OnDuration") ?? 0), sp(v("OnPower")), nil, "On", incline: up)
+            let off = Step(Int(v("OffDuration") ?? 0), sp(v("OffPower")), nil, "Off", incline: up)
             for _ in 0..<Int(v("Repeat", 1) ?? 1) { steps += [on, off] }
         case "FreeRide":
-            steps.append(Step(Int(v("Duration") ?? 0), sp(v("Power", 0.6)), nil, "Free"))
+            steps.append(Step(Int(v("Duration") ?? 0), sp(v("Power", 0.6)), nil, "Free", incline: up))
         case "MaxEffort":
-            steps.append(Step(Int(v("Duration") ?? 0), sp(2.0), nil, "Max"))
+            steps.append(Step(Int(v("Duration") ?? 0), sp(2.0), nil, "Max", incline: up))
         default: break
         }
     }

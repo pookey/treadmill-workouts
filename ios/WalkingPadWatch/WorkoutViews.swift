@@ -4,10 +4,15 @@ import SwiftUI
 // A workout under way, laid out like Apple's Workout app: the metrics in large type, the buttons one swipe
 // to the left of them, and the speed one swipe to the right (where Apple has the music).
 
-/// A pad workout running on the iPhone or Mac.
+/// A workout by its status: on the pad or outside, run by the iPhone or Mac, or outside by this Watch.
 struct PadWorkoutView: View {
-    @ObservedObject var workout: WorkoutManager
     let status: LiveStatus
+    let heartRate: Int?
+    /// What became of the last button press, when it goes to another device.
+    var commandState: WorkoutManager.CommandState?
+    /// The End & Save question has opened (true) or closed.
+    var hold: (Bool) -> Void = { _ in }
+    let command: (LiveCommand) -> Void
     @State private var page = WorkoutPage.metrics
     @State private var confirmEnd = false
 
@@ -15,8 +20,20 @@ struct PadWorkoutView: View {
     private var steps: [Step] { status.workout.steps }
     private var step: Step? { located.index < steps.count ? steps[located.index] : nil }
     private var next: Step? { located.index + 1 < steps.count ? steps[located.index + 1] : nil }
+    private var outdoor: Bool { status.outdoor == true }
+    /// Outside on a free run there's nothing to aim for.
+    private var target: Double? { outdoor && free ? nil : status.target }
     private var zoneColour: Color {
-        status.target.map { WatchZones.colour(status.workout.zone(at: status.clock, kmh: $0)) } ?? .gray
+        target.map { WatchZones.colour(status.workout.zone(at: status.clock, kmh: $0)) } ?? (outdoor ? .green : .gray)
+    }
+    /// Well off the target pace.
+    private var hint: (text: String, symbol: String, colour: Color)? {
+        guard outdoor, status.state == "running" else { return nil }
+        switch status.paceHint {
+        case .faster?: return ("Speed up", "arrow.up", .cyan)
+        case .slower?: return ("Ease off", "arrow.down", .orange)
+        default: return nil
+        }
     }
     private var free: Bool { status.workout.free != nil }
     private var paused: Bool { status.state == "paused" }
@@ -29,9 +46,10 @@ struct PadWorkoutView: View {
         }
         .workoutPages($page, running: status.state == "running")
         .confirmationDialog("End and save the workout?", isPresented: $confirmEnd) {
-            Button("End & Save", role: .destructive) { workout.end() }
+            Button("End & Save", role: .destructive) { command(.end) }
         }
-        .overlay(alignment: .bottom) { CommandBanner(state: workout.commandState) }
+        .onChange(of: confirmEnd) { _, asking in hold(asking) }
+        .overlay(alignment: .bottom) { CommandBanner(state: commandState, outdoor: outdoor) }
     }
 
     // MARK: Metrics
@@ -47,21 +65,45 @@ struct PadWorkoutView: View {
                 .foregroundStyle(stateLine.colour).lineLimit(1).minimumScaleFactor(0.7)
                 .frame(height: unit * 0.65)
             MetricLine(value: time, size: unit * 1.25, colour: paused ? .orange : .yellow)
-            HStack(alignment: .firstTextBaseline, spacing: unit * 0.2) {
-                MetricLine(value: String(format: "%.1f", status.speedKmh), unit: "KM/H", size: unit)
-                if status.state == "running" || status.state == "starting", let t = status.target, abs(t - status.speedKmh) >= 0.15 {
-                    Text("→ " + String(format: "%.1f", t)).font(.system(size: unit * 0.55, weight: .semibold, design: .rounded))
-                        .foregroundStyle(zoneColour).lineLimit(1)
-                        .accessibilityLabel(String(format: "going to %.1f", t))
+            if outdoor {
+                pace(unit)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: unit * 0.2) {
+                    MetricLine(value: String(format: "%.1f", status.speedKmh), unit: "KM/H", size: unit)
+                    if status.state == "running" || status.state == "starting", let t = status.target, abs(t - status.speedKmh) >= 0.15 {
+                        Text("→ " + String(format: "%.1f", t)).font(.system(size: unit * 0.55, weight: .semibold, design: .rounded))
+                            .foregroundStyle(zoneColour).lineLimit(1)
+                            .accessibilityLabel(String(format: "going to %.1f", t))
+                    } else if let up = status.inclinePct, abs(up) >= 0.1 {
+                        Text(formatIncline(up)).font(.system(size: unit * 0.55, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary).lineLimit(1)
+                            .accessibilityLabel("Incline \(formatIncline(up))")
+                    }
                 }
             }
-            MetricLine(value: (workout.heartRate ?? status.heartRate).map(String.init) ?? "--", symbol: "heart.fill", size: unit)
+            MetricLine(value: heartRate.map(String.init) ?? "--", symbol: "heart.fill", size: unit)
             if let w = warning {
                 // In full, in place of the distance: it's something to act on.
                 Text(w).font(.system(size: 15, weight: .semibold)).foregroundStyle(.yellow)
                     .minimumScaleFactor(0.6).frame(height: unit * 2.4, alignment: .topLeading)
             } else {
                 MetricLine(value: String(format: "%.2f", Double(status.distanceM) / 1000), unit: "KM", size: unit)
+            }
+        }
+    }
+
+    /// Your pace, then the one to aim for, in colour with an arrow when you're well off it.
+    private func pace(_ unit: CGFloat) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: unit * 0.15) {
+            MetricLine(value: Pace.text(status.speedKmh), unit: "/KM", size: unit).layoutPriority(1)
+            if let t = target {
+                HStack(spacing: unit * 0.05) {
+                    Image(systemName: hint?.symbol ?? "arrow.right").font(.system(size: unit * 0.4, weight: .bold))
+                    Text(Pace.text(t)).font(.system(size: unit * 0.55, weight: .semibold, design: .rounded).monospacedDigit())
+                }
+                .foregroundStyle(hint?.colour ?? zoneColour).lineLimit(1).minimumScaleFactor(0.6)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(hint.map { $0.text + ", " } ?? "")aim for \(Pace.text(t)) per kilometre")
             }
         }
     }
@@ -78,18 +120,20 @@ struct PadWorkoutView: View {
     private var stateLine: (text: String, colour: Color) {
         switch status.state {
         case "paused": return ("Paused", .orange)
-        case "starting": return ("Belt starting…", .green)
-        case "finishing": return ("Stopping the belt…", .orange)
+        case "starting": return (outdoor ? "Get ready…" : "Belt starting…", .green)
+        case "finishing": return (outdoor ? "Saving…" : "Stopping the belt…", .orange)
+        case "done" where outdoor: return ("Saving…", .orange)
         default: break
         }
+        if let hint { return (hint.text, hint.colour) }
         switch status.workout.free {
         case .seconds?: return ("Time left", zoneColour)
         case let .metres(m)?: return (String(format: "Goal %.2f km", Double(m) / 1000), zoneColour)
-        case .some: return ("Free walk", zoneColour)
+        case .some: return (outdoor ? "Free run" : "Free walk", zoneColour)
         case nil: break
         }
         guard let step else { return ("Finished", .green) }
-        let name = step.label.isEmpty ? status.workout.zoneName(at: status.clock, kmh: status.target) : step.label
+        let name = step.label.isEmpty ? status.workout.zoneName(at: status.clock, kmh: target) : step.label
         return ("\(located.index + 1)/\(steps.count) \(name)", zoneColour)
     }
 
@@ -99,47 +143,75 @@ struct PadWorkoutView: View {
         ControlGrid {
             ControlButton("End", "xmark", .red) { confirmEnd = true }
             if paused || status.state == "error" {
-                ControlButton("Resume", "arrow.clockwise", .yellow) { workout.command(.resume) }
+                ControlButton("Resume", "arrow.clockwise", .yellow) { command(.resume) }
             } else {
-                ControlButton("Pause", "pause.fill", .yellow) { workout.command(.pause) }
+                ControlButton("Pause", "pause.fill", .yellow) { command(.pause) }
             }
             if !status.isTest, status.workout.canCoolDown(at: status.clock) {
-                ControlButton("Cool Down", "wind", .cyan) { workout.command(.coolDown) }
+                ControlButton("Cool Down", "wind", .cyan) { command(.coolDown) }
             }
             if status.isTest {
-                ControlButton("Stop Test", "flag.checkered", .green) { workout.command(.stopTest) }
+                ControlButton("Stop Test", "flag.checkered", .green) { command(.stopTest) }
             } else if !free {
-                ControlButton("Skip Step", "forward.end.fill", .green) { workout.command(.skip) }
+                ControlButton("Skip Step", "forward.end.fill", .green) { command(.skip) }
             }
         }
-        .disabled(status.state == "finishing")
+        .disabled(status.state == "finishing" || status.state == "done")
     }
 
     // MARK: Speed
+
+    private var adjustable: Bool { !status.isTest && !(outdoor && target == nil) }
+
+    /// How fast a step is, and how steep, for the line about the next one.
+    private func speeds(_ s: Step) -> String {
+        if outdoor {
+            let by = status.speedScale ?? 1
+            return Pace.text(s.speedFrom * by) + (s.isRamp ? "–" + Pace.text(s.speedEnd * by) : "") + " /km · "
+        }
+        return String(format: s.isRamp ? "%.1f–%.1f km/h · " : "%.1f km/h · ", s.speedFrom, s.speedEnd)
+            + (s.incline.map { formatIncline($0) + " · " } ?? "")
+    }
 
     private var speed: some View {
         ScrollView {
             VStack(spacing: 8) {
                 HStack {
-                    if !status.isTest { SpeedButton(symbol: "minus", label: "Slower") { workout.command(.slower) } }
+                    if adjustable { SpeedButton(symbol: outdoor ? "tortoise.fill" : "minus", label: "Slower") { command(.slower) } }
                     VStack(spacing: 0) {
-                        Text(status.target.map { String(format: "%.1f", $0) } ?? "--")
+                        Text(outdoor ? Pace.text(target ?? status.speedKmh) : target.map { String(format: "%.1f", $0) } ?? "--")
                             .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
                             .foregroundStyle(zoneColour).lineLimit(1).minimumScaleFactor(0.6)
-                        Text("KM/H").font(.system(.caption2, design: .rounded).bold()).foregroundStyle(.secondary)
+                        Text(outdoor ? "/KM" : "KM/H").font(.system(.caption2, design: .rounded).bold()).foregroundStyle(.secondary)
+                        if outdoor { Text(String(format: "%.1f km/h", target ?? status.speedKmh)).font(.caption2).monospacedDigit() }
                     }
                     .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine).accessibilityLabel("Target speed")
-                    if !status.isTest { SpeedButton(symbol: "plus", label: "Faster") { workout.command(.faster) } }
+                    .accessibilityElement(children: .combine).accessibilityLabel(outdoor ? (target == nil ? "Pace" : "Target pace") : "Target speed")
+                    if adjustable { SpeedButton(symbol: outdoor ? "hare.fill" : "plus", label: "Faster") { command(.faster) } }
                 }
                 .disabled(status.state == "finishing" || status.state == "error")
+                if outdoor, let s = status.speedScale { Text("Set to \(Int((s * 100).rounded()))%").monospacedDigit() }
+                if status.canIncline == true, !outdoor {
+                    HStack {
+                        SpeedButton(symbol: "arrow.down.right", label: "Less incline") { command(.flatter) }
+                        VStack(spacing: 0) {
+                            Text((status.targetInclinePct ?? status.inclinePct).map(formatIncline) ?? "--")
+                                .font(.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.6)
+                            Text("INCLINE").font(.system(.caption2, design: .rounded).bold())
+                        }
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .combine)
+                        SpeedButton(symbol: "arrow.up.right", label: "More incline") { command(.steeper) }
+                    }
+                    .disabled(status.state == "finishing" || status.state == "error")
+                }
                 if !free {
                     MiniProfile(workout: status.workout, clock: status.clock)
                         .frame(height: 30).clipShape(RoundedRectangle(cornerRadius: 4))
                     if let next {
                         Text(next.label.isEmpty ? "Next step" : "Next: \(next.label)").foregroundStyle(.primary).lineLimit(1)
-                        Text(String(format: next.isRamp ? "%.1f–%.1f km/h · " : "%.1f km/h · ", next.speedFrom, next.speedEnd)
-                             + formatDuration(Double(next.duration))).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                        Text(speeds(next) + formatDuration(Double(next.duration))).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                     } else {
                         Text("Last step").foregroundStyle(.primary)
                     }
@@ -153,7 +225,7 @@ struct PadWorkoutView: View {
     }
 }
 
-/// A walk or run recorded by the Watch alone.
+/// A walk or run recorded by the Watch, without a workout to follow.
 struct RecordView: View {
     @ObservedObject var workout: WorkoutManager
     @State private var page = WorkoutPage.metrics
@@ -335,6 +407,7 @@ private struct SpeedButton: View {
 /// What became of the last button press: a pause that didn't arrive must not look like one that did.
 struct CommandBanner: View {
     let state: WorkoutManager.CommandState?
+    var outdoor = false
 
     var body: some View {
         if let state {
@@ -349,7 +422,7 @@ struct CommandBanner: View {
         switch s {
         case .sending: "Sending…"
         case .sent: "Sent"
-        case .failed: "Not reached. Use the pad's remote"
+        case .failed: outdoor ? "Not reached. Use your iPhone" : "Not reached. Use the pad's remote"
         }
     }
 }

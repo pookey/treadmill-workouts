@@ -30,12 +30,17 @@ targets:
         CFBundleDisplayName: Walking Pad
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        NSHealthShareUsageDescription: Walking Pad checks which sessions are already in Apple Health.
-        NSHealthUpdateUsageDescription: Walking Pad saves your walking pad sessions to Apple Health as workouts, with distance, calories and heart rate.
+        NSHealthShareUsageDescription: Walking Pad checks which sessions are already in Apple Health, and reads your weight to work out the calories of a run outside. For body tracking, if you ask it to, it reads your weight, height, sex and age.
+        NSHealthUpdateUsageDescription: Walking Pad saves your walking pad sessions and runs outside to Apple Health as workouts, with distance, calories and heart rate, and the route outside. If you turn it on, it also saves your waist and estimated body fat from body tracking.
+        NSLocationWhenInUseUsageDescription: Walking Pad uses your location during a run outside to measure your pace and distance and record the route, also while the screen is locked. The route stays on this iPhone and in Apple Health.
+        NSLocationTemporaryUsageDescriptionDictionary:
+          OutdoorRun: Your pace and distance on a run outside can only be measured with your precise location.
         NSLocalNetworkUsageDescription: Walking Pad links up with the Mac app on your network, so either can run a workout and the other shows it, with your Apple Watch heart rate.
         NSBluetoothAlwaysUsageDescription: Walking Pad connects to your walking pad or treadmill to set its speed, and to your heart-rate strap.
+        NSCameraUsageDescription: Walking Pad measures your body from photos you take in a check-in. The photos are measured and kept on this iPhone only.
         # audio: workout cues while the screen is locked. workout-processing: a workout without the Watch.
-        UIBackgroundModes: [bluetooth-central, audio, workout-processing]
+        # location: a run outside with the iPhone in a pocket.
+        UIBackgroundModes: [bluetooth-central, audio, workout-processing, location]
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         NSBonjourServices: [_walkingpad2._tcp, _walkingpadpair._tcp]
@@ -68,6 +73,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
 
   # Apple Watch app: records the pad workout as a real Watch workout (Activity rings) and sends heart rate to the Mac.
+  # Also runs a workout outside by itself.
   WalkingPadWatch:
     type: application
     platform: watchOS
@@ -86,10 +92,14 @@ targets:
         WKApplication: true
         WKCompanionAppBundleIdentifier: io.github.pookey.walkingpad.health
         WKBackgroundModes: [workout-processing]
+        # On watchOS too, these two belong under the UI key: location for the route with the wrist down
+        # (allowsBackgroundLocationUpdates crashes without it), audio for the spoken cues and taps.
+        UIBackgroundModes: [location, audio]
+        NSLocationWhenInUseUsageDescription: Walking Pad records your route and pace when you run a workout outside.
         # Tapping the iPhone's Live Activity in the Smart Stack opens this app (watchOS 11.1).
         WKSupportsLiveActivityLaunchAttributeTypes: [WorkoutActivityAttributes]
-        NSHealthShareUsageDescription: Walking Pad reads your heart rate and calories during pad workouts.
-        NSHealthUpdateUsageDescription: Walking Pad saves your walking pad workouts to Apple Health.
+        NSHealthShareUsageDescription: Walking Pad reads your heart rate, calories, distance and steps during workouts.
+        NSHealthUpdateUsageDescription: Walking Pad saves your workouts to Apple Health, with the route when you run outside.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.pookey.walkingpad.health.watchkitapp

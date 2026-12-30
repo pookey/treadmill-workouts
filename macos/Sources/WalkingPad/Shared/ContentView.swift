@@ -21,9 +21,17 @@ struct ContentView: View {
 struct WorkoutScreen: View {
     @ObservedObject var model: AppModel
 
-    static func showing(_ m: AppModel) -> Bool { m.runner != nil || m.remote != nil }
+    static func showing(_ m: AppModel) -> Bool { m.runner != nil || m.outdoor != nil || m.remote != nil }
 
     var body: some View {
+        #if os(iOS)
+        if let o = model.outdoor { OutdoorRunView(model: model, runner: o, hr: model.hr) } else { onTreadmill }
+        #else
+        onTreadmill
+        #endif
+    }
+
+    @ViewBuilder private var onTreadmill: some View {
         if let r = model.runner {
             RunView(model: model, runner: r, pad: model.pad, hr: model.hr)
         } else if let s = model.remote {

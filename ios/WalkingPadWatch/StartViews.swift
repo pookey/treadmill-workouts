@@ -7,16 +7,12 @@ struct StartView: View {
 
     var body: some View {
         List {
-            if !workout.phoneReachable {
-                Label("Open Walking Pad on your iPhone", systemImage: "iphone.slash")
-                    .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
-            }
             if !workout.message.isEmpty {
                 Text(workout.message).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
             }
             Section {
                 ForEach(workout.library) { w in
-                    Button { workout.choose(w) } label: {
+                    NavigationLink(value: w.id) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(w.name).font(.headline).lineLimit(2)
                             Text(formatDuration(Double(w.duration)))
@@ -25,7 +21,6 @@ struct StartView: View {
                         }
                         .padding(.vertical, 6)
                     }
-                    .disabled(!workout.phoneReachable)
                 }
             } footer: {
                 if workout.library.isEmpty { Text("Your workouts appear here once the iPhone app has been opened.") }
@@ -34,14 +29,20 @@ struct StartView: View {
                 Button { Task { await workout.start(run: false) } } label: { Label("Walk", systemImage: "figure.walk") }
                 Button { Task { await workout.start(run: true) } } label: { Label("Run", systemImage: "figure.run") }
             }
-            Section { HapticsToggle() }
+            Section {
+                HapticsToggle()
+                VoiceToggle()
+            }
         }
         .navigationTitle("Walking Pad")
+        .navigationDestination(for: String.self) { id in
+            if let w = workout.library.first(where: { $0.id == id }) { WorkoutPageView(workout: workout, chosen: w) }
+        }
         .task { await workout.requestAuthorization() }
     }
 }
 
-/// A pad workout open on the iPhone or Mac, waiting for Start.
+/// A workout open on the iPhone or Mac, waiting for Start.
 struct ReadyView: View {
     @ObservedObject var workout: WorkoutManager
     let status: LiveStatus
@@ -49,27 +50,22 @@ struct ReadyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Text(status.workout.name).font(.headline).lineLimit(2)
-                if status.workout.free == nil {
-                    Text(formatDuration(Double(status.workout.duration)))
-                        .font(.system(.title3, design: .rounded).monospacedDigit()).foregroundStyle(.yellow)
-                    MiniProfile(workout: status.workout).frame(height: 28).clipShape(RoundedRectangle(cornerRadius: 4))
-                }
+                WorkoutHeading(workout: status.workout)
                 if let w = status.warning { Text(w).font(.footnote).foregroundStyle(.yellow) }
                 Button { workout.command(.resume) } label: {
                     Label("Start", systemImage: "play.fill").font(.title3.bold())
                 }
                 .buttonStyle(.borderedProminent).tint(.green).foregroundStyle(.black)
-                Text("The belt counts down 3-2-1.").font(.footnote).foregroundStyle(.secondary)
+                Text(status.outdoor == true ? "Counts down 3-2-1." : "The belt counts down 3-2-1.").font(.footnote).foregroundStyle(.secondary)
             }
             .scenePadding(.horizontal)
         }
         .navigationTitle("Ready")
-        .overlay(alignment: .bottom) { CommandBanner(state: workout.commandState) }
+        .overlay(alignment: .bottom) { CommandBanner(state: workout.commandState, outdoor: status.outdoor == true) }
     }
 }
 
-/// Taps on the wrist before and at each step change of a pad workout.
+/// Taps on the wrist before and at each step change, and outside to speed up or ease off.
 struct HapticsToggle: View {
     @AppStorage(WorkoutManager.hapticsKey) private var haptics = true
 

@@ -16,6 +16,9 @@ import WatchKit
 /// and calories, and the best heart rate: a strap on the iPhone or Mac, else this Watch's, which may be
 /// a strap paired to the Watch). Ours is then discarded and stops collecting energy so nothing counts
 /// twice. On its own (Walk/Run without the pad) it's a normal Watch workout and is saved.
+///
+/// A run outside led by the iPhone works the same way. One the Watch leads itself is `OutdoorWorkout`; while
+/// that's on, this stays out of the way.
 @MainActor
 final class WorkoutManager: NSObject, ObservableObject {
     static let shared = WorkoutManager()
@@ -72,6 +75,7 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     private override init() {
         super.init()
+        if let d = try? Data(contentsOf: Self.libraryFile), case let .library(ws)? = try? LiveMessage.decode(d) { library = ws }
         if WCSession.isSupported() {
             WCSession.default.delegate = self
             WCSession.default.activate()
@@ -86,6 +90,9 @@ final class WorkoutManager: NSObject, ObservableObject {
 
     /// A pad workout is open on the iPhone or Mac, so the buttons act on it (and the belt).
     var padLinked: Bool { status.map { $0.state != "done" && $0.sessionID != endedID } ?? false }
+
+    /// There's a workout session here, or about to be.
+    var busy: Bool { session != nil || starting }
 
     /// Time recorded so far, without the pauses.
     func elapsed(at date: Date) -> Double { builder?.elapsedTime(at: date) ?? 0 }
@@ -131,8 +138,18 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var commandID = 0
 
     private func takeContext(_ ctx: [String: Any]) {
-        if let d = ctx["library"] as? Data, case let .library(ws)? = try? LiveMessage.decode(d) { library = ws }
+        if let d = ctx["library"] as? Data, case let .library(ws)? = try? LiveMessage.decode(d) { keepLibrary(ws) }
     }
+
+    /// Also on file, so the workouts are here when the app is opened with the iPhone at home.
+    private func keepLibrary(_ ws: [Workout]) {
+        guard ws != library else { return }
+        library = ws
+        try? LiveMessage.library(ws).encoded().write(to: Self.libraryFile, options: .atomic)
+    }
+
+    private static let libraryFile = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Library.json")
 
     func requestAuthorization() async {
         try? await store.requestAuthorization(toShare: shareTypes, read: readTypes)
@@ -141,7 +158,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     // MARK: Start / stop
 
     func start(run: Bool) async {
-        guard session == nil, !starting else { return }
+        guard session == nil, !starting, !OutdoorWorkout.shared.active else { return }
         // Left from a pad workout we never joined: this one is ours to save.
         macSessionID = nil
         workoutName = nil
@@ -155,6 +172,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     /// The iPhone app opened us for a pad workout that started there or on the Mac. It asks again when it
     /// hasn't heard from us.
     func openedForPad(_ config: HKWorkoutConfiguration) async {
+        guard !OutdoorWorkout.shared.active else { return }  // a run outside goes on
         guard session == nil else { mirror(); return }
         guard !starting else { return }
         openedByPhone = true
@@ -167,6 +185,8 @@ final class WorkoutManager: NSObject, ObservableObject {
         starting = true
         summary = nil
         defer { starting = false }
+        await OutdoorWorkout.shared.recover()  // there can only be one session, so first end any a crash left
+        OutdoorWorkout.shared.close()
         await requestAuthorization()
         do {
             let s = try HKWorkoutSession(healthStore: store, configuration: config)
@@ -347,9 +367,14 @@ final class WorkoutManager: NSObject, ObservableObject {
     private func received(_ data: [Data]) {
         for d in data {
             guard let m = try? LiveMessage.decode(d) else { continue }
+            if OutdoorWorkout.shared.active {
+                // Your own run: what the iPhone or Mac is doing mustn't replace it, or end it.
+                if case let .library(ws) = m { keepLibrary(ws) }
+                continue
+            }
             if session != nil { phoneLinked = true }
             switch m {
-            case let .workoutStarted(id, name, _):
+            case let .workoutStarted(id, name, _, _):
                 leaveEnergyToPhone()
                 macSessionID = id
                 workoutName = name
@@ -366,8 +391,13 @@ final class WorkoutManager: NSObject, ObservableObject {
                 if session != nil { endLocal() } else { macSessionID = nil; workoutName = nil }  // we never joined it
             case let .status(st):
                 if let prev = status, prev.sessionID == st.sessionID, st.state == "running" {
-                    tap(CuePlanner.cues(for: st.workout, from: prev.clock, to: st.clock))
+                    var cues = CuePlanner.cues(for: st.workout, from: prev.clock, to: st.clock)
+                    if let h = st.paceHint, h != prev.paceHint, h != .onPace { cues.append(.nudge(h)) }
+                    // About once a second, so within a second or so of the iPhone's beeps.
+                    WristTaps.play(cues)
                 }
+                // Started elsewhere while a run outside was only being looked at here.
+                if ["starting", "running"].contains(st.state), OutdoorWorkout.shared.workout != nil { OutdoorWorkout.shared.close() }
                 status = st
                 statusSeen = Date()
                 follow(st)
@@ -379,7 +409,7 @@ final class WorkoutManager: NSObject, ObservableObject {
                 }
                 if st.state == "done", st.sessionID == macSessionID { endLocal() }
             case let .library(ws):
-                library = ws
+                keepLibrary(ws)
             default:
                 break
             }
@@ -399,18 +429,6 @@ final class WorkoutManager: NSObject, ObservableObject {
             if let t = tally, t.sessionID == st.sessionID, summary?.id == st.sessionID { summary = WorkoutResult(t) }
         } else if st.sessionID != endedID {
             summary = nil  // the next one
-        }
-    }
-
-    /// Taps the wrist: a light click at 3, 2 and 1 seconds before a step, a strong tap when it starts.
-    /// The status arrives about once a second, so the clicks land within a second or so of the iPhone's beeps.
-    private func tap(_ cues: [Cue]) {
-        guard UserDefaults.standard.object(forKey: Self.hapticsKey) as? Bool ?? true else { return }
-        // One tap per update: two at once would blur into one anyway.
-        if cues.contains(where: { if case .stepStarted = $0 { true } else { false } }) {
-            WKInterfaceDevice.current().play(.notification)
-        } else if cues.contains(where: { if case .countdown = $0 { true } else { false } }) {
-            WKInterfaceDevice.current().play(.click)
         }
     }
 
@@ -524,6 +542,7 @@ extension WorkoutManager: WCSessionDelegate {
         Task { @MainActor in
             self.phoneReachable = reachable
             self.takeContext(ctx)
+            SessionOutbox.send()
             if reachable { self.hello() }
         }
     }
@@ -532,8 +551,20 @@ extension WorkoutManager: WCSessionDelegate {
         let reachable = session.isReachable
         Task { @MainActor in
             self.phoneReachable = reachable
-            if reachable { self.hello() }
+            if reachable { self.hello(); SessionOutbox.send() }
         }
+    }
+
+    /// The iPhone has kept a run outside.
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        guard let id = userInfo["outdoorReceived"] as? String else { return }
+        Task { @MainActor in SessionOutbox.received(id) }
+    }
+
+    /// A run outside has gone to the iPhone. If it failed, it's sent again the next time the iPhone is near.
+    nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        guard error == nil, let name = fileTransfer.file.metadata?["name"] as? String else { return }
+        Task { @MainActor in SessionOutbox.delivered(name) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext ctx: [String: Any]) {

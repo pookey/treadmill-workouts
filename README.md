@@ -22,8 +22,10 @@ The apps are called **Walking Pad**. They were written for the KingSmith R3 walk
 - **Heart-rate mode.** The belt speeds up and slows down to keep you in a heart-rate zone.
 - **Fitness test and training plan.** The test estimates your VO2max and sets your zones, then the app builds a 4 to 8 week plan from them.
 - **One workout on every device.** Start on the Mac or the iPhone, and see and control it from the other or from the Watch.
+- **Run it outside.** Take the same workouts and training sessions out with the iPhone or just the Watch: it tells you each step and its pace, says when to speed up or ease off, and records the route.
 - **Heart rate** from a Bluetooth strap (such as a Polar H10) or the Apple Watch.
 - **Apple Health, FIT files and history.** Workouts are saved to Apple Health by the iPhone, and as FIT files for Garmin Connect, Strava and others.
+- **Body tracking (iPhone).** Front and side photos show where your body is changing over months, with a rough body fat range. Everything stays on the phone.
 - **Live Activity.** Follow and pause the workout from the Lock Screen or the Dynamic Island.
 
 ## Treadmills
@@ -34,7 +36,7 @@ The apps are called **Walking Pad**. They were written for the KingSmith R3 walk
 | Other treadmills with FTMS | Should work, but not yet tried on a real one. Choose yours in Settings › Treadmill |
 | Treadmills with their own protocol, such as older WalkingPads and most NordicTrack and ProForm | Not supported |
 
-The apps read the treadmill's speed range and never set more than the **Top speed** in Settings, which is 12 km/h until you change it. They don't control incline yet.
+The apps read the treadmill's speed range and never set more than the **Top speed** in Settings, which is 12 km/h until you change it. If it has an incline that apps can set, you get buttons for it, and workouts can have hills. The R3 has none, so incline has only been tried on a simulated treadmill.
 
 If you try another make, please open an issue to say how it went. Stand beside the belt for the first start, speed change and pause.
 
@@ -43,6 +45,7 @@ If you try another make, please open an issue to say how it went. Stand beside t
 - The belt starts only when you press Start, and the app never restarts it by itself.
 - **If an app closes unexpectedly, the belt can keep running.** Keep the treadmill's own remote or stop button within reach.
 - On a treadmill that doesn't count steps, the app can't tell that you've stepped off.
+- Outside, watch where you're going, not the screen: the voice and the taps are there so you don't have to look.
 - The fitness test gives an estimate and isn't a medical test. Stop at once if you feel dizzy or faint, or have chest pain.
 
 There is more in the [Mac app's notes](macos/README.md#safety).
@@ -75,6 +78,8 @@ name: Norwegian 4x4
   3m 55% Easy
 5m 60-40% Cool down
 ```
+
+On a treadmill with an incline, put it after the speed: `4m 5.0 @6% Hill`. Without one, the same workout runs flat.
 
 Save it as a `.txt` file in `~/Documents/Walking pad/Workouts/` on the Mac. A linked iPhone gets it too.
 

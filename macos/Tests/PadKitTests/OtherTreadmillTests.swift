@@ -267,4 +267,144 @@ final class OtherTreadmillTests: XCTestCase {
         XCTAssertEqual(notes(12).count, 1)
         XCTAssertEqual(notes(16).count, 0)
     }
+
+    // MARK: Incline
+
+    private var inclines: [Double] {
+        belt.log.filter { $0.first == R3.opSetTargetIncline }.map { Double(Int16(truncatingIfNeeded: Int($0[1]) | Int($0[2]) << 8)) / 10 }
+    }
+
+    func testRunsAWorkoutsHills() async {
+        await connect { $0.incline = InclineRange(minPct: 0, maxPct: 12, stepPct: 0.5) }
+        XCTAssertTrue(pad.inclineSettable)
+        let r = runner(Step(40, 4), Step(60, 5, nil, "Hill", incline: 3.2), Step(60, 5, nil, "Wall", incline: 20))
+        XCTAssertNil(r.warning)
+        await r.start()
+        await until("4 km/h") { self.at(4) }
+        XCTAssertEqual(r.targetIncline, 0)
+        r.skip()
+        await until("the hill, to the nearest half") { self.pad.inclinePct == 3 }
+        await until("5 km/h") { self.at(5) }
+        r.skip()
+        await until("no steeper than it goes") { self.pad.inclinePct == 12 }
+        XCTAssertGreaterThan(r.ascentM ?? 0, 0.5)
+        XCTAssertEqual(r.liveStatus.targetInclinePct, 12)
+        XCTAssertEqual(r.liveStatus.canIncline, true)
+        await r.end()
+        XCTAssertEqual(belt.speedKmh, 0)
+        XCTAssertEqual(inclines, [0, 3, 12, 0], "each once, and flat again at the end")
+        let saved = r.savedURL.flatMap { try? Data(contentsOf: $0) }.flatMap(Fit.decode)
+        XCTAssertEqual(saved?.samples.compactMap(\.inclinePct).max(), 12)
+        XCTAssertEqual(saved?.ascentM ?? 0, r.ascentM ?? -1, accuracy: 0.2)
+    }
+
+    func testLeavesTheInclineAloneUntilAskedTo() async {
+        await connect { $0.incline = InclineRange() }
+        belt.ownIncline(2)
+        let r = runner(Step(60, 4), Step(300, 5))
+        await r.start()
+        await until("5 km/h") { r.skip(); return self.at(5) || r.stepIndex == 1 }
+        await until("its own 2%") { self.pad.inclinePct == 2 }
+        XCTAssertNil(r.targetIncline)
+        XCTAssertEqual(inclines, [])
+        await r.perform(.steeper)
+        XCTAssertEqual(r.targetIncline, 2.5, "from where it was")
+        await until("2.5%") { self.pad.inclinePct == 2.5 }
+        for _ in 0..<9 { await r.perform(.flatter) }
+        XCTAssertEqual(r.targetIncline, 0)
+        await r.perform(.steeper)
+        XCTAssertEqual(r.targetIncline, 0.5, "presses past the end don't count")
+        await until("0.5%") { self.pad.inclinePct == 0.5 }
+        // Its own buttons, on a workout without hills.
+        await PadTime.sleep(95)
+        belt.ownIncline(4)
+        await until("carries on from its own buttons") { r.targetIncline == 4 }
+        await r.end()
+    }
+
+    func testAnInclineItWontTakeDoesntStopTheWorkout() async {
+        await connect { $0.incline = InclineRange(); $0.refusesIncline = true }
+        let r = runner(Step(300, 5, nil, "Hill", incline: 5))
+        await r.start()
+        await until("a word about it") { r.warning?.contains("5%") == true }
+        XCTAssertEqual(inclines, [5, 5, 5])
+        XCTAssertEqual(r.state, .running)
+        await r.perform(.faster)
+        await until("the speed still works") { self.at(5.3) || self.at(5.2) }
+        await r.perform(.steeper)
+        await until("another is tried") { self.inclines.last == 5.5 }
+        await r.pause()
+        XCTAssertEqual(belt.speedKmh, 0)
+    }
+
+    func testNoInclineToSet() async {
+        await connect()
+        XCTAssertFalse(pad.hasIncline)
+        var r = runner(Step(300, 5, nil, "Hill", incline: 5))
+        XCTAssertTrue(r.warning?.contains("so it's flat") == true)
+        XCTAssertFalse(r.liveStatus.workout.hasIncline)
+        await r.start()
+        await until("5 km/h") { self.at(5) }
+        await r.perform(.steeper)
+        XCTAssertNil(r.warning)
+        XCTAssertEqual(inclines, [])
+        XCTAssertNil(r.ascentM)
+        await r.end()
+
+        await connect { $0.incline = InclineRange(); $0.inclineSettable = false }
+        XCTAssertTrue(pad.hasIncline)
+        XCTAssertFalse(pad.inclineSettable)
+        r = runner(Step(300, 5, nil, "Hill", incline: 5))
+        XCTAssertTrue(r.warning?.contains("yourself") == true)
+        XCTAssertTrue(r.liveStatus.workout.hasIncline)
+        await r.start()
+        belt.ownIncline(5)
+        await until("what it says") { self.pad.inclinePct == 5 }
+        XCTAssertEqual(inclines, [])
+        await r.end()
+    }
+
+    func testPauseOvertakesAnInclineAndResumeSendsItAgain() async {
+        await connect { $0.incline = InclineRange() }
+        belt.ignoreCommands[R3.opSetTargetIncline] = 1
+        let r = runner(Step(300, 5, nil, "Hill", incline: 5))
+        await r.start()
+        await until("the incline on its way") { self.inclines == [5] }
+        await r.pause()
+        XCTAssertEqual(r.state, .paused)
+        XCTAssertEqual(belt.speedKmh, 0)
+        await PadTime.sleep(5)
+        XCTAssertEqual(inclines, [5], "not while it's paused")
+        await r.start()
+        await until("5%") { self.pad.inclinePct == 5 }
+        await r.end()
+    }
+
+    func testReadingsThatLeaveTheInclineOut() async {
+        await connect { $0.incline = InclineRange(); $0.inclineReadings = .notWhenFlat; $0.splitReadings = true }
+        let r = runner(Step(120, 5, nil, "Hill", incline: 2), Step(120, 5))
+        await r.start()
+        await until("2%") { self.pad.inclinePct == 2 }
+        r.skip()
+        await until("flat, though it doesn't say so") { self.belt.inclinePct == 0 && self.pad.inclinePct == 0 }
+        await r.end()
+
+        await connect { $0.incline = InclineRange(); $0.inclineReadings = .never }
+        let s = runner(Step(120, 5, nil, "Hill", incline: 2))
+        await s.start()
+        await until("what it was set to") { self.pad.inclinePct == 2 }
+        await s.end()
+    }
+
+    func testTheFitnessTestIsFlat() async {
+        await connect { $0.incline = InclineRange() }
+        belt.ownIncline(4)
+        let r = runner(FitnessTest.protocolWorkout(maxKmh: 12))
+        r.test = .init(mode: .maximal, age: 40, restingHR: nil)
+        await r.start()
+        await until("flat") { self.inclines == [0] && self.pad.inclinePct == 0 }
+        await r.perform(.steeper)
+        XCTAssertEqual(r.targetIncline, 0)
+        await r.end()
+    }
 }

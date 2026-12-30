@@ -1,4 +1,5 @@
 import Charts
+import MapKit
 import PadKit
 import SwiftUI
 
@@ -104,11 +105,12 @@ struct HistoryView: View {
                             Text(s.name).font(.headline).lineLimit(1)
                             Text(s.start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
                                 .font(.caption).foregroundStyle(.secondary)
+                            if s.outdoor == true { OutsideLabel().font(.caption) }
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(formatDuration(s.activeSeconds)).font(.callout.bold().monospacedDigit())
-                            Text(km(Int(s.distanceM)) + (s.averageHR.map { " · \($0) bpm" } ?? "")).font(.caption).foregroundStyle(.secondary)
+                            Text(km(Int(s.distanceM)) + (s.outdoor == true ? " · \(Pace.text(s.averageSpeedKmh)) /km" : "") + (s.averageHR.map { " · \($0) bpm" } ?? "")).font(.caption).foregroundStyle(.secondary)
                         }
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
@@ -122,6 +124,11 @@ struct HistoryView: View {
             }
         }
     }
+}
+
+/// Marks a workout that wasn't on the treadmill.
+struct OutsideLabel: View {
+    var body: some View { Label("Outside", systemImage: "figure.run").foregroundStyle(.green) }
 }
 
 /// A rounded panel, as on the other screens.
@@ -142,6 +149,7 @@ struct WorkoutDetail: View {
     @State private var session: HealthSession?
     @State private var loaded = false
     @Environment(\.dismiss) private var dismiss
+    private var outside: Bool { summary.outdoor == true }
 
     var body: some View {
         ScrollView {
@@ -152,6 +160,8 @@ struct WorkoutDetail: View {
                     Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
                 Text(summary.start.formatted(date: .complete, time: .shortened)).foregroundStyle(.secondary)
+                if outside { OutsideLabel().font(.callout) }
+                if let route = session?.route { RouteMap(route: route) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
                     Tile(title: "Total Time", value: formatDuration(summary.activeSeconds), valueColour: MetricColour.time)
                     Tile(title: "Distance", value: km(Int(summary.distanceM)), valueColour: MetricColour.distance)
@@ -160,12 +170,19 @@ struct WorkoutDetail: View {
                         Tile(title: "Heart Rate", value: "\(a) avg · \(m) max", valueColour: Zones.heartRed)
                     }
                     Tile(title: "Steps", value: "\(summary.steps)", valueColour: MetricColour.steps)
-                    Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", summary.averageSpeedKmh))
+                    if let up = summary.ascentM, up >= 1 { Tile(title: "Climbed", value: "\(Int(up.rounded())) m") }
+                    if outside {
+                        Tile(title: "Avg. Pace", value: "\(Pace.text(summary.averageSpeedKmh)) /km") {
+                            Text(String(format: "%.1f km/h", summary.averageSpeedKmh)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", summary.averageSpeedKmh))
+                    }
                 }
                 if let zones = model.hrZones, !summary.secondsAtBpm.isEmpty { ZoneBars(zones: zones, seconds: summary.secondsInZones(zones)) }
                 if let session {
                     line("Heart rate, bpm", Self.thin(session.heartRate.map { ($0.t, $0.value) }), Zones.heartRed, zero: false)
-                    line("Speed, km/h", Self.speeds(session), .accentColor, zero: true)
+                    line(outside ? "Pace, min/km" : "Speed, km/h", Self.speeds(session), .accentColor, zero: true, pace: outside)
                 } else if loaded {
                     Text("The minute-by-minute recording is on the device that ran this workout.").font(.callout).foregroundStyle(.secondary)
                 }
@@ -178,19 +195,31 @@ struct WorkoutDetail: View {
         .task { session = await model.history.detail(summary); loaded = true }
     }
 
-    @ViewBuilder private func line(_ title: String, _ points: [(Date, Double)], _ colour: Color, zero: Bool) -> some View {
+    /// `pace`: the points are speeds, with the axis marked in minutes per km. Up is still faster.
+    @ViewBuilder private func line(_ title: String, _ points: [(Date, Double)], _ colour: Color, zero: Bool, pace: Bool = false) -> some View {
         if points.count > 2 {
             let lo = points.map(\.1).min()!, hi = points.map(\.1).max()!
+            let name = { (v: Double) in pace ? Pace.text(v) : "\(Int(v.rounded()))" }
             Card {
                 Text(title).font(.headline)
-                Chart(Array(points.enumerated()), id: \.offset) { _, p in
+                let chart = Chart(Array(points.enumerated()), id: \.offset) { _, p in
                     LineMark(x: .value("Minutes", p.0.timeIntervalSince(summary.start) / 60), y: .value(title, p.1))
                         .lineStyle(.init(lineWidth: 2)).foregroundStyle(colour)
                 }
                 .chartYScale(domain: (zero ? 0 : (lo - 5))...(hi + (zero ? 1 : 5)))
                 .chartXAxisLabel("minutes")
                 .frame(height: 140)
-                .accessibilityLabel("\(title) over the workout, \(Int(lo.rounded())) to \(Int(hi.rounded()))")
+                .accessibilityLabel("\(title) over the workout, \(name(lo)) to \(name(hi))")
+                if pace {
+                    chart.chartYAxis {
+                        AxisMarks { v in
+                            AxisGridLine()
+                            AxisValueLabel { if let kmh = v.as(Double.self), kmh >= 2 { Text(Pace.text(kmh)) } }
+                        }
+                    }
+                } else {
+                    chart
+                }
             }
         }
     }
@@ -214,5 +243,27 @@ struct WorkoutDetail: View {
             a = b
         }
         return out
+    }
+}
+
+/// Where you went. The map comes from Apple; the route itself stays in the app.
+struct RouteMap: View {
+    let route: [GeoPoint]
+
+    var body: some View {
+        let way = route.filter { $0.hAcc >= 0 }.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+        if way.count > 1 {
+            // Not interactive, so it doesn't catch the scrolling. It frames the whole route by itself.
+            Map(initialPosition: .automatic, interactionModes: []) {
+                MapPolyline(coordinates: way).stroke(MetricColour.distance, lineWidth: 4)
+                Marker("Start", systemImage: "figure.run", coordinate: way[0]).tint(.green)
+                Marker("End", systemImage: "flag.checkered", coordinate: way[way.count - 1]).tint(.red)
+            }
+            .mapStyle(.standard(pointsOfInterest: .excludingAll))
+            .frame(height: 260)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Map of your route")
+        }
     }
 }

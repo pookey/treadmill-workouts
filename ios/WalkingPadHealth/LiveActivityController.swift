@@ -6,7 +6,7 @@ import PadKit
 /// and in the Dynamic Island. Fed by AppModel.onLiveStatus about once a second.
 ///
 /// A workout run on this iPhone keeps it up to date in the background (the app stays awake for the pad's
-/// Bluetooth). One run on the Mac only updates while this app is awake, because the network link sleeps
+/// Bluetooth, or for its location updates outside). One run on the Mac only updates while this app is awake, because the network link sleeps
 /// with it; after 30 s without news while running, the activity shows itself as out of date.
 @MainActor
 final class LiveActivityController {
@@ -63,7 +63,7 @@ final class LiveActivityController {
     /// 3 s for the speed and heart rate.
     private func shouldPush(_ c: WorkoutActivityAttributes.ContentState) -> Bool {
         guard let l = last else { return true }
-        if c.state != l.state || c.stepNumber != l.stepNumber || c.targetKmh != l.targetKmh || c.zone != l.zone { return true }
+        if c.state != l.state || c.stepNumber != l.stepNumber || c.targetKmh != l.targetKmh || c.zone != l.zone || c.hint != l.hint { return true }
         // The clock drifted from what the views are counting to (a skip, a stall, a slow belt start).
         if c.running, abs((c.since ?? c.stepEnds).timeIntervalSince(l.since ?? l.stepEnds)) > 2 { return true }
         // Keep it fresh before it would show as out of date.
@@ -102,8 +102,9 @@ final class LiveActivityController {
             progress: progress,
             heartRate: s.heartRate,
             zone: target.map { w.zone(at: s.clock, kmh: $0) } ?? 1,
-            next: i + 1 < w.steps.count ? w.steps[i + 1].summary : nil,
+            next: i + 1 < w.steps.count ? (s.outdoor == true ? w.steps[i + 1].paceSummary(s.speedScale ?? 1) : w.steps[i + 1].summary) : nil,
             distanceM: s.distanceM,
-            since: openEnded && s.state == "running" ? now.addingTimeInterval(-s.clock) : nil)
+            since: openEnded && s.state == "running" ? now.addingTimeInterval(-s.clock) : nil,
+            outdoor: s.outdoor, hint: s.paceHint.flatMap { $0 == .onPace ? nil : $0.words })
     }
 }

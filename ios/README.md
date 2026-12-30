@@ -15,10 +15,32 @@ With a free Apple developer account, the app has to be re-installed from Xcode e
 
 ## Apple Health
 
-- Every workout of a minute or more is saved as an indoor walk or run, with the pad's distance and steps, calories, heart rate second by second, and one segment per workout step.
+- Every workout of a minute or more is saved as an indoor walk or run (outdoor, with its route, if you ran outside), with the pad's distance and steps, calories, heart rate second by second, and one segment per workout step.
 - A workout that can't be saved straight away (Apple Health is closed to apps while the iPhone is locked) is kept, and saved the next time the iPhone is unlocked with the app running, or when you open it.
 - The Mac can't write to Apple Health. It sends its workouts to the iPhone when the two are linked, and also leaves a copy in **iCloud Drive › Walking pad › Sessions**. Choose that folder once, under Settings › Apple Health, to pick up workouts the Mac ran while the iPhone app was closed.
 - A workout that Health already has is skipped: one with the same id, or a walk or run that covers at least half of the same time.
+
+## Running outside
+
+Any workout in the list, a training plan session or a free walk can be done outside, without the treadmill. The fitness test and heart-rate mode can't.
+
+- **With the iPhone:** choose **Run Outside** on the plan's card, or **Run Outside Instead** on a workout's ready screen. The phone can be locked in a pocket. The Watch, if you wear it, is a remote and gives your heart rate.
+- **With the Watch alone:** choose a workout on it, then **Run Outside**. The iPhone can stay at home. The Watch saves the workout and its route to Apple Health, and the iPhone's history and training plan catch up when the two are next together.
+
+The steps last as long as on the treadmill, at the same speeds, shown as pace (minutes per kilometre). A hill step becomes the flat pace that's as hard. A voice says each step before it starts, with 3-2-1 beeps or taps, and says "Speed up" or "Ease off" when you've been well off the pace for a while. Easy steps only ever get "Ease off", and steps under 45 seconds get neither, because GPS is too slow to judge them. The clock doesn't stop at traffic lights: use Pause.
+
+GPS starts when you open the workout, and Start works without waiting for it. The route is kept on the iPhone, in the workout's FIT file and in Apple Health, and isn't sent to the Mac. The map in History comes from Apple Maps.
+
+## Body tracking
+
+The **Body** tab turns front and side photos into sizes for the arms, chest, waist, hips, thighs and calves, and a rough range for body fat. Tape measurements can go beside them, as a series of their own.
+
+- **What counts as a change:** photos of the same body differ by a centimetre or more, so smaller changes say "no clear change". It starts from typical figures. After four or more check-ins within three days it uses your own scatter; about ten is better.
+- **What it can't do:** shape doesn't tell muscle from fat, and it isn't medical advice.
+- **Where it's kept:** only on the iPhone, in the app's private folder and encrypted while the phone is locked. Photos also stay out of backups, and nothing goes to the Mac.
+- **Apple Health:** it can fill in height, sex, age and weight. Saving waist and body fat is off until you turn it on.
+
+In the Simulator, set `WALKINGPAD_BODY_DEMO=1` to see example check-ins.
 
 ## Linking the Mac
 

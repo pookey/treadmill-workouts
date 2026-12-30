@@ -11,6 +11,7 @@ public enum R3 {
     public static let treadmillData = "2ACD"
     public static let trainingStatus = "2AD3"
     public static let speedRange = "2AD4"
+    public static let inclineRange = "2AD5"
     public static let controlPoint = "2AD9"
     public static let machineStatus = "2ADA"
 
@@ -26,6 +27,7 @@ public enum R3 {
     // Control Point opcodes
     public static let opRequestControl: UInt8 = 0x00
     public static let opSetTargetSpeed: UInt8 = 0x02
+    public static let opSetTargetIncline: UInt8 = 0x03
     public static let opStartResume: UInt8 = 0x07
     public static let opStopPause: UInt8 = 0x08
     public static let opResponse: UInt8 = 0x80
@@ -43,6 +45,10 @@ public enum R3 {
     public static func cmdSetSpeed(_ kmh: Double) -> Data {
         let v = UInt16(clamping: Int((kmh * 100).rounded()))
         return Data([opSetTargetSpeed, UInt8(v & 0xFF), UInt8(v >> 8)])
+    }
+    public static func cmdSetIncline(_ percent: Double) -> Data {
+        let v = UInt16(bitPattern: Int16(clamping: Int((percent * 10).rounded())))
+        return Data([opSetTargetIncline, UInt8(v & 0xFF), UInt8(v >> 8)])
     }
 
     public struct ControlResponse: Equatable {
@@ -121,6 +127,9 @@ public struct TreadmillData: Equatable {
     /// Which totals the treadmill sends. Some leave out the distance, and most don't count steps.
     public var hasDistance = false
     public var hasSteps = false
+    /// In percent: 5 is 5 m up over 100 m. Only means something with `hasIncline`.
+    public var inclinePct: Double = 0
+    public var hasIncline = false
 
     public init(speedKmh: Double = 0, distanceM: Int = 0, kcal: Int = 0, elapsedS: Int = 0, steps: Int = 0) {
         self.speedKmh = speedKmh
@@ -144,7 +153,11 @@ public struct TreadmillData: Equatable {
         if flags & 0x0001 == 0 { guard let v = u16() else { return nil }; td.speedKmh = Double(v) / 100 }
         if flags & 0x0002 != 0 { o += 2 }
         if flags & 0x0004 != 0 { guard let v = u24() else { return nil }; td.distanceM = v; td.hasDistance = true }
-        if flags & 0x0008 != 0 { o += 4 }
+        if flags & 0x0008 != 0 {
+            guard let v = u16() else { return nil }
+            if v != 0x7FFF { td.inclinePct = Double(Int16(truncatingIfNeeded: v)) / 10; td.hasIncline = true }  // 0x7FFF: not available
+            o += 2  // the ramp's angle
+        }
         if flags & 0x0010 != 0 { o += 4 }
         if flags & 0x0020 != 0 { o += 1 }
         if flags & 0x0040 != 0 { o += 1 }

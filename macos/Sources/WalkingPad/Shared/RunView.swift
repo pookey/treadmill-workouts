@@ -40,7 +40,11 @@ struct MirrorView: View {
     let status: LiveStatus
 
     var body: some View {
-        RunScreen(model: model, status: status, trace: model.remoteTrace, runner: nil) { model.sendCommand($0) }
+        if status.outdoor == true {
+            OutdoorScreen(model: model, status: status, trace: model.remoteTrace, runner: nil) { model.sendCommand($0) }
+        } else {
+            RunScreen(model: model, status: status, trace: model.remoteTrace, runner: nil) { model.sendCommand($0) }
+        }
     }
 }
 
@@ -102,17 +106,19 @@ struct RunScreen: View {
             if landscape {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(spacing: 8) { mainTile; speedRow }
-                    VStack(spacing: 8) { chart.frame(height: 104); totals }
+                    VStack(spacing: 8) { chart.frame(height: showIncline ? 64 : 104); inclineRow; totals }
                 }
                 .dynamicTypeSize(...DynamicTypeSize.large)  // so the belt speed stays above the buttons
             } else if compactLayout {
                 mainTile
                 speedRow
+                inclineRow
                 chart.frame(height: 130)
                 totals
             } else {
                 chart.frame(minHeight: 200, maxHeight: .infinity)
                 HStack(alignment: .top, spacing: 14) { mainTile; speedRow }.fixedSize(horizontal: false, vertical: true)
+                inclineRow
                 totals
             }
         }
@@ -233,6 +239,42 @@ struct RunScreen: View {
         }
     }
 
+    private var showIncline: Bool { status.canIncline == true || status.inclinePct != nil }
+
+    /// How steep the belt is, with its own + and − if apps can set it. Not there on a treadmill without an incline.
+    @ViewBuilder private var inclineRow: some View {
+        if showIncline {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Incline").font(.caption).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(status.inclinePct.map(formatIncline) ?? "–").font(.title2.weight(.semibold)).monospacedDigit()
+                        if let to = status.targetInclinePct, abs(to - (status.inclinePct ?? to)) >= 0.1 {
+                            Text("→ \(formatIncline(to))").font(.headline).foregroundStyle(.secondary).monospacedDigit()
+                                .accessibilityLabel("going to \(formatIncline(to))")
+                        }
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 8)
+                if status.canIncline == true, canAdjust {
+                    inclineButton(.flatter, "arrow.down.right", "Less incline")
+                    inclineButton(.steeper, "arrow.up.right", "More incline")
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, landscape ? 4 : 8)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+        }
+    }
+
+    private func inclineButton(_ c: LiveCommand, _ symbol: String, _ label: String) -> some View {
+        Button { send(c) } label: { Image(systemName: symbol).font(.headline).frame(width: 32) }
+            .buttonStyle(WorkoutButtonStyle(.white))
+            .accessibilityLabel(label)
+            .help(label)
+    }
+
     private var onTarget: Bool { status.target.map { abs(status.speedKmh - $0) < 0.15 } ?? false }
     private var scaleTitle: String { status.speedScale.map { String(format: "Target %+.0f%%", ($0 - 1) * 100) } ?? "Target" }
 
@@ -275,6 +317,10 @@ struct RunScreen: View {
                 if canAdjust {
                     adjust(.faster, "plus", workout.free != nil ? "Half a km/h faster" : "5% faster", .upArrow)
                 }
+            }
+            if state == .ready, let runner, runner.test == nil, runner.heartRateMode == nil, model.canRunOutside {
+                Button { model.startOutside(model.chosen ?? workout) } label: { wide("Run Outside Instead", "figure.run") }
+                    .buttonStyle(WorkoutButtonStyle(.white))
             }
             if state != .ready {
                 HStack(spacing: 10) {
@@ -377,10 +423,11 @@ struct FinishedView: View {
                     Tile(title: "Heart Rate", value: "\(hrs.reduce(0, +) / hrs.count) avg · \(top) max", size: 26, valueColour: Zones.heartRed)
                 }
                 Tile(title: "Steps", value: status.countsSteps == false ? "–" : "\(status.steps)", size: 34, valueColour: MetricColour.steps)
+                if let up = status.ascentM, up >= 1 { Tile(title: "Climbed", value: "\(Int(up.rounded())) m", size: 34) }
                 if !moving.isEmpty { Tile(title: "Avg. Speed", value: String(format: "%.1f km/h", moving.reduce(0, +) / Double(moving.count)), size: 34) }
             }
             if let zones = model.hrZones, !hrs.isEmpty {
-                ZoneBars(zones: zones, seconds: zoneSeconds(zones))
+                ZoneBars(zones: zones, seconds: zoneSeconds(zones, trace))
             }
             ProfileChart(workout: status.workout.free == nil ? status.workout : Workout(name: "", steps: [Step(max(1, Int(status.clock)), 0)]),
                          clock: status.clock, trace: trace, showAxes: true)
@@ -412,14 +459,15 @@ struct FinishedView: View {
         if let runner { return runner.movingSeconds }
         return model.remoteTally.flatMap { $0.sessionID == status.sessionID ? $0.movingSeconds : nil } ?? status.clock
     }
+}
 
-    private func zoneSeconds(_ zones: [FitnessTest.Zone]) -> [Double] {
-        var out = [Double](repeating: 0, count: zones.count)
-        for (a, b) in zip(trace, trace.dropFirst()) {
-            if let bpm = a.hr, let z = zones.lastIndex(where: { bpm >= $0.low }) { out[z] += min(max(b.t - a.t, 0), 5) }
-        }
-        return out
+/// How long the heart rate was in each zone.
+func zoneSeconds(_ zones: [FitnessTest.Zone], _ trace: [(t: Double, speed: Double, hr: Int?)]) -> [Double] {
+    var out = [Double](repeating: 0, count: zones.count)
+    for (a, b) in zip(trace, trace.dropFirst()) {
+        if let bpm = a.hr, let z = zones.lastIndex(where: { bpm >= $0.low }) { out[z] += min(max(b.t - a.t, 0), 5) }
     }
+    return out
 }
 
 // MARK: - Pieces
@@ -427,7 +475,10 @@ struct FinishedView: View {
 func km(_ m: Int) -> String { String(format: "%.2f km", Double(m) / 1000) }
 
 extension Step {
-    var speedText: String { isRamp ? String(format: "%.1f–%.1f km/h", speedFrom, speedEnd) : String(format: "%.1f km/h", speedFrom) }
+    var speedText: String {
+        (isRamp ? String(format: "%.1f–%.1f km/h", speedFrom, speedEnd) : String(format: "%.1f km/h", speedFrom))
+            + (incline.map { ", " + formatIncline($0) } ?? "")
+    }
 }
 
 /// The name of a speed band or heart-rate zone on its colour.

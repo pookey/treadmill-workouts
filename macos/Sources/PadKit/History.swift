@@ -9,6 +9,10 @@ public struct WorkoutSummary: Codable, Equatable, Identifiable, Sendable {
     public var distanceM: Double
     public var kcal: Double
     public var steps: Int
+    /// Metres climbed. Missing without an incline.
+    public var ascentM: Double?
+    /// Done outside. Missing for a treadmill.
+    public var outdoor: Bool?
     /// Seconds spent at each heart rate (bpm), so time in zone can be worked out again when the zones change.
     public var secondsAtBpm: [Int: Double]
 
@@ -23,7 +27,7 @@ public struct WorkoutSummary: Codable, Equatable, Identifiable, Sendable {
     public init(_ s: HealthSession) {
         id = s.id; name = s.name; start = s.start
         activeSeconds = min(s.activeSeconds, s.end.timeIntervalSince(s.start))  // older versions counted skipped steps
-        distanceM = s.distanceM; kcal = s.kcal; steps = s.steps
+        distanceM = s.distanceM; kcal = s.kcal; steps = s.steps; ascentM = s.ascentM; outdoor = s.outdoor
         secondsAtBpm = [:]
         for (i, p) in s.heartRate.enumerated() where p.value > 0 {
             // Each reading lasts until the next one; a gap (paused, strap off) counts for no more than 5 s.
@@ -77,6 +81,8 @@ public enum History {
             guard let i = out.firstIndex(where: { $0.isSame(as: s) }) else { out.append(s); continue }
             // The same workout with less time is the corrected one (older versions counted skipped steps).
             if out[i].id == s.id { out[i].activeSeconds = min(out[i].activeSeconds, s.activeSeconds) }
+            // An older version on the other device doesn't know about outside.
+            if out[i].outdoor == nil { out[i].outdoor = s.outdoor }
         }
         return out.sorted { $0.start > $1.start }
     }
