@@ -221,10 +221,11 @@ public enum BodyMeasurer {
         return out
     }
 
-    /// Where Vision puts the joints in someone standing in front of a level phone.
+    /// Where Vision puts the joints in someone standing in front of a level phone. Knees and ankles are left out: the
+    /// widest part of a calf doesn't move with them.
     private static let usualLevels: [BodyView: [(joints: [BodyJoint], at: Double)]] = [
-        .front: [([.leftShoulder, .rightShoulder], 0.200), ([.leftHip, .rightHip], 0.446), ([.leftKnee, .rightKnee], 0.669), ([.leftAnkle, .rightAnkle], 0.891)],
-        .side: [([.leftShoulder, .rightShoulder], 0.162), ([.leftHip, .rightHip], 0.466), ([.leftKnee, .rightKnee], 0.676), ([.leftAnkle, .rightAnkle], 0.926)],
+        .front: [([.leftShoulder, .rightShoulder], 0.200), ([.leftHip, .rightHip], 0.446)],
+        .side: [([.leftShoulder, .rightShoulder], 0.162), ([.leftHip, .rightHip], 0.466)],
     ]
 
     /// The joints' levels, the middle one of the shots: a single photo's joints can be a little off.

@@ -60,7 +60,7 @@ final class BodyVision {
         }
         CVPixelBufferUnlockBaseAddress(labels, .readOnly)
         let mine = found.allInstances.filter { (on[$0] ?? 0) >= 2 }
-        guard !mine.isEmpty, let matte = try? found.generateScaledMaskForImage(forInstances: mine, from: handler) else { return nil }
+        guard !mine.isEmpty, let matte = try? found.generateScaledMaskForImage(forInstances: IndexSet(mine), from: handler) else { return nil }
         return Self.mask(from: matte, width: width, height: height)
     }
 
