@@ -35,13 +35,17 @@ public struct BodyTrend: Sendable {
     public static let repeatsNeeded = 4
     public static let repeatsAdvised = 10
 
-    /// Oldest first.
+    /// Oldest first. Sizes from an older way of measuring are left out; tape and weight stay.
     public let checkIns: [BodyCheckIn]
     private var series: [Metric: [Reading]] = [:]
     private var learned: [Metric: Double] = [:]
 
     public init(_ all: [BodyCheckIn]) {
-        checkIns = all.sorted { $0.date < $1.date }
+        checkIns = all.sorted { $0.date < $1.date }.map { c in
+            var c = c
+            if let r = c.result, !r.isComparable { c.result = nil }
+            return c
+        }
         for c in checkIns {
             for (part, s) in c.result?.sizes ?? [:] where s.cm.isFinite && s.cm > 0 {
                 let e = (s.spread ?? 0) / Double(max(s.shots, 1)).squareRoot()

@@ -79,8 +79,9 @@ final class BodyHealth {
     /// Returns what to tell the person if it failed.
     func save(_ c: BodyCheckIn) async -> String? {
         guard available else { return nil }
-        let waist = (c.tape[.waist] ?? c.result?.sizes[.waist]?.cm).map { HKQuantity(unit: .meterUnit(with: .centi), doubleValue: $0) }
-        let fat = (c.result?.bodyFat?.value).map { HKQuantity(unit: .percent(), doubleValue: $0 / 100) }
+        let result = c.result.flatMap { $0.isComparable ? $0 : nil }
+        let waist = (c.tape[.waist] ?? result?.sizes[.waist]?.cm).map { HKQuantity(unit: .meterUnit(with: .centi), doubleValue: $0) }
+        let fat = (result?.bodyFat?.value).map { HKQuantity(unit: .percent(), doubleValue: $0 / 100) }
         do {
             for (type, value) in [(Self.waist, waist), (Self.fat, fat)] where canSave(type) {
                 guard let value else { try await remove([c.id], type); continue }

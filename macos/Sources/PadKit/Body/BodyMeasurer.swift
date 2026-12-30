@@ -53,10 +53,54 @@ struct BodyShape {
         left = kept.map(\.run.from).min()!; right = kept.map(\.run.to).max()!
     }
 
+    /// Where joints usually are, and where they are here, as shares of the height. A leaning phone, a raised chin or
+    /// toes nearer the camera move every level of the body up or down the photo; the joints move with them.
+    var levels: [(usual: Double, here: Double)] = []
+
     /// Rows from `a` to `b` percent of the way from crown to feet.
     func band(_ a: Double, _ b: Double) -> Range<Int> {
-        let lo = min(max(Int(a * Double(height) / 100), 0), height)
-        return lo..<max(lo, min(Int(b * Double(height) / 100), height))
+        let lo = min(max(Int(level(a / 100) * Double(height)), 0), height)
+        return lo..<max(lo, min(Int(level(b / 100) * Double(height)), height))
+    }
+
+    private func level(_ v: Double) -> Double {
+        guard !levels.isEmpty else { return v }
+        let stops = [(usual: 0.0, here: 0.0)] + levels + [(usual: 1.0, here: 1.0)]
+        let i = max(1, stops.firstIndex { v <= $0.usual } ?? stops.count - 1), a = stops[i - 1], b = stops[i]
+        return a.here + (b.here - a.here) * (v - a.usual) / (b.usual - a.usual)
+    }
+
+    /// The body's width just above the hips.
+    func waistWidth(centre c: Double) -> Double? {
+        let w = band(40, 46).compactMap { y in rows[y].first { Double($0.from) <= c && c < Double($0.to) }?.width }.sorted()
+        return w.isEmpty ? nil : Double(w[w.count / 2])
+    }
+
+    /// From one side of the hips or thighs to the other in a row, also where the legs have parted. Arms and hands
+    /// that stand clear are left out. `usual` is the width just above.
+    func acrossHips(_ y: Int, centre c: Double, usual w: Double) -> Double? {
+        let mine = rows[y].filter { abs($0.middle - c) < w / 2 }
+        guard let a = mine.map(\.from).min(), let b = mine.map(\.to).max() else { return nil }
+        return Double(b - a)
+    }
+
+    /// Gaps in the outline with body all round them, as a share of the body.
+    var holes: Double {
+        let w = right - left + 2, h = height + 2  // a clear edge all round, to walk in from
+        var done = [Bool](repeating: false, count: w * h)
+        for (y, runs) in rows.enumerated() { for r in runs { for x in r.from..<r.to { done[(y + 1) * w + x - left + 1] = true } } }
+        let body = done.reduce(0) { $0 + ($1 ? 1 : 0) }
+        var next = [0], outside = 1
+        done[0] = true
+        while let i = next.popLast() {
+            let x = i % w
+            for (j, ok) in [(i - 1, x > 0), (i + 1, x < w - 1), (i - w, i >= w), (i + w, i < w * (h - 1))] where ok && !done[j] {
+                done[j] = true
+                outside += 1
+                next.append(j)
+            }
+        }
+        return Double(w * h - outside - body) / Double(max(body, 1))
     }
 
     /// The middle of the body, left to right: the middle of the widest run between the ribs and the hips.
@@ -107,9 +151,12 @@ public enum BodyMeasurer {
     static func front(_ s: BodyShape) -> Front {
         let h = Double(s.height), speck = 0.012 * h, c = s.centre
         var out = Front()
+        let above = s.waistWidth(centre: c)
         for b in [24, 28, 32, 36, 40, 44, 48, 50, 52] {
-            let w = s.band(Double(b), Double(b + 4)).compactMap { y in
-                s.rows[y].first { Double($0.from) <= c && c < Double($0.to) && Double($0.width) >= speck }.map { Double($0.width) }
+            let w = s.band(Double(b), Double(b + 4)).compactMap { y -> Double? in
+                // The legs part near the lowest of these: always both of them, never one.
+                if b >= 48, let above { return s.acrossHips(y, centre: c, usual: above) }
+                return s.rows[y].first { Double($0.from) <= c && c < Double($0.to) && Double($0.width) >= speck }.map { Double($0.width) }
             }
             if let m = mean(w) { out.torso[b] = m / h }
         }
@@ -174,14 +221,48 @@ public enum BodyMeasurer {
         return out
     }
 
-    /// The shots averaged. Nil unless at least one front and one side photo show a whole person.
+    /// Where Vision puts the joints in someone standing in front of a level phone.
+    private static let usualLevels: [BodyView: [(joints: [BodyJoint], at: Double)]] = [
+        .front: [([.leftShoulder, .rightShoulder], 0.200), ([.leftHip, .rightHip], 0.446), ([.leftKnee, .rightKnee], 0.669), ([.leftAnkle, .rightAnkle], 0.891)],
+        .side: [([.leftShoulder, .rightShoulder], 0.162), ([.leftHip, .rightHip], 0.466), ([.leftKnee, .rightKnee], 0.676), ([.leftAnkle, .rightAnkle], 0.926)],
+    ]
+
+    /// The joints' levels, the middle one of the shots: a single photo's joints can be a little off.
+    static func levels(_ shots: [(frame: BodyFrame, shape: BodyShape)]) -> [(usual: Double, here: Double)] {
+        guard let view = shots.first?.frame.view else { return [] }
+        return (usualLevels[view] ?? []).compactMap { usual in
+            let found = shots.compactMap { shot in
+                mean(usual.joints.compactMap { shot.frame.joints[$0] }.map { ($0.y - Double(shot.shape.top)) / Double(shot.shape.height) })
+            }
+            // Further off than any phone or posture explains is a joint in the wrong place.
+            guard let here = median(found), abs(here - usual.at) < 0.05 else { return nil }
+            return (usual.at, here)
+        }
+    }
+
+    /// Shots of one view whose widths agree. Empty when most of them don't.
+    static func agreeing(_ shots: [[Int: Double]]) -> [Int] {
+        guard shots.count > 2 else { return Array(shots.indices) }
+        let middle = Set(shots.flatMap(\.keys)).reduce(into: [Int: Double]()) { out, b in out[b] = median(shots.compactMap { $0[b] }) }
+        let kept = shots.indices.filter { i in middle.allSatisfy { b, m in shots[i][b].map { abs($0 / m - 1) < 0.08 } ?? false } }
+        return kept.count * 2 > shots.count ? kept : []
+    }
+
+    /// The shots that agree, averaged. Nil unless at least one front and one side photo show a whole person.
     /// A part that can't be seen (arms against the body, say) is left out.
     public static func measure(_ frames: [BodyFrame], profile: BodyProfile) -> BodyResult? {
         guard (100...230).contains(profile.heightCm) else { return nil }
-        func shapes(_ v: BodyView) -> [BodyShape] { frames.filter { $0.view == v }.compactMap { BodyShape($0.mask) }.filter(\.isWhole) }
-        let fronts = shapes(.front), sides = shapes(.side)
+        func shapes(_ v: BodyView) -> [BodyShape] {
+            let shots = frames.filter { $0.view == v }.compactMap { f in BodyShape(f.mask).map { (frame: f, shape: $0) } }.filter(\.shape.isWhole)
+            let levels = levels(shots)
+            return shots.map { var s = $0.shape; s.levels = levels; return s }
+        }
+        var fronts = shapes(.front), sides = shapes(.side)
+        var f = fronts.map(front), s = sides.map(side)
+        let goodFronts = agreeing(f.map(\.torso)), goodSides = agreeing(s.map(\.depth))
+        (fronts, f) = (goodFronts.map { fronts[$0] }, goodFronts.map { f[$0] })
+        (sides, s) = (goodSides.map { sides[$0] }, goodSides.map { s[$0] })
         guard !fronts.isEmpty, !sides.isEmpty else { return nil }
-        let f = fronts.map(front), s = sides.map(side)
         let shots: [[BodyPart: Double]] = (0..<max(f.count, s.count)).map { i in sizes(f[i % f.count], s[i % s.count], profile) }
         var found: [BodyPart: BodySize] = [:]
         for part in BodyPart.allCases {
@@ -194,6 +275,8 @@ public enum BodyMeasurer {
         return BodyResult(sizes: found, bodyFat: found[.waist].flatMap { BodyFat.estimate(waistCm: $0.cm, profile: profile) },
                           front: BodyOutline(tracing: fronts[0]), side: BodyOutline(tracing: sides[0]))
     }
+
+    private static func median(_ v: [Double]) -> Double? { v.isEmpty ? nil : v.sorted()[v.count / 2] }
 
     private static func mean(_ v: [Double]) -> Double? { v.isEmpty ? nil : v.reduce(0, +) / Double(v.count) }
 

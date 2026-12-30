@@ -103,7 +103,7 @@ struct BodyTab: View {
             if ready {
                 HStack(spacing: 10) {
                     Button { sheet = .tape } label: { Label("Tape Only", systemImage: "ruler").frame(maxWidth: .infinity) }
-                    if store.checkIns.filter({ $0.result != nil }).count > 1 {
+                    if store.checkIns.filter({ $0.result?.isComparable ?? false }).count > 1 {
                         Button { sheet = .compare } label: { Label("Compare", systemImage: "square.on.square.dashed").frame(maxWidth: .infinity) }
                     }
                 }
@@ -197,6 +197,7 @@ struct BodyTab: View {
 
     private static func line(_ c: BodyCheckIn) -> String {
         var out: [String] = []
+        if let r = c.result, !r.isComparable { return "Measured the old way, not compared" }
         if let w = c.result?.sizes[.waist] { out.append("Waist \(cmText(w.cm))") }
         if let f = c.result?.bodyFat { out.append("Body fat \(bodyFatText(f))") }
         if !c.tape.isEmpty { out.append("\(c.tape.count) by tape") }

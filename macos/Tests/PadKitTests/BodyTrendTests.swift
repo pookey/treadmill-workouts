@@ -99,4 +99,17 @@ final class BodyTrendTests: XCTestCase {
         XCTAssertTrue(String(decoding: d, as: UTF8.self).contains("\"waist\""))
         XCTAssertEqual(try JSONDecoder().decode(BodyCheckIn.self, from: d), c)
     }
+
+    /// Sizes from the first version of the measuring are never compared with those from this one.
+    func testOlderWaysOfMeasuringAreLeftOut() throws {
+        let p = BodyProfile(heightCm: 180, sex: .male, weightKg: 80), json = #"{"sizes":{"waist":{"cm":84,"shots":3}}}"#
+        let old = try JSONDecoder().decode(BodyResult.self, from: Data(json.utf8))
+        XCTAssertFalse(old.isComparable)
+        let new = BodyResult(sizes: [.waist: BodySize(cm: 90)]), start = Date(timeIntervalSince1970: 0)
+        let t = BodyTrend([BodyCheckIn(date: start, profile: p, result: old, tape: [.waist: 88]), BodyCheckIn(date: start + 60, profile: p, result: new)])
+        XCTAssertEqual(t.readings(.photo(.waist)).map(\.value), [90])
+        XCTAssertEqual(t.readings(.tape(.waist)).map(\.value), [88])
+        XCTAssertNil(t.change(.photo(.waist)))
+        XCTAssertEqual(t.repeats, 1)
+    }
 }

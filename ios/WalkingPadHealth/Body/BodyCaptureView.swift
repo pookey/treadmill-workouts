@@ -1,9 +1,10 @@
 import AVFoundation
+import CoreMotion
 import PadKit
 import SwiftUI
 import UIKit
 
-/// A check-in: how to stand, three front and three side photos taken hands-free, and what they add up to.
+/// A check-in: how to stand, five front and five side photos taken hands-free, and what they add up to.
 /// Shown full screen. The photos are only handed on when they're used; nothing is saved here.
 struct BodyCaptureView: View {
     private let onDone: (BodyResult, [BodyView: Data]) -> Void
@@ -45,7 +46,7 @@ final class BodyCaptureModel: ObservableObject {
         case failed(String)
     }
 
-    static let shotsPerView = 3
+    static let shotsPerView = 5
     private static let frontKey = "bodyFrontCamera"
     private static let muteKey = "bodyMuted"
 
@@ -74,6 +75,7 @@ final class BodyCaptureModel: ObservableObject {
     private(set) var photos: [BodyView: Data] = [:]
 
     private let voice = BodyVoice()
+    private let motion = CMMotionManager()
     private var work: Task<Void, Never>?
     private var latest: BodyLook?
     /// The person is being told what to do, and hasn't had time to do it.
@@ -128,8 +130,15 @@ final class BodyCaptureModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = on
         if on { UIDevice.current.beginGeneratingDeviceOrientationNotifications() } else if awake { UIDevice.current.endGeneratingDeviceOrientationNotifications() }
         awake = on
+        if on, motion.isDeviceMotionAvailable { motion.deviceMotionUpdateInterval = 0.2; motion.startDeviceMotionUpdates() } else { motion.stopDeviceMotionUpdates() }
     }
     private var awake = false
+
+    /// Leaning more than about 8 degrees any way: what's nearer the camera comes out bigger, so sizes shift.
+    private var leaning: Bool {
+        guard let g = motion.deviceMotion?.gravity else { return false }
+        return abs(g.z) > 0.14 || abs(g.x) > 0.14
+    }
 
     private func run() async {
         if !BodyCamera.allowed {
@@ -158,7 +167,7 @@ final class BodyCaptureModel: ObservableObject {
                 trouble = nil
                 camera.look(for: v)
                 instructing = true
-                message = v == .front ? "Face the phone and step back until all of you is in view" : "Turn left, so your right shoulder points at the phone"
+                message = v == .front ? "Face the phone and step back until all of you is in view" : "Turn left, so your right shoulder points at the phone. Look straight ahead"
                 await voice.say(message + (v == .front ? "." : ". Then stand still."))
                 if v == .side { try await Task.sleep(for: .seconds(2.5)) }
                 instructing = false
@@ -175,7 +184,7 @@ final class BodyCaptureModel: ObservableObject {
             try Task.checkCancellation()
             voice.release()
             if let result { stage = .review(result) }
-            else { stage = .failed("The photos couldn't be measured. Fitted clothes, a plain background and even light help most.") }
+            else { stage = .failed("The photos didn't agree with each other, so nothing was measured. Keep still between beeps. A plain background and even light help most.") }
         } catch is TooLong {
             voice.stop()
             voice.release()
@@ -259,6 +268,7 @@ final class BodyCaptureModel: ObservableObject {
 
         let text: String?
         if sideways { text = "Stand the phone upright." }
+        else if leaning { text = "The phone is leaning. Stand it up straight." }
         else if look.people > 1 { text = "Only you should be in the picture." }
         else { text = look.problem?.spoken }
 
@@ -367,16 +377,16 @@ private struct BodyIntroPage: View {
 
     var body: some View {
         BodyPage(title: "Body Check-In", cancel: cancel) {
-            Text("Three photos from the front and three from the side. Turn the sound up: once you've started, just follow the voice.")
+            Text("Five photos from the front and five from the side. Turn the sound up: once you've started, just follow the voice.")
                 .foregroundStyle(.secondary)
             Card {
-                tip("iphone", "Stand the phone upright", "About waist high, against something steady, 2 to 3 metres from where you'll stand.")
+                tip("iphone", "Stand the phone upright", "Straight up, not leaning back, about waist high and 2 to 3 metres from where you'll stand. Leave it there for both views.")
                 Divider()
                 tip("tshirt", "Wear fitted clothes", "Loose ones are measured as if they were you. Wear the same each time.")
                 Divider()
                 tip("sun.max", "Same place, light and time of day", "A plain wall behind you works best, with nobody else in view.")
                 Divider()
-                tip("figure.arms.open", "Arms a little away from your sides", "Feet slightly apart. For the side photos, arms relaxed.")
+                tip("figure.arms.open", "Arms well away from your sides", "Leave a gap all the way down to your hands, with your feet slightly apart. For the side photos, arms relaxed.")
             }
             Card {
                 Text("Camera").font(.headline)

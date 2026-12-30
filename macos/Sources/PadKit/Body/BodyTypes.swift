@@ -79,7 +79,7 @@ public struct BodyRange: Codable, Equatable, Sendable {
     public init(value: Double, low: Double, high: Double) { self.value = value; self.low = low; self.high = high }
 }
 
-/// One size around the body, in cm: the average of the shots, and how much the shots differed.
+/// One size around the body, in cm: the average of the shots that agree, and how much the shots differed.
 public struct BodySize: Codable, Equatable, Sendable {
     public var cm: Double
     /// Standard deviation between the shots. Nil with a single shot.
@@ -95,8 +95,15 @@ public struct BodyResult: Codable, Equatable, Sendable {
     public var bodyFat: BodyRange?
     public var front: BodyOutline?
     public var side: BodyOutline?
-    public init(sizes: [BodyPart: BodySize], bodyFat: BodyRange? = nil, front: BodyOutline? = nil, side: BodyOutline? = nil) {
-        self.sizes = sizes; self.bodyFat = bodyFat; self.front = front; self.side = side
+    /// Which way of measuring it came from. Missing in check-ins from before there was a second one.
+    public var method: Int?
+    /// 2: outlines checked for holes and arms, levels set by the joints, shots that disagree dropped.
+    public static let currentMethod = 2
+    /// Sizes measured another way differ for that reason alone, so they're never compared with new ones.
+    public var isComparable: Bool { method == Self.currentMethod }
+
+    public init(sizes: [BodyPart: BodySize], bodyFat: BodyRange? = nil, front: BodyOutline? = nil, side: BodyOutline? = nil, method: Int? = currentMethod) {
+        self.sizes = sizes; self.bodyFat = bodyFat; self.front = front; self.side = side; self.method = method
     }
 }
 
