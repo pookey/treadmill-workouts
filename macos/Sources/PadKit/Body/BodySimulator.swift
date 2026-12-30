@@ -122,15 +122,16 @@ public enum BodySimulator {
         func point(_ x: Double, _ v: Double) -> BodyPoint { BodyPoint(x: mid + x * h, y: top + v * h) }
         // Facing the camera, the person's right is on the left of the photo.
         let flat = view == .side ? 0.1 : 1.0
+        let (shoulder, hip, knee, ankle) = view == .side ? (0.162, 0.466, 0.676, 0.926) : (0.200, 0.446, 0.669, 0.891)  // as Vision places them
         var j: [BodyJoint: BodyPoint] = [.neck: point(0, 0.17)]
         for (s, left) in [(-1.0, false), (1.0, true)] {
             let f = s * flat
-            j[left ? .leftShoulder : .rightShoulder] = point(f * 0.10, 0.195)
+            j[left ? .leftShoulder : .rightShoulder] = point(f * 0.10, shoulder)
             j[left ? .leftElbow : .rightElbow] = point(f * armX(0.39), 0.39)
             j[left ? .leftWrist : .rightWrist] = point(f * armX(0.49), 0.49)
-            j[left ? .leftHip : .rightHip] = point(f * 0.05, 0.50)
-            j[left ? .leftKnee : .rightKnee] = point(f * legX(0.73), 0.73)
-            j[left ? .leftAnkle : .rightAnkle] = point(f * legX(0.94), 0.94)
+            j[left ? .leftHip : .rightHip] = point(f * 0.05, hip)
+            j[left ? .leftKnee : .rightKnee] = point(f * legX(knee), knee)
+            j[left ? .leftAnkle : .rightAnkle] = point(f * legX(ankle), ankle)
         }
         return BodyFrame(view: view, mask: BodyMask(width: width, height: height, pixels: px)!, joints: j)
     }

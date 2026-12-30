@@ -116,6 +116,65 @@ final class BodyMeasurerTests: XCTestCase {
         XCTAssertNil(BodyMeasurer.measure([arms, side], profile: man)?.sizes[.upperArm])
     }
 
+    func testAnOutlineThatLostTheHeadOrHasHolesIsRefused() {
+        let both = shots(man)
+        // As on a real photo: head and chest gone, legs still there, and big enough to pass for a person.
+        var headless = both[1]
+        for i in 0..<(230 * 480) { headless.mask.pixels[i] = false }
+        XCTAssertEqual(BodyShotCheck.problem(in: headless), .broken)
+        var torn = both[1]
+        for y in 200..<240 { for x in 225..<255 { torn.mask.pixels[y * 480 + x] = false } }
+        XCTAssertEqual(BodyShotCheck.problem(in: torn), .broken)
+    }
+
+    func testAHandOrItsShadowAgainstTheThighIsRefused() {
+        var hand = shots(man)[0]
+        let y0 = 50 + Int(0.50 * 540)
+        for y in y0..<(y0 + 25) {
+            let edge = (240..<480).first { !hand.mask.pixels[y * 480 + $0] }!
+            for x in edge..<(edge + 22) { hand.mask.pixels[y * 480 + x] = true }
+        }
+        XCTAssertEqual(BodyShotCheck.problem(in: hand), .armsIn)
+    }
+
+    func testHipsAreMeasuredAcrossBothLegsWhereTheyPart() throws {
+        let both = shots(man), whole = try XCTUnwrap(BodyMeasurer.measure(both, profile: man))
+        // The legs part a little higher, right under the middle of the body, or a few pixels to either side of it.
+        for shift in [-6, 0, 6] {
+            var parted = both[0]
+            for y in (50 + Int(0.51 * 540))..<(50 + Int(0.56 * 540)) { for x in (238 + shift)..<(242 + shift) { parted.mask.pixels[y * 480 + x] = false } }
+            let r = try XCTUnwrap(BodyMeasurer.measure([parted, both[1]], profile: man))
+            for p in [BodyPart.hips, .thigh] { XCTAssertEqual(try XCTUnwrap(r.sizes[p]).cm, whole.sizes[p]!.cm, accuracy: 0.5, "\(p.name), \(shift)") }
+        }
+    }
+
+    func testLevelsFollowTheJoints() throws {
+        let frame = shots(man)[0]
+        var shape = try XCTUnwrap(BodyShape(frame.mask))
+        let h = Double(shape.height), before = shape.band(44, 48)
+        func at(_ v: Double) -> BodyPoint { BodyPoint(x: 240, y: Double(shape.top) + v * h) }
+        var moved = frame
+        moved.joints = [.leftShoulder: at(0.200), .rightShoulder: at(0.200), .leftHip: at(0.426), .rightHip: at(0.426)]
+        shape.levels = BodyMeasurer.levels([(moved, shape)])
+        XCTAssertEqual(Double(shape.band(44, 48).lowerBound), Double(before.lowerBound) - 0.02 * h, accuracy: 0.004 * h)
+        // A joint that is nowhere near is left out.
+        moved.joints[.leftHip] = at(0.3)
+        moved.joints[.rightHip] = at(0.3)
+        XCTAssertEqual(BodyMeasurer.levels([(moved, shape)]).count, 1)
+    }
+
+    func testAShotThatDisagreesIsDroppedAndTooManySpoilTheSet() throws {
+        let five = shots(man, [:], 5, from: 20)
+        let clean = try XCTUnwrap(BodyMeasurer.measure(five, profile: man))
+        func fat(_ f: BodyFrame) -> BodyFrame { BodySimulator.frame(view: f.view, profile: man, sizes: [.chest: 125, .waist: 118]) }
+        var one = five
+        one[3] = fat(five[3])
+        XCTAssertEqual(try XCTUnwrap(BodyMeasurer.measure(one, profile: man)?.sizes[.waist]).cm, clean.sizes[.waist]!.cm, accuracy: 1)
+        var many = five
+        for i in [1, 3, 5] { many[i] = five[i]; many[i] = BodySimulator.frame(view: .side, profile: man, sizes: [.chest: [100, 116, 132][i / 2], .waist: [80, 100, 122][i / 2]]) }
+        XCTAssertNil(BodyMeasurer.measure(many, profile: man))
+    }
+
     func testSixPhotosTakeWellUnderASecond() {
         let f = shots(man, [:], 3, from: 3), t = Date()
         XCTAssertNotNil(BodyMeasurer.measure(f, profile: man))

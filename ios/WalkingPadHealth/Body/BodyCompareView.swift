@@ -9,7 +9,7 @@ struct BodyCompareView: View {
     @State private var after: UUID?
     @Environment(\.dismiss) private var dismiss
 
-    private var choices: [BodyCheckIn] { store.checkIns.filter { $0.result != nil } }
+    private var choices: [BodyCheckIn] { store.checkIns.filter { $0.result?.isComparable ?? false } }
     private func checkIn(_ id: UUID?) -> BodyCheckIn? { choices.first { $0.id == id } }
 
     var body: some View {
@@ -210,6 +210,10 @@ struct BodyDetailView: View {
 
     private func sizes(_ c: BodyCheckIn) -> some View {
         Card {
+            if let r = c.result, !r.isComparable {
+                Text("Measured by an earlier version of the app, which could misread photos. It's left out of your trends, and you can delete it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(BodyPart.allCases) { part in
                 if let s = c.result?.sizes[part] {
                     VStack(alignment: .leading, spacing: 2) {

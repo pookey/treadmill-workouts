@@ -119,7 +119,7 @@ final class BodyCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 
     func look(for v: BodyView) { frameQueue.async { self.view = v } }
 
-    /// The next frame is analysed carefully, and comes with its photo.
+    /// The next frame comes with its photo.
     func takeShot() { frameQueue.async { self.shotWanted = true } }
     func cancelShot() { frameQueue.async { self.shotWanted = false } }
 
@@ -151,7 +151,7 @@ final class BodyCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
         last = Date()
         shotWanted = false
         autoreleasepool {
-            guard let seen = vision.look(at: photo, view: view, carefully: shot) else { return }
+            guard let seen = vision.look(at: photo, view: view) else { return }
             let look = BodyLook(frame: seen.frame, people: seen.people, jpeg: shot ? vision.jpeg(photo) : nil)
             DispatchQueue.main.async { [weak self] in self?.onLook?(look) }
         }
