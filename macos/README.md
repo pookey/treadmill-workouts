@@ -24,6 +24,7 @@ This has only been tested against a simulated treadmill, so try starting, changi
 - **Free walk**: + and − set the speed as you go, with a time or distance goal if you like.
 - **Heart-rate mode**: the belt follows your heart rate to keep you in a zone.
 - **Fitness test**: estimates VO2max, and sets your threshold speed and zones. **Training plan**: 4 to 8 weeks built from it, from the start date you choose. You can look through every session first, and reschedule or delete the plan later.
+- **Zone matcher**: in the plan's easy sessions the belt works around the planned speed to keep you in zone 2: a little quicker until you get there, then back to the plan as your heart rate drifts up. It's on by default for easy and long sessions, off for threshold intervals (where it only slows you down), and not offered for 4×4s and 30/15s. Change it per type in the plan, or for one workout before you start.
 - During a workout: space pauses and resumes, ↑ and ↓ (or + and −) change the speed by 5%, or half a km/h on a free walk. **More** starts a step again or goes straight to the cool-down.
 
 ## Safety

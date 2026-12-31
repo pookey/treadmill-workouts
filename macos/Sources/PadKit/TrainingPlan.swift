@@ -15,7 +15,7 @@ import Foundation
 /// week 4 is an easier week when the plan has 6 or more weeks, and the last week tapers and ends
 /// with a retest.
 public struct TrainingPlan: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
         case norwegian4x4, thirtyFifteen, threshold, easy, long, retest
         public var title: String {
             switch self {
@@ -28,6 +28,20 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
             }
         }
         public var isKey: Bool { [.norwegian4x4, .thirtyFifteen, .threshold].contains(self) }
+
+        /// The heart-rate zone (1–5) the zone matcher can keep this session in. Nil for the short intervals, where
+        /// heart rate is still catching up when the rep ends, and for the retest, which needs its exact speeds.
+        public var matcherZone: Int? {
+            switch self {
+            case .easy, .long: 2
+            case .threshold: 4
+            case .norwegian4x4, .thirtyFifteen, .retest: nil
+            }
+        }
+        /// On for the easy sessions, where the effort is the point. Off for threshold, where the speed is:
+        /// heart rate drifts up in a long rep, and holding it down would take the training out of it.
+        public var matcherDefault: Bool { matcherZone == 2 }
+        public static let matchable: [Kind] = [.easy, .long, .threshold]
     }
 
     public struct Session: Codable, Equatable, Identifiable, Sendable {
@@ -86,6 +100,8 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
     public var completions: [Completion] = []
     /// When a session's result was cleared, so the other device doesn't bring it back.
     public var cleared: [String: Date]?
+    /// Zone matcher choices that differ from each session type's default, by its raw value.
+    public var zoneMatcher: [String: Bool]?
 
     public static let weekRange = 4...8
     public static let sessionsPerWeekRange = 3...4
@@ -227,6 +243,30 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         case .retest:
             return ([], "The same fitness test as at the start, to measure your progress. Rest well the day before.")
         }
+    }
+
+    // MARK: - Zone matcher
+
+    /// Whether sessions of this type start with the zone matcher on.
+    public func usesZoneMatcher(_ k: Kind) -> Bool { k.matcherZone != nil && (zoneMatcher?[k.rawValue] ?? k.matcherDefault) }
+
+    public mutating func setZoneMatcher(_ k: Kind, _ on: Bool) {
+        guard k.matcherZone != nil else { return }
+        var m = zoneMatcher ?? [:]
+        m[k.rawValue] = on == k.matcherDefault ? nil : on
+        zoneMatcher = m.isEmpty ? nil : m
+    }
+
+    /// How the zone matcher runs a session, with today's heart-rate zones. Nil when it doesn't suit it.
+    public func matcher(for s: Session, zones: [FitnessTest.Zone], maxHR: Int?) -> WorkoutRunner.ZoneMatcher? {
+        guard let z = s.kind.matcherZone, zones.indices.contains(z - 1) else { return nil }
+        let main = s.workout.steps.indices.filter {
+            let l = s.workout.steps[$0].label
+            return s.kind == .threshold ? l.hasPrefix("Threshold") : l == "Easy" || l == "Steady"
+        }
+        guard !main.isEmpty else { return nil }
+        return .init(zone: z, low: zones[z - 1].low, high: zones[z - 1].high, steps: Set(main), minKmh: paces.recoveryKmh,
+                     maxHR: maxHR, easeOffOnly: s.kind == .threshold)
     }
 
     // MARK: - Progress

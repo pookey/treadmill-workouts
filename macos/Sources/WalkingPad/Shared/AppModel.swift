@@ -358,7 +358,13 @@ final class AppModel: ObservableObject {
 
     func choose(_ w: Workout) {
         chosen = w
-        runner = makeRunner(w)
+        let r = makeRunner(w)
+        // However a plan session is started, here or from the Watch.
+        if let p = plan, let s = p.session(named: w.name), let zones = hrZones {
+            r.zoneMatcher = p.matcher(for: s, zones: zones, maxHR: maxHR)
+            r.setZoneMatching(p.usesZoneMatcher(s.kind))
+        }
+        runner = r
     }
 
     // MARK: - Outside
@@ -777,6 +783,13 @@ final class AppModel: ObservableObject {
     /// A finished plan workout (here, or sent over from the other device) ticks off its session.
     private func recordPlan(_ s: HealthSession) {
         guard var p = plan, p.record(s) != nil else { return }
+        savePlan(p)
+    }
+
+    /// Whether this type of session starts with the zone matcher on.
+    func setPlanMatcher(_ k: TrainingPlan.Kind, _ on: Bool) {
+        guard var p = plan else { return }
+        p.setZoneMatcher(k, on)
         savePlan(p)
     }
 
