@@ -152,11 +152,31 @@ struct RunScreen: View {
                     .font(.callout.bold()).foregroundStyle(test.mode.colour)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let runner, let m = runner.zoneMatcher, state == .ready {
+                Toggle(isOn: Binding(get: { runner.zoneMatching }, set: { runner.setZoneMatching($0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Zone Matcher", systemImage: "heart.fill").font(.headline)
+                        Text(matcherText(m, on: runner.zoneMatching))
+                            .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch).tint(.green)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+                .padding(.top, 4)
+            }
             if let runner, !runner.pad.connected, model.peerName != nil, !runner.active {
                 Button { model.takePad() } label: { Label("Use the \(model.pad.noun) on this \(compactLayout ? "iPhone" : "Mac")", systemImage: "arrow.triangle.2.circlepath") }
                     .buttonStyle(.bordered)
             }
         }
+    }
+
+    private func matcherText(_ m: WorkoutRunner.ZoneMatcher, on: Bool) -> String {
+        guard on else { return "Off: the belt keeps to the planned speeds." }
+        return (m.easeOffOnly ? "Slows the belt if your heart rate goes over zone \(m.zone) (\(m.low)–\(m.high) bpm)."
+                : "Adjusts the speed to keep your heart rate in zone \(m.zone) (\(m.low)–\(m.high) bpm).")
+            + (model.hr.current == nil ? " Needs your strap or Watch. Without it, the speeds are as planned." : "")
     }
 
     private var stateSymbol: String? {
@@ -337,6 +357,11 @@ struct RunScreen: View {
                             Button { send(.repeatStep) } label: { Label("Start This Step Again", systemImage: "arrow.counterclockwise") }
                             Button { send(.coolDown) } label: { Label("Cool Down Now", systemImage: "wind") }
                                 .disabled(!workout.canCoolDown(at: status.clock))
+                            if let runner, runner.zoneMatcher != nil {
+                                Toggle(isOn: Binding(get: { runner.zoneMatching }, set: { runner.setZoneMatching($0) })) {
+                                    Label("Zone Matcher", systemImage: "heart.fill")
+                                }
+                            }
                         } label: { wide("More", "ellipsis") }
                             .menuIndicator(.hidden)
                             .menuStyle(.button)

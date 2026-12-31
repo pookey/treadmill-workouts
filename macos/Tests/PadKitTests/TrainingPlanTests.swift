@@ -163,4 +163,35 @@ final class TrainingPlanTests: XCTestCase {
         XCTAssertEqual(back.completions.count, 1)
         XCTAssertEqual(back.start, p.start)
     }
+
+    func testZoneMatcherDefaultsByType() throws {
+        var p = try plan(weeks: 6, perWeek: 4)
+        XCTAssertEqual(TrainingPlan.Kind.allCases.filter(p.usesZoneMatcher), [.easy, .long])
+        p.setZoneMatcher(.easy, false)
+        p.setZoneMatcher(.threshold, true)
+        p.setZoneMatcher(.norwegian4x4, true)  // doesn't suit one
+        XCTAssertEqual(TrainingPlan.Kind.allCases.filter(p.usesZoneMatcher), [.threshold, .long])
+        let back = try TrainingPlan.decoder.decode(TrainingPlan.self, from: TrainingPlan.encoder.encode(p))
+        XCTAssertEqual(back.zoneMatcher, p.zoneMatcher)
+        p.setZoneMatcher(.easy, true)
+        p.setZoneMatcher(.threshold, false)
+        XCTAssertNil(p.zoneMatcher, "back to the defaults, as in plans from before the matcher")
+    }
+
+    func testZoneMatcherSteersOnlyTheMainPart() throws {
+        let p = try plan(weeks: 6, perWeek: 4)
+        let zones = FitnessTest.heartRateZones(maxHR: 180, restingHR: nil)
+        for s in p.sessions {
+            let m = p.matcher(for: s, zones: zones, maxHR: 180)
+            XCTAssertEqual(m == nil, s.kind.matcherZone == nil, s.id)
+            guard let m else { continue }
+            XCTAssertEqual(m.low, zones[m.zone - 1].low)
+            for i in s.workout.steps.indices {
+                let step = s.workout.steps[i]
+                let main = step.duration >= 480 && step.label != "Warm up"
+                XCTAssertEqual(m.steps.contains(i), main, "\(s.id) \(step.label)")
+            }
+        }
+        XCTAssertNil(p.matcher(for: p.sessions[1], zones: [], maxHR: nil), "no zones to go by")
+    }
 }

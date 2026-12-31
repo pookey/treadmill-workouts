@@ -436,4 +436,23 @@ final class BeltTests: XCTestCase {
         XCTAssertNotEqual(r.liveStatus.target, r.workout.target(at: r.clock))
         await r.end()
     }
+
+    func testZoneMatcherOnlySteersItsStepsAndCanBeTurnedOff() async {
+        strap.current = 100
+        let r = runner([Step(10, 4, nil, "Warm up"), Step(300, 7, nil, "Easy"), Step(60, 7, 4, "Cool down")])
+        r.zoneMatcher = .init(zone: 2, low: 125, high: 139, steps: [1], minKmh: 4, maxHR: 185, easeOffOnly: false)
+        r.setZoneMatching(true)
+        await r.start()
+        XCTAssertEqual(r.target, 4)
+        await until("quicker than planned") { r.stepIndex == 1 && r.target == 7.7 }
+        r.setZoneMatching(false)
+        XCTAssertEqual(r.target, 7)
+        await until("as planned") { abs(self.pad.data.speedKmh - 7) < 0.05 }
+        r.setZoneMatching(true)
+        strap.current = 146
+        await until(200, "slowing down") { (r.target ?? 9) <= 6.4 }
+        r.coolDown()
+        XCTAssertLessThanOrEqual(r.target ?? 9, 6.5, "the cool-down doesn't speed up first")
+        await r.end()
+    }
 }

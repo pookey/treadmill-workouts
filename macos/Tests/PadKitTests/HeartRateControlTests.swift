@@ -115,4 +115,87 @@ final class HeartRateControlTests: XCTestCase {
         // Mid-zone 126.5 bpm → 6.65 km/h, started 0.5 lower.
         XCTAssertEqual(HeartRateWorkout.startSpeed(zoneIndex: 1, zone: zone, test: test), 6.2, accuracy: 0.051)
     }
+
+    // MARK: - Zone matcher
+
+    /// A slower heart: it follows speed within a minute or two, then drifts up for another 20 minutes.
+    /// Returns when it first reached the zone, how long it was in it, the peak, and the speeds.
+    private func match(_ cfg: HeartRateControl.Config, minutes: Int, on: Bool = true, base: Double, perKmh: Double = 11, drift: Double,
+                       startHR: Double) -> (reached: Int?, inZone: Int, peak: Double, speeds: [Double]) {
+        var fast = startHR, slow = 0.0, reached: Int?, inZone = 0, peak = 0.0, speeds: [Double] = []
+        var c = HeartRateControl(config: cfg, startKmh: HeartRateControl.matchingStart(cfg, hr: Int(startHR)))
+        for s in 0..<(minutes * 60) {
+            let v = on ? c.speed : cfg.plannedKmh!
+            fast += (base + perKmh * v - fast) / 50
+            slow += (drift - slow) / 500
+            let hr = fast + slow + 1.5 * sin(Double(s) / 7)  // and it's never quite steady
+            if on { c.update(t: Double(s), hr: Int(hr.rounded())) }
+            if hr >= Double(cfg.low), reached == nil { reached = s }
+            if hr >= Double(cfg.low), hr <= Double(cfg.high) { inZone += 1 }
+            peak = max(peak, hr)
+            speeds.append(v)
+        }
+        return (reached, inZone, peak, speeds)
+    }
+
+    private func easy(_ planned: Double = 8, top: Double = 12) -> HeartRateControl.Config {
+        .matching(low: 125, high: 139, plannedKmh: planned, minKmh: 4.5, topKmh: top, maxHR: 185)
+    }
+
+    func testMatcherReachesTheZoneSoonerWithoutOvershooting() {
+        // At a steady 8.0 this heart ends mid-zone, after a long climb.
+        let steady = match(easy(), minutes: 40, on: false, base: 28, drift: 17, startHR: 90)
+        let matched = match(easy(), minutes: 40, base: 28, drift: 17, startHR: 90)
+        XCTAssertLessThan(try XCTUnwrap(matched.reached), try XCTUnwrap(steady.reached) * 2 / 3)
+        XCTAssertGreaterThan(matched.inZone, steady.inZone + 180)
+        XCTAssertLessThanOrEqual(matched.peak, 141)
+        XCTAssertLessThanOrEqual(matched.speeds.max()!, 8.8, "never far from the plan")
+        XCTAssertEqual(matched.speeds.last!, 8.0, accuracy: 0.31, "and back near it at the end")
+    }
+
+    func testMatcherSlowsWhenThePlanIsTooFast() {
+        let steady = match(easy(), minutes: 40, on: false, base: 45, drift: 17, startHR: 95)
+        let matched = match(easy(), minutes: 40, base: 45, drift: 17, startHR: 95)
+        XCTAssertGreaterThan(steady.peak, 145)
+        XCTAssertLessThan(matched.peak, 143)
+        XCTAssertGreaterThan(matched.inZone, 30 * 60)
+        XCTAssertLessThan(matched.speeds.last!, 8)
+    }
+
+    func testMatcherChangesSpeedGently() {
+        let v = match(easy(), minutes: 40, base: 28, drift: 17, startHR: 90).speeds
+        let changes = zip(v, v.dropFirst()).filter { $0 != $1 }
+        XCTAssertLessThan(changes.count, 25)
+        XCTAssert(changes.allSatisfy { abs($1 - $0) <= 0.31 })
+    }
+
+    func testMatcherLimits() {
+        XCTAssertEqual(easy(8).maxKmh, 9.6, accuracy: 0.001)
+        XCTAssertEqual(easy(8, top: 8.2).maxKmh, 8.2)
+        XCTAssertEqual(easy(6).maxKmh, 6.2, "a walk stays a walk")
+        XCTAssertEqual(HeartRateControl.matchingStart(easy(8), hr: 130), 8, "already in the zone")
+        XCTAssertEqual(HeartRateControl.matchingStart(easy(8), hr: nil), 8, "no heart rate: as planned")
+        // Threshold: heart rate well below the zone never makes it faster than planned.
+        let t = HeartRateControl.Config.matching(low: 155, high: 170, plannedKmh: 10, minKmh: 4.5, topKmh: 12, maxHR: 185, easeOffOnly: true)
+        XCTAssertEqual(match(t, minutes: 20, base: 20, drift: 5, startHR: 120).speeds.max(), 10)
+        XCTAssertLessThan(match(t, minutes: 20, base: 60, drift: 15, startHR: 150).speeds.last!, 10)
+    }
+
+    func testMatcherKeepsToThePlanWithoutHeartRate() {
+        var c = HeartRateControl(config: easy(), startKmh: 8.8)
+        for s in 0..<20 { c.update(t: Double(s), hr: 110) }
+        for s in 20..<200 { c.update(t: Double(s), hr: nil) }
+        XCTAssertEqual(c.speed, 8, "back to the planned speed, not a walk")
+    }
+
+    func testMatcherRespectsYourOwnChanges() {
+        var c = HeartRateControl(config: easy(), startKmh: 8.8)
+        for s in 0..<30 { c.update(t: Double(s), hr: 110) }
+        c.adopt(7.5, at: 30)
+        for s in 30..<600 { c.update(t: Double(s), hr: 112) }
+        XCTAssertEqual(c.speed, 7.5, "you slowed down, so it doesn't speed back up")
+        c.adopt(9, at: 600)
+        for s in 600..<1200 { c.update(t: Double(s), hr: min(134, 112 + (s - 600) / 20)) }
+        XCTAssertEqual(c.speed, 9, "you sped up and are in the zone, so it stays")
+    }
 }

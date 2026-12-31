@@ -386,6 +386,9 @@ struct PlanSessionRow<Trailing: View>: View {
                 Text("\(plan.date(of: s).formatted(.dateTime.weekday(.abbreviated).day().month())) · \(formatDuration(Double(s.workout.duration)))")
                     .font(.subheadline)
                 Text(s.detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if c == nil, plan.usesZoneMatcher(s.kind) {
+                    Label("Zone matcher on", systemImage: "heart.fill").font(.caption).foregroundStyle(.secondary)
+                }
                 if preview, s.kind != .retest {
                     ProfileChart(workout: s.workout).frame(height: 36).clipShape(RoundedRectangle(cornerRadius: 4)).padding(.top, 4)
                 }
@@ -444,6 +447,7 @@ struct PlanView: View {
                 Tile(title: "VO2max", value: vo2Text(plan))
                 Tile(title: "Threshold km/h", value: thresholdText(plan))
             }
+            matcher(plan)
             ForEach(1...plan.weeks, id: \.self) { w in
                 Text(plan.weekTitle(w)).font(.headline).padding(.top, 6)
                 ForEach(plan.sessions.filter { $0.week == w }) { row(plan, $0) }
@@ -453,6 +457,30 @@ struct PlanView: View {
         .confirmationDialog("Delete the training plan and its progress?", isPresented: $confirmDelete) {
             Button("Delete Plan", role: .destructive) { model.deletePlan(); onClose() }
         }
+    }
+
+    /// Which types of session start with the zone matcher on.
+    private func matcher(_ plan: TrainingPlan) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Zone Matcher", systemImage: "heart.fill").font(.headline)
+            Text("Adjusts the belt to keep your heart rate in the right zone. You can also turn it on or off for a single workout before you start.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(TrainingPlan.Kind.matchable.filter { k in plan.sessions.contains { $0.kind == k } }, id: \.self) { k in
+                Toggle(isOn: Binding(get: { plan.usesZoneMatcher(k) }, set: { model.setPlanMatcher(k, $0) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(k.title)
+                        Text(k == .threshold ? "Only slows down, if you go over zone 4" : "Keeps you in zone 2")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch).tint(.green)
+            }
+            Text("4×4s and 30/15s always keep to their set speeds. Heart rate lags too far behind to steer reps that short.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
     }
 
     /// The latest test after the plan started, against the plan's starting test.

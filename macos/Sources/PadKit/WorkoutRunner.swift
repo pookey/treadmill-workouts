@@ -72,8 +72,40 @@ public final class WorkoutRunner: ObservableObject {
         public init(control: HeartRateControl.Config, zoneName: String) { self.control = control; self.zoneName = zoneName }
     }
     public var heartRateMode: HeartRateConfig?
+
+    /// The zone matcher this workout can use: chosen steps keep to a heart-rate zone, close to their planned speed.
+    public struct ZoneMatcher: Equatable, Sendable {
+        /// Heart-rate zone, 1–5, and its range in bpm.
+        public var zone: Int
+        public var low: Int
+        public var high: Int
+        public var steps: Set<Int>
+        /// The slowest it goes.
+        public var minKmh: Double
+        public var maxHR: Int?
+        /// Never faster than planned.
+        public var easeOffOnly: Bool
+    }
+    /// Nil when the workout doesn't suit one.
+    public var zoneMatcher: ZoneMatcher?
+    @Published public private(set) var zoneMatching = false
+    /// The speed matched steps ended at, so a cool-down doesn't start by speeding up.
+    private var matchedKmh: Double?
+
+    /// Turns the zone matcher on or off, at any point. Off goes back to the planned speed.
+    public func setZoneMatching(_ on: Bool) {
+        guard zoneMatcher != nil, on != zoneMatching else { return }
+        zoneMatching = on
+        if hrControl != nil { hrControl = nil; message = "" }
+        matchedKmh = nil
+        forceSpeed = true
+        if state == .running { driveBelt() }
+        sendStatus(force: true)
+    }
+
+    private var inMatchedStep: Bool { zoneMatching && zoneMatcher?.steps.contains(stepIndex) == true }
     @Published public private(set) var hrControl: HeartRateControl?
-    public var inHeartRateStep: Bool { heartRateMode != nil && currentStep?.label == HeartRateWorkout.stepLabel }
+    public var inHeartRateStep: Bool { (heartRateMode != nil && currentStep?.label == HeartRateWorkout.stepLabel) || inMatchedStep }
 
     /// Nil turns step-off detection off.
     public var stepOff: StepOff? = StepOff()
@@ -164,7 +196,9 @@ public final class WorkoutRunner: ObservableObject {
     private func target(at t: Double) -> Double? {
         if workout.free != nil { return workout.target(at: t) == nil ? nil : freeKmh }
         if inHeartRateStep, let c = hrControl { return c.speed }
-        return workout.target(at: t).map { $0 * speedScale }
+        let planned = workout.target(at: t).map { $0 * speedScale }
+        if let m = matchedKmh, stepIndex == workout.coolDownIndex { return planned.map { min($0, m) } }
+        return planned
     }
 
     /// The incline to be at now, or nil to leave it as it is: apps can't set it, or neither the workout nor
@@ -445,6 +479,7 @@ public final class WorkoutRunner: ObservableObject {
     private func jump(to t: Double) {
         let was = clock
         closeLap()
+        if inMatchedStep { hrControl = nil }  // what it knew was from another point in the workout
         clock = t
         cue(from: was)
         if stepIndex < workout.steps.count { openLap() }
@@ -667,18 +702,26 @@ public final class WorkoutRunner: ObservableObject {
     }
 
     private func updateHeartRateMode(stepChanged: Bool) {
-        guard let cfg = heartRateMode else { return }
         guard inHeartRateStep, let step = currentStep else {
             if hrControl != nil { hrControl = nil; message = "" }
             return
         }
         if hrControl == nil || stepChanged {
-            hrControl = HeartRateControl(config: cfg.control, startKmh: step.speedFrom * speedScale)
+            if inMatchedStep, let m = zoneMatcher {
+                let cfg = HeartRateControl.Config.matching(low: m.low, high: m.high, plannedKmh: step.speedFrom * speedScale, minKmh: m.minKmh,
+                                                           topKmh: pad.topSpeedKmh, maxHR: m.maxHR, easeOffOnly: m.easeOffOnly)
+                // Turned on part-way through a step: from the planned speed, with no quicker start.
+                let fresh = workout.locate(clock).1 < 5
+                hrControl = HeartRateControl(config: cfg, startKmh: fresh ? HeartRateControl.matchingStart(cfg, hr: hr.current) : cfg.plannedKmh ?? step.speedFrom)
+            } else if let cfg = heartRateMode {
+                hrControl = HeartRateControl(config: cfg.control, startKmh: step.speedFrom * speedScale)
+            }
         }
         guard var c = hrControl else { return }
         c.update(t: clock, hr: hr.current)
         hrControl = c
-        if speedFailures == 0 { message = c.describe(zoneName: cfg.zoneName) }
+        if inMatchedStep { matchedKmh = c.speed }
+        if speedFailures == 0 { message = c.describe(zoneName: inMatchedStep ? "Z\(zoneMatcher?.zone ?? 0)" : heartRateMode?.zoneName ?? "") }
     }
 
     /// Beeps and spoken cues for the clock moving on from `was` (see CuePlanner).
