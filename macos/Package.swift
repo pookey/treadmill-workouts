@@ -5,7 +5,7 @@ var targets: [Target] = [
     // Everything without a screen or a radio: protocol bytes, the pad client, the workout runner, workouts, FIT.
     // Unit-tested against a pretend pad, on macOS and on Linux.
     .target(name: "PadKit", path: "Sources/PadKit"),
-    .testTarget(name: "PadKitTests", dependencies: ["PadKit"], path: "Tests/PadKitTests"),
+    .testTarget(name: "PadKitTests", dependencies: ["PadKit"], path: "Tests/PadKitTests", exclude: ["Fixtures"]),
 ]
 #if os(macOS)
 targets.append(.executableTarget(name: "WalkingPad", dependencies: ["PadKit"], path: "Sources/WalkingPad"))
