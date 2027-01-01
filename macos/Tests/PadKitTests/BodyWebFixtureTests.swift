@@ -47,6 +47,11 @@ final class BodyWebFixtureTests: XCTestCase {
         cut.joints = [:]
         out.append(made(p, [arms, good[1]]))
         out.append(made(p, [turned, torn, cut]))
+        var handle = good[1]
+        for y in 310..<330 { for x in 170..<240 { handle.mask.pixels[y * 480 + x] = true } }
+        var arm = good[1]
+        arm.joints[.rightElbow]!.x -= 40
+        out.append(made(p, [good[0], handle, arm]))
         return out
     }
 

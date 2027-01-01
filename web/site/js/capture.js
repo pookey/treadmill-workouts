@@ -95,7 +95,7 @@ export class Capture {
     try {
       const frames = [], photos = { front: [], side: [] }, seen = [];
       for (const view of ['front', 'side']) {
-        const text = view === 'front' ? 'Face the phone and step back until all of you is in view.' : 'Turn left, so your right shoulder points at the phone. Look straight ahead, then stand still.';
+        const text = view === 'front' ? 'Face the phone and step back until all of you is in view.' : 'Turn left, so your right shoulder points at the phone. Look straight ahead, and let your arms hang straight down, with your hands on the sides of your thighs. Then stand still.';
         this.view = view; this.latest = null; this.trouble = null; this.instructing = true;
         this.#tell({ view, taken: 0, message: text, good: false });
         await Promise.race([this.voice.say(text), watching]);
