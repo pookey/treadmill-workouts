@@ -103,6 +103,32 @@ struct BodyShape {
         return Double(w * h - outside - body) / Double(max(body, 1))
     }
 
+    /// Which way someone standing sideways looks in the photo, by their feet: toes reach further from the shin than heels.
+    var facesRight: Bool {
+        let h = Double(height), shins = rows[Int(0.78 * h)..<Int(0.86 * h)].compactMap { r in r.first.map { Double($0.from + r.last!.to) / 2 } }.sorted()
+        let feet = rows[Int(0.86 * h)...].flatMap { $0 }
+        guard !shins.isEmpty, let a = feet.map(\.from).min(), let b = feet.map(\.to).max() else { return true }
+        return Double(a + b) / 2 >= shins[shins.count / 2]
+    }
+
+    /// Something sticking out behind someone standing sideways, between the shoulder blades and the thighs: a door
+    /// handle, furniture or a hand. A back and a bottom curve gently; this is short, or starts suddenly. In 706 of
+    /// BodyM's side outlines 13 have one, nearly all a hand behind the body.
+    var bumpBehind: Bool {
+        let h = Double(height), right = facesRight
+        // How far back the body reaches in each row.
+        let back = rows.map { r in r.isEmpty ? -Double(maskWidth) : right ? -Double(r[0].from) : Double(r.last!.to) }
+        let half = Int(0.045 * h), step = max(1, Int(0.012 * h)), part = Int(0.26 * h)..<Int(0.64 * h)
+        if part.contains(where: { abs(back[$0 + step] - back[$0]) > 0.025 * h }) { return true }
+        func around(_ y: Int, _ v: [Double], _ pick: (Double, Double) -> Double) -> Double {
+            let near = v[max(y - half, 0)...min(y + half, v.count - 1)]
+            return near.dropFirst().reduce(near.first!, pick)
+        }
+        // Without anything shorter than 9% of the height.
+        let least = back.indices.map { around($0, back, min) }
+        return part.contains { back[$0] - around($0, least, max) > 0.018 * h }
+    }
+
     /// The middle of the body, left to right: the middle of the widest run between the ribs and the hips.
     var centre: Double {
         let m = band(34, 46).compactMap { rows[$0].max { $0.width < $1.width }?.middle }.sorted()

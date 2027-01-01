@@ -2,7 +2,7 @@ import Foundation
 
 /// What's wrong with a photo, said so it can be put right.
 public enum BodyShotProblem: Equatable, Sendable {
-    case nobody, tooClose, tooFar, cutOff, armsIn, notFacing, notSideways, tilted, broken
+    case nobody, tooClose, tooFar, cutOff, armsIn, notFacing, notSideways, armsMoved, behind, tilted, broken
     public var spoken: String {
         switch self {
         case .nobody: "I can't see you. Step in front of the camera."
@@ -12,6 +12,8 @@ public enum BodyShotProblem: Equatable, Sendable {
         case .armsIn: "Hold your arms further out, so there's a gap all the way down to your hands."
         case .notFacing: "Turn to face the camera."
         case .notSideways: "Turn sideways to the camera."
+        case .armsMoved: "Let your arms hang straight down, with your hands resting on the sides of your thighs."
+        case .behind: "Something behind you is touching your outline. Step clear of it, and keep your hands off your back."
         case .tilted: "Stand up straight, and check the phone isn't leaning."
         case .broken: "I can't make out all of you. Try more even light, or a plainer background."
         }
@@ -43,6 +45,8 @@ public enum BodyShotCheck {
         case .side:
             if let across, across > 0.12 { return .notSideways }
             if across == nil, arms.count == 2 { return .notSideways }
+            if let hang = hang(s, j), !hang.isLoose { return .armsMoved }
+            if s.bumpBehind { return .behind }
         }
         // Leaning: the neck well to one side of the hips.
         if frame.view == .front, let neck = j[.neck], let l = j[.leftHip], let r = j[.rightHip] {
@@ -67,6 +71,26 @@ public enum BodyShotCheck {
                 row < s.height && s.rows[row].contains { Double($0.from) - near < p.x && p.x < Double($0.to) + near }
             }
         }
+    }
+
+    /// How far the near arm's elbow and wrist are in front of the line from shoulder to hip in the side view, as shares
+    /// of the height. Behind is below zero.
+    struct Hang {
+        var elbow: Double, wrist: Double?
+        /// The upper arm is the back edge of the chest, and the hand the front edge of the hips: an arm that moves changes both.
+        var isLoose: Bool { (-0.05...0.03).contains(elbow) && (-0.05...0.08).contains(wrist ?? 0) }
+    }
+
+    /// Nil when the arm wasn't found.
+    static func hang(_ s: BodyShape, _ j: [BodyJoint: BodyPoint]) -> Hang? {
+        let right = s.facesRight  // the way the person looks in the photo: their right arm is then the near one
+        guard let shoulder = j[right ? .rightShoulder : .leftShoulder], let hip = j[right ? .rightHip : .leftHip],
+              let elbow = j[right ? .rightElbow : .leftElbow], hip.y > shoulder.y else { return nil }
+        func ahead(_ p: BodyPoint) -> Double {
+            let line = shoulder.x + (hip.x - shoulder.x) * (p.y - shoulder.y) / (hip.y - shoulder.y)
+            return (p.x - line) * (right ? 1 : -1) / Double(s.height)
+        }
+        return Hang(elbow: ahead(elbow), wrist: j[right ? .rightWrist : .leftWrist].map(ahead))
     }
 
     /// An arm, a hand or its shadow joined to the body in the front view: it would count as waist, hips or thigh.

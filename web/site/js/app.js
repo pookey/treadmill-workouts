@@ -288,8 +288,8 @@ function before() {
   const tips = [
     ['Stand the phone upright', 'Straight up, not leaning back, about waist high and 2 to 3 metres from where you’ll stand. Leave it there for both views.'],
     ['Wear fitted clothes, tie long hair up', 'Loose clothes and hair are measured as if they were you. Wear the same each time.'],
-    ['Same place, light and time of day', 'A plain wall behind you works best, with nobody else in view.'],
-    ['Arms and legs apart', 'Leave a gap all the way down to your hands, with your feet slightly apart. For the side photos, arms relaxed.'],
+    ['Same place, light and time of day', 'A plain wall behind you works best, clear of door handles and furniture, with nobody else in view.'],
+    ['Arms and legs apart', 'Leave a gap all the way down to your hands, with your feet slightly apart. For the side photos, let your arms hang straight down, with your hands on the sides of your thighs.'],
     ['Sound on', 'Turn silent mode off and the volume up. Once you’ve started, just follow the voice.'],
   ];
   load().catch(() => {});  // a head start

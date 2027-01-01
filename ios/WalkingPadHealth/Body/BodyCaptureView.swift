@@ -136,10 +136,10 @@ final class BodyCaptureModel: ObservableObject {
     }
     private var awake = false
 
-    /// Leaning more than about 8 degrees any way: what's nearer the camera comes out bigger, so sizes shift.
+    /// Leaning more than about 5 degrees any way: what's nearer the camera comes out bigger, so sizes shift.
     private var leaning: Bool {
         guard let g = motion.deviceMotion?.gravity else { return false }
-        return abs(g.z) > 0.14 || abs(g.x) > 0.14
+        return abs(g.z) > 0.09 || abs(g.x) > 0.09
     }
 
     private func run() async {
@@ -169,7 +169,7 @@ final class BodyCaptureModel: ObservableObject {
                 trouble = nil
                 camera.look(for: v)
                 instructing = true
-                message = v == .front ? "Face the phone and step back until all of you is in view" : "Turn left, so your right shoulder points at the phone. Look straight ahead"
+                message = v == .front ? "Face the phone and step back until all of you is in view" : "Turn left, so your right shoulder points at the phone. Look straight ahead, and let your arms hang straight down, with your hands on the sides of your thighs"
                 await voice.say(message + (v == .front ? "." : ". Then stand still."))
                 if v == .side { try await Task.sleep(for: .seconds(2.5)) }
                 instructing = false
@@ -386,9 +386,9 @@ private struct BodyIntroPage: View {
                 Divider()
                 tip("tshirt", "Wear fitted clothes", "Loose ones are measured as if they were you. Wear the same each time.")
                 Divider()
-                tip("sun.max", "Same place, light and time of day", "A plain wall behind you works best, with nobody else in view.")
+                tip("sun.max", "Same place, light and time of day", "A plain wall behind you works best, clear of door handles and furniture, with nobody else in view.")
                 Divider()
-                tip("figure.arms.open", "Arms well away from your sides", "Leave a gap all the way down to your hands, with your feet slightly apart. For the side photos, arms relaxed.")
+                tip("figure.arms.open", "Arms well away from your sides", "Leave a gap all the way down to your hands, with your feet slightly apart. For the side photos, let your arms hang straight down, with your hands on the sides of your thighs.")
             }
             Card {
                 Text("Camera").font(.headline)

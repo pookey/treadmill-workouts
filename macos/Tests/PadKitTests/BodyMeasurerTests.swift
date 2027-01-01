@@ -159,6 +159,46 @@ final class BodyMeasurerTests: XCTestCase {
         XCTAssertEqual(BodyShotCheck.problem(in: hand), .armsIn)
     }
 
+    /// Adds a block to the back edge of a side photo: in front of the camera these people look to the right.
+    private func sticking(out cm: Double, from a: Double, to b: Double, _ f: BodyFrame) -> BodyFrame {
+        var out = f
+        let more = Int(cm / man.heightCm * 540)
+        for y in (50 + Int(a * 540))..<(50 + Int(b * 540)) {
+            let edge = (0..<480).first { f.mask.pixels[y * 480 + $0] }!
+            for x in (edge - more)..<edge { out.mask.pixels[y * 480 + x] = true }
+        }
+        return out
+    }
+
+    func testAThingBehindYouIsRefusedFromTheSide() throws {
+        let side = shots(man)[1]
+        XCTAssertTrue(try XCTUnwrap(BodyShape(side.mask)).facesRight)
+        // A door handle, and one with its shadow.
+        for (a, b) in [(0.44, 0.46), (0.48, 0.52), (0.40, 0.55)] {
+            let f = sticking(out: 5, from: a, to: b, side)
+            XCTAssertEqual(BodyShotCheck.problem(in: f), .behind, "\(a)")
+            // The other way round.
+            var turned = f
+            for y in 0..<640 { for x in 0..<480 { turned.mask.pixels[y * 480 + x] = f.mask.pixels[y * 480 + 479 - x] } }
+            turned.joints = f.joints.mapValues { BodyPoint(x: 479 - $0.x, y: $0.y) }
+            XCTAssertEqual(BodyShotCheck.problem(in: turned), .behind, "\(a), turned")
+        }
+        // Big hips are not a thing behind you.
+        XCTAssertNil(BodyShotCheck.problem(in: shots(man, [.hips: 114])[1]))
+    }
+
+    func testAnArmHeldOutOfPlaceIsRefusedFromTheSide() {
+        for (joint, by) in [(BodyJoint.rightElbow, -40.0), (.rightElbow, 30), (.rightWrist, 60), (.rightWrist, -40)] {
+            var f = shots(man)[1]
+            f.joints[joint]!.x += by
+            XCTAssertEqual(BodyShotCheck.problem(in: f), .armsMoved, "\(joint), \(by)")
+            // The far arm is hidden behind the body, so where it seems to be says little.
+            f = shots(man)[1]
+            f.joints[joint == .rightElbow ? .leftElbow : .leftWrist]!.x += by
+            XCTAssertNil(BodyShotCheck.problem(in: f))
+        }
+    }
+
     func testHipsAreMeasuredAcrossBothLegsWhereTheyPart() throws {
         let both = shots(man), whole = try XCTUnwrap(BodyMeasurer.measure(both, profile: man))
         // The legs part a little higher, right under the middle of the body, or a few pixels to either side of it.

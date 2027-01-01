@@ -118,6 +118,30 @@ export class Shape {
     return (w * h - outside - body) / Math.max(body, 1);
   }
 
+  /// Which way someone standing sideways looks in the photo, by their feet: toes reach further from the shin than heels.
+  get facesRight() {
+    const h = this.height, at = v => Math.trunc(v * h);
+    const shins = this.rows.slice(at(0.78), at(0.86)).filter(r => r.length).map(r => (r[0].from + r[r.length - 1].to) / 2);
+    const feet = this.rows.slice(at(0.86)).flat();
+    if (!shins.length || !feet.length) return true;
+    return (Math.min(...feet.map(r => r.from)) + Math.max(...feet.map(r => r.to))) / 2 >= median(shins);
+  }
+
+  /// Something sticking out behind someone standing sideways, between the shoulder blades and the thighs: a door
+  /// handle, furniture or a hand. A back and a bottom curve gently; this is short, or starts suddenly.
+  get bumpBehind() {
+    const h = this.height, right = this.facesRight, at = v => Math.trunc(v * h);
+    // How far back the body reaches in each row.
+    const back = this.rows.map(r => (!r.length ? -this.maskWidth : right ? -r[0].from : r[r.length - 1].to));
+    const half = at(0.045), step = Math.max(1, at(0.012)), around = (v, y, pick) => pick(...v.slice(Math.max(y - half, 0), y + half + 1));
+    // Without anything shorter than 9% of the height.
+    const least = back.map((_, y) => around(back, y, Math.min));
+    for (let y = at(0.26); y < at(0.64); y++) {
+      if (Math.abs(back[y + step] - back[y]) > 0.025 * h || back[y] - around(least, y, Math.max) > 0.018 * h) return true;
+    }
+    return false;
+  }
+
   /// The middle of the body, left to right: the middle of the widest run between the ribs and the hips.
   get centre() {
     const m = this.band(34, 46).map(y => this.widest(y)).filter(Boolean).map(middle);
@@ -328,6 +352,8 @@ export const PROBLEMS = {
   armsIn: "Hold your arms further out, so there's a gap all the way down to your hands.",
   notFacing: 'Turn to face the camera.',
   notSideways: 'Turn sideways to the camera.',
+  armsMoved: 'Let your arms hang straight down, with your hands resting on the sides of your thighs.',
+  behind: 'Something behind you is touching your outline. Step clear of it, and keep your hands off your back.',
   tilted: "Stand up straight, and check the phone isn't leaning.",
   broken: "I can't make out all of you. Try more even light, or a plainer background.",
 };
@@ -356,7 +382,12 @@ export function problem({ view, mask, joints: j = {} }) {
       const up = (j.leftHip.y + j.rightHip.y) / 2 - j.neck.y;
       if (up > 0 && Math.abs(j.neck.x - (j.leftHip.x + j.rightHip.x) / 2) > 0.12 * up) return 'tilted';
     }
-  } else if (across !== null ? across > 0.12 : arms.length === 2) return 'notSideways';
+  } else {
+    if (across !== null ? across > 0.12 : arms.length === 2) return 'notSideways';
+    const arm = hang(s, j);
+    if (arm && !arm.loose) return 'armsMoved';
+    if (s.bumpBehind) return 'behind';
+  }
   return s.holes > 0.012 ? 'broken' : null;
 }
 
@@ -376,6 +407,18 @@ function matches(s, j) {
     }
     return false;
   });
+}
+
+/// How far the near arm's elbow and wrist are in front of the line from shoulder to hip in the side view, as shares of
+/// the height. Behind is below zero. Null when the arm wasn't found.
+export function hang(s, j) {
+  const right = s.facesRight, near = right ? 'right' : 'left';  // looking right in the photo, the right arm is the near one
+  const shoulder = j[`${near}Shoulder`], hip = j[`${near}Hip`], e = j[`${near}Elbow`], w = j[`${near}Wrist`];
+  if (!shoulder || !hip || !e || hip.y <= shoulder.y) return null;
+  const ahead = p => (p.x - shoulder.x - (hip.x - shoulder.x) * (p.y - shoulder.y) / (hip.y - shoulder.y)) * (right ? 1 : -1) / s.height;
+  const elbow = ahead(e), wrist = w ? ahead(w) : null;
+  // The upper arm is the back edge of the chest, and the hand the front edge of the hips: an arm that moves changes both.
+  return { elbow, wrist, loose: elbow >= -0.05 && elbow <= 0.03 && (wrist ?? 0) >= -0.05 && (wrist ?? 0) <= 0.08 };
 }
 
 /// An arm, a hand or its shadow joined to the body in the front view: it would count as waist, hips or thigh.
