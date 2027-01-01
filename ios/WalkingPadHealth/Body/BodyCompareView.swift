@@ -21,6 +21,12 @@ struct BodyCompareView: View {
                         picker("After", $after)
                     }
                     if let a = checkIn(before), let b = checkIn(after) {
+                        if let scene = Body3DScene(a, b, trend: store.trend) {
+                            NavigationLink { Body3DPage(scene: scene) } label: {
+                                Label("See It in 3D", systemImage: "rotate.3d").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent).tint(.green).controlSize(.large)
+                        }
                         outlines(a, b)
                         changes(a, b)
                         photos(a, b)
@@ -66,7 +72,7 @@ struct BodyCompareView: View {
     private func changes(_ a: BodyCheckIn, _ b: BodyCheckIn) -> some View {
         Card {
             Text("What changed").font(.headline)
-            ForEach(BodyPart.allCases) { part in
+            ForEach(BodyPart.listed { store.trend.change(.photo($0), from: a.id, to: b.id) != nil }) { part in
                 if let c = store.trend.change(.photo(part), from: a.id, to: b.id) { row(part.name, c) }
             }
             if let c = store.trend.change(.bodyFat, from: a.id, to: b.id) { row("Body fat", c, unit: "points") }
@@ -214,7 +220,7 @@ struct BodyDetailView: View {
                 Text("Measured by an earlier version of the app, which could misread photos. It's left out of your trends, and you can delete it.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(BodyPart.allCases) { part in
+            ForEach(BodyPart.listed { c.result?.sizes[$0] != nil }) { part in
                 if let s = c.result?.sizes[part] {
                     VStack(alignment: .leading, spacing: 2) {
                         LabeledContent(part.name, value: cmText(s.cm)).font(.body.bold())

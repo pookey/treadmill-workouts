@@ -517,7 +517,7 @@ private struct BodyReviewPage: View {
                 }
             }
             Card {
-                ForEach(BodyPart.allCases.filter { result.sizes[$0] != nil }) { part in
+                ForEach(BodyPart.listed { result.sizes[$0] != nil }) { part in
                     if let s = result.sizes[part] {
                         LabeledContent(part.name) { Text(String(format: "%.1f cm", s.cm)).monospacedDigit().foregroundStyle(.primary) }
                     }

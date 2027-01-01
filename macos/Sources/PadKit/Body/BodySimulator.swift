@@ -13,7 +13,7 @@ public enum BodySimulator {
     private static let armpit = 0.31, crotch = 0.56, armSlope = 0.42
 
     /// How much wider than the average man each part is.
-    private struct Build { var scale: [BodyPart: Double] = Dictionary(uniqueKeysWithValues: BodyPart.allCases.map { ($0, 1) }) }
+    private struct Build { var scale: [BodyPart: Double] = Dictionary(uniqueKeysWithValues: BodyPart.original.map { ($0, 1) }) }
 
     /// Sizes for someone of this height and weight, where none are given.
     static func usual(_ p: BodyProfile) -> [BodyPart: Double] {
@@ -31,14 +31,14 @@ public enum BodySimulator {
         var build = Build()
         for _ in 0..<12 {
             let got = BodyMeasurer.sizes(front(build), side(build), profile)
-            for part in BodyPart.allCases {
+            for part in BodyPart.original {
                 guard let w = want[part], let g = got[part] else { continue }
                 build.scale[part] = min(max(build.scale[part]! * (1 + 1.1 * (w / g - 1)), 0.4), 2.2)
             }
         }
         var rng = Dice(state: jitter)
         func wobble(_ by: Double) -> Double { jitter == 0 ? 0 : (rng.next() * 2 - 1) * by }
-        for p in BodyPart.allCases { build.scale[p]! *= 1 + wobble(0.012) }
+        for p in BodyPart.original { build.scale[p]! *= 1 + wobble(0.012) }
         return draw(view, build, tall: 540 * (1 + wobble(0.02)), x: Double(width) / 2 + wobble(12), arms: armSlope * (1 + wobble(0.15)))
     }
 

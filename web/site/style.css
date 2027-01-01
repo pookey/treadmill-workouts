@@ -62,3 +62,4 @@ body.shooting main { max-width: none; height: 100dvh; padding: calc(8px + env(sa
 .say { text-align: center; min-height: 7.4rem; display: grid; align-content: start; gap: 6px; }
 .say strong { font-size: 1.5rem; line-height: 1.2; }
 .dots { letter-spacing: 6px; color: var(--green); }
+.overlay { display: block; width: 100%; }

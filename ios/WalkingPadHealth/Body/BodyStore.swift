@@ -17,7 +17,8 @@ final class BodyStore: ObservableObject {
     let health = BodyHealth()
 
     private struct File: Codable {
-        var version = 1
+        /// 2: left and right, forearms, top of the hips, neck and shoulders.
+        var version = 2
         var heightCm: Double?
         var sex: BodySex?
         var keepPhotos = true
@@ -71,7 +72,7 @@ final class BodyStore: ObservableObject {
         guard FileManager.default.fileExists(atPath: file.path) else { loaded = true; return }
         guard let data = try? Data(contentsOf: file) else { return }  // locked: tried again when the tab opens
         struct Version: Decodable { var version: Int }
-        if let v = try? JSONDecoder().decode(Version.self, from: data), v.version > 1 {
+        if let v = try? JSONDecoder().decode(Version.self, from: data), v.version > 2 {
             blocked = .tooNew
             problem = StoreError.tooNew.localizedDescription
             return

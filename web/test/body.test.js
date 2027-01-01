@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { APP_PARTS, measure, outline, problem, Shape, bodyFat, METHOD } from '../site/js/body.js';
+import { measure, outline, problem, Shape, bodyFat, METHOD } from '../site/js/body.js';
 import { NEAR, PARTS, Trend } from '../site/js/trend.js';
 
 export const cases = JSON.parse(readFileSync(new URL('fixtures.json', import.meta.url))).map(c => ({
@@ -17,7 +17,7 @@ export const cases = JSON.parse(readFileSync(new URL('fixtures.json', import.met
 test('the same sizes as the iPhone app, from the same outlines', () => {
   for (const c of cases) {
     const r = measure(c.frames, c.profile);
-    const got = APP_PARTS.filter(p => r?.sizes[p]);
+    const got = Object.keys(r?.sizes ?? {});
     assert.deepEqual([...got].sort(), Object.keys(c.sizes).sort());
     for (const p of got) assert.ok(Math.abs(r.sizes[p].cm - c.sizes[p]) < 0.01, `${p}: ${r.sizes[p].cm}, app ${c.sizes[p]}`);
     if (c.bodyFat) assert.ok(Math.abs(r.bodyFat.value - c.bodyFat) < 0.01);
@@ -76,4 +76,20 @@ test('a change counts once it is bigger than the scatter', () => {
   assert.ok(same.needed('waist').cm < PARTS.waist.photo);
   const neck = new Trend([tape(0, { neck: 33 }), tape(20, { neck: 34.5 })]).change('neck');
   assert.deepEqual([neck.by, neck.clear], ['tape', true]);
+});
+
+test('the 3D figure has the sizes it is given, and small changes are drawn as none', async () => {
+  await import('../site/js/body3d.js');
+  const { Figure, PLACES, believable } = globalThis.Body3D, data = JSON.parse(readFileSync(new URL('../site/body3d.json', import.meta.url)));
+  assert.deepEqual(Object.keys(PLACES).sort(), Object.keys(PARTS).filter(p => PARTS[p].photo).sort());
+  const want = { chest: 104, waist: 97, highHips: 101, hips: 106, upperArmRight: 34, upperArmLeft: 32, forearmRight: 28, forearmLeft: 27, thighRight: 59, thighLeft: 57, calfRight: 39, calfLeft: 38 };
+  for (const sex of ['male', 'female']) {
+    const f = new Figure(data, sex), v = f.shape(want, 172);
+    for (const k in want) assert.ok(Math.abs(f.size(v, k, 172) - want[k]) < 0.3, `${sex} ${k}: ${f.size(v, k, 172)}`);
+    // An older check-in from the app, with only the averages.
+    const old = f.shape({ chest: 104, waist: 97, hips: 106, upperArm: 33, thigh: 58, calf: 38 }, 172);
+    assert.ok(Math.abs(f.size(old, 'thighLeft', 172) - 58) < 0.3 && old.every(Number.isFinite));
+  }
+  const { before, after } = believable([{ key: 'waist', before: 90, after: 88, needed: 3.8 }, { key: 'hips', before: 105, after: 100, needed: 2.9 }]);
+  assert.deepEqual([before, after], [{ waist: 89, hips: 105 }, { waist: 89, hips: 100 }]);
 });

@@ -1,5 +1,6 @@
 // The pages. Nothing here knows how measuring works (body.js) or how things are kept (store.js).
 import { measure, METHOD } from './body.js';
+import './body3d.js';
 import { askForMotion, Capture, load, Stopped, unload, Voice } from './capture.js';
 import { call, forget, photoKey, setSetting, setting, Store } from './store.js';
 import { PARTS, Trend } from './trend.js';
@@ -151,7 +152,7 @@ function home() {
       : h('.card', {}, h('p.big', {}, trend.summary), trend.checkIns.length > 1 && h('small', {}, `Since ${day(trend.checkIns[0].date)}`)),
     h('button.main', { type: 'button', onclick: () => needProfile(before) }, 'Take photos'),
     h('.buttons', {}, h('button', { type: 'button', onclick: () => needProfile(() => tapeForm()) }, 'Add tape figures'),
-      photos.length > 1 && h('button', { type: 'button', onclick: () => compare() }, 'Compare photos')),
+      photos.length > 1 && h('button', { type: 'button', onclick: () => compare() }, 'Compare')),
     !first && n < 10 && h('.card', {}, h('h2', {}, 'Teach it how much your photos vary'),
       h('p.quiet', {}, `${n} of 10 check-ins close together. Do a few over two or three days, while your body hasn’t changed. ${n < 4 ? 'From four on, it goes by your own scatter instead of typical figures.' : 'It already goes by your own scatter; more make it surer.'}`)),
     Object.keys(PARTS).map(partCard),
@@ -398,22 +399,58 @@ function sure(title, text, yes, act, no) {
   page(h('h1', {}, title), h('p', {}, text), form(yes, act), h('button', { type: 'button', onclick: no }, 'Cancel'));
 }
 
-function compare(view = 'front', a, b) {
+/// Two check-ins: the 3D figure, the outlines over each other, and the photos side by side.
+function compare(a, b, view = 'front') {
   atHome = false;
-  const all = checkIns.filter(c => c.photos);
+  const all = checkIns.filter(c => c.photos || c.result);
   a ??= all[0]; b ??= all.at(-1);
-  const choose = (now, set, label) => h('select', { 'aria-label': label, onchange: e => set(all[e.target.selectedIndex]) }, all.map(c => h('option', { selected: c === now }, day(c.date))));
-  const slot = c => { const f = h('div', {}, h('p.quiet', {}, 'Loading…')); picture(c, view).then(i => f.replaceChildren(i), e => f.replaceChildren(h('p.bad', {}, e.message))); return f; };
-  const rows = Object.entries(PARTS).flatMap(([part, p]) => {
-    const r = p.photo ? trend.photo(part) : [], x = r.find(v => v.id === a.id), y = r.find(v => v.id === b.id);
-    if (!x || !y || a === b) return [];
-    const d = y.value - x.value;
-    return [[p.name, Math.abs(d) >= Math.max(trend.needed(part).cm, 1.96 * Math.hypot(x.error, y.error)) ? `${signed(d)} cm` : 'No clear change']];
+  const choose = (now, set, label) => h('label', {}, label, h('select', { onchange: e => set(all[e.target.selectedIndex]) }, all.map(c => h('option', { selected: c === now }, day(c.date)))));
+  const both = a !== b && a.result?.method === METHOD && b.result?.method === METHOD;
+  const parts = !both ? [] : Object.entries(PARTS).flatMap(([key, p]) => {
+    const r = p.photo ? trend.photo(key) : [], x = r.find(v => v.id === a.id), y = r.find(v => v.id === b.id);
+    return x && y ? [{ key, name: p.name, before: x.value, after: y.value, needed: Math.max(trend.needed(key).cm, 1.96 * Math.hypot(x.error, y.error)) }] : [];
   });
+  const figure = h('div'), photos = h('div.card');
   page(back(home), h('h1', {}, 'Compare'),
-    h('.choice', {}, ['front', 'side'].map(v => h('button', { type: 'button', 'aria-pressed': String(v === view), onclick: () => compare(v, a, b) }, v === 'front' ? 'Front' : 'Side'))),
-    h('.pair', {}, h('figure', {}, choose(a, c => compare(view, c, b), 'Earlier'), slot(a)), h('figure', {}, choose(b, c => compare(view, a, c), 'Later'), slot(b))),
-    rows.length > 0 && table(rows));
+    h('.pair', {}, choose(a, c => compare(c, b, view), 'Earlier'), choose(b, c => compare(a, c, view), 'Later')),
+    parts.length ? figure : h('p.quiet', {}, a === b ? 'Pick two different check-ins.' : 'These can’t be compared by size: one of them was measured an older way.'),
+    both && h('.card', {}, h('h2', {}, 'Outlines'), h('.pair', {}, overlay('Front', a.result.front, b.result.front), overlay('Side', a.result.side, b.result.side)),
+      h('p.quiet', {}, 'Filled is earlier, the line is later, both at the same height. Arms and feet held differently show up here too, so go by the sizes.')),
+    a.photos && b.photos && photos);
+  if (parts.length) threeD(figure, { sex: b.profile.sex, heightCm: b.profile.heightCm, parts });
+  if (a.photos && b.photos) show(view);
+
+  function show(v) {
+    view = v;
+    const slot = (c, when) => { const f = h('figure', {}, h('p.quiet', {}, 'Loading…')); picture(c, v).then(i => f.replaceChildren(i, when), e => f.replaceChildren(h('p.bad', {}, e.message))); return f; };
+    photos.replaceChildren(h('h2', {}, 'Photos'),
+      h('.choice', {}, ['front', 'side'].map(x => h('button', { type: 'button', 'aria-pressed': String(x === v), onclick: () => show(x) }, x === 'front' ? 'Front' : 'Side'))),
+      h('.pair', {}, slot(a, 'Earlier'), slot(b, 'Later')));
+  }
+}
+
+/// One panel for as long as the page is open: browsers allow only a few 3D canvases.
+let panel = null, figureData = null;
+async function threeD(place, what) {
+  try {
+    if (!panel) {
+      place.append(h('p.quiet', {}, 'Loading the 3D figure…'));
+      figureData ??= fetch('/body3d.json').then(r => { if (!r.ok) throw new Error('The 3D figure couldn’t be loaded.'); return r.json(); });
+      const data = await figureData;
+      if (!panel) { const root = h('div'); panel = { root, view: new Body3D.Panel(root, data) }; }
+    }
+    if (!place.isConnected) return;  // another pair was picked meanwhile
+    place.replaceChildren(panel.root);
+    panel.view.show(what);
+  } catch (e) { figureData = null; place.replaceChildren(h('p.bad', {}, e.message), table(what.parts.map(p => [p.name, Math.abs(p.after - p.before) >= p.needed ? `${signed(p.after - p.before)} cm` : 'No clear change']))); }
+}
+
+function overlay(title, before, after) {
+  const c = h('canvas.overlay', { width: 330, height: 600, role: 'img', 'aria-label': `${title} outlines. The sizes are listed above.` }), x = c.getContext('2d');
+  const path = rings => { x.beginPath(); for (const ring of rings || []) { ring.forEach(([u, v], i) => x[i ? 'lineTo' : 'moveTo'](165 + u * 576, 588 - v * 576)); x.closePath(); } };
+  path(before); x.fillStyle = 'rgba(255,255,255,.35)'; x.fill('evenodd');
+  path(after); x.strokeStyle = '#3cc4ee'; x.lineWidth = 4; x.lineJoin = 'round'; x.stroke();
+  return h('figure', {}, c, h('small', {}, title));
 }
 
 // MARK: Settings

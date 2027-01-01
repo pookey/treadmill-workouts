@@ -23,15 +23,37 @@ final class BodyMeasurerTests: XCTestCase {
 
     func testAPartThatGrowsMeasuresBiggerAndTheOthersHardlyMove() throws {
         let base = BodySimulator.usual(man)
-        for part in BodyPart.allCases {
+        for part in BodyPart.original {
             let found = try [0.0, 2, 4, 6].map { more in try XCTUnwrap(BodyMeasurer.measure(shots(man, [part: base[part]! + more]), profile: man)) }
             for (a, b) in zip(found, found.dropFirst()) {
                 XCTAssertGreaterThan(b.sizes[part]!.cm, a.sizes[part]!.cm + 0.5, part.name)
             }
-            for other in BodyPart.allCases where other != part {
+            for other in BodyPart.original where other != part {
                 XCTAssertEqual(found[3].sizes[other]!.cm, found[0].sizes[other]!.cm, accuracy: 2, "\(other.name) when the \(part.name) grows")
             }
         }
+    }
+
+    func testEachLimbOnItsOwn() throws {
+        let both = shots(man), r = try XCTUnwrap(BodyMeasurer.measure(both, profile: man)).sizes
+        for p in [BodyPart.upperArm, .thigh, .calf] {
+            for s in p.sides { XCTAssertEqual(try XCTUnwrap(r[s], s.name).cm, r[p]!.cm, accuracy: 1, s.name) }
+        }
+        XCTAssertTrue((15...40).contains(try XCTUnwrap(r[.forearmLeft]).cm))
+        XCTAssertTrue((60...130).contains(try XCTUnwrap(r[.highHips]).cm))
+        // A thicker arm on the left of the photo is the person's right.
+        var front = both[0]
+        for y in 0..<640 {
+            guard let x = (0..<480).first(where: { front.mask.pixels[y * 480 + $0] }), x > 3, x < 165 else { continue }
+            for i in 1...3 { front.mask.pixels[y * 480 + x - i] = true }
+        }
+        let wider = try XCTUnwrap(BodyMeasurer.measure([front, both[1]], profile: man)).sizes
+        XCTAssertGreaterThan(wider[.upperArmRight]!.cm, r[.upperArmRight]!.cm + 1)
+        XCTAssertEqual(wider[.upperArmLeft]!.cm, r[.upperArmLeft]!.cm, accuracy: 0.3)
+    }
+
+    func testAnAverageIsListedOnlyWithoutItsSides() {
+        XCTAssertEqual(BodyPart.listed { [.waist, .thigh, .calf, .calfLeft, .calfRight].contains($0) }, [.waist, .thigh, .calfRight, .calfLeft])
     }
 
     func testShotsAreAveragedAndSingleShotsHaveNoSpread() throws {
