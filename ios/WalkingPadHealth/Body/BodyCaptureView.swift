@@ -7,12 +7,14 @@ import UIKit
 /// A check-in: how to stand, five front and five side photos taken hands-free, and what they add up to.
 /// Shown full screen. The photos are only handed on when they're used; nothing is saved here.
 struct BodyCaptureView: View {
+    private let atTapeLevel: (BodyResult) -> BodyResult
     private let onDone: (BodyResult, [BodyView: Data]) -> Void
     private let onCancel: () -> Void
     @StateObject private var model: BodyCaptureModel
     @Environment(\.scenePhase) private var phase
 
-    init(profile: BodyProfile, previous: BodyResult?, onDone: @escaping (BodyResult, [BodyView: Data]) -> Void, onCancel: @escaping () -> Void) {
+    init(profile: BodyProfile, previous: BodyResult?, atTapeLevel: @escaping (BodyResult) -> BodyResult, onDone: @escaping (BodyResult, [BodyView: Data]) -> Void, onCancel: @escaping () -> Void) {
+        self.atTapeLevel = atTapeLevel
         self.onDone = onDone
         self.onCancel = onCancel
         _model = StateObject(wrappedValue: BodyCaptureModel(profile: profile, previous: previous))
@@ -23,7 +25,7 @@ struct BodyCaptureView: View {
             switch model.stage {
             case .intro: BodyIntroPage(model: model, cancel: cancel)
             case .capturing, .measuring: BodyCapturePage(model: model, cancel: cancel)
-            case let .review(result): BodyReviewPage(result: result, retake: { model.begin() }, use: { model.end(); onDone(result, model.photos) }, cancel: cancel)
+            case let .review(result): BodyReviewPage(result: atTapeLevel(result), retake: { model.begin() }, use: { model.end(); onDone(result, model.photos) }, cancel: cancel)
             case let .failed(why): BodyFailedPage(why: why, retry: { model.begin() }, cancel: cancel)
             case .denied: BodyDeniedPage(cancel: cancel)
             }
@@ -527,7 +529,7 @@ private struct BodyReviewPage: View {
                     LabeledContent("Body fat, roughly") { Text(String(format: "%.0f–%.0f%%", f.low, f.high)).monospacedDigit().foregroundStyle(.primary) }
                 }
             }
-            Text("Estimates from photos. How they change between check-ins says more than the figures themselves.")
+            Text("Estimates from photos, at the level of your tape where you have measured within three days. How they change between check-ins says more than the figures themselves.")
                 .font(.footnote).foregroundStyle(.secondary)
         } buttons: {
             Button("Retake", action: retake).buttonStyle(PillButtonStyle(colour: PillButtonStyle.red))

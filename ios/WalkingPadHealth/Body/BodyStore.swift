@@ -143,18 +143,19 @@ final class BodyStore: ObservableObject {
         guard on != savesToHealth else { return }
         savesToHealth = on
         guard attempt({ try save(checkIns) }) else { savesToHealth = !on; return }
-        if on { for c in checkIns { sync(c) } }
+        if on { sync(nil, was: nil) }
     }
 
     /// Adds a check-in, or replaces the one with the same id. True when it was saved.
     @discardableResult
     func add(_ c: BodyCheckIn, photos: [BodyView: Data] = [:]) -> Bool {
         load()
+        let level = trend.level(.waist)
         guard attempt({ try save(checkIns.filter { $0.id != c.id } + [c]) }) else { return false }
         if keepPhotos, !isDemo {
             _ = attempt { for (view, data) in photos { try write(data, to: photoURL(c.id, view)) } }
         }
-        sync(c)
+        sync(c, was: level)
         return true
     }
 
@@ -166,9 +167,11 @@ final class BodyStore: ObservableObject {
     }
 
     func delete(_ id: UUID) {
+        let level = trend.level(.waist)
         guard attempt({ try save(checkIns.filter { $0.id != id }) }) else { return }
         for v in BodyView.allCases { remove(photoURL(id, v)) }
         if !isDemo { Task { await tell(health.remove([id])) } }
+        sync(nil, was: level)
     }
 
     func deletePhotos() {
@@ -200,9 +203,12 @@ final class BodyStore: ObservableObject {
 
     // MARK: Apple Health
 
-    private func sync(_ c: BodyCheckIn) {
+    /// One check-in, or all of them when the tape has moved the level of every waist.
+    private func sync(_ c: BodyCheckIn?, was level: Double?) {
         guard savesToHealth, !isDemo else { return }
-        Task { await tell(health.save(c)) }
+        let changed = level == trend.level(.waist) ? c.flatMap { trend.checkIn($0.id) }.map { [$0] } ?? [] : trend.checkIns
+        guard !changed.isEmpty else { return }
+        Task { for c in changed { if let failure = await health.save(c) { tell(failure); return } } }
     }
 
     private func tell(_ failure: String?) {

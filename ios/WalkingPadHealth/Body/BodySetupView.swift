@@ -121,7 +121,10 @@ struct BodyNewCheckIn: View {
         }
         .fullScreenCover(isPresented: $capturing) {
             if let profile {
-                BodyCaptureView(profile: profile, previous: store.checkIns.first { $0.result?.isComparable ?? false }?.result, onDone: { result, photos in
+                BodyCaptureView(profile: profile, previous: store.checkIns.first { $0.result?.isComparable ?? false }?.result, atTapeLevel: { r in
+                    let c = BodyCheckIn(profile: profile, result: r)
+                    return BodyTrend(store.checkIns + [c]).checkIn(c.id)?.result ?? r
+                }, onDone: { result, photos in
                     store.add(BodyCheckIn(profile: profile, result: result), photos: photos)
                     capturing = false
                     dismiss()

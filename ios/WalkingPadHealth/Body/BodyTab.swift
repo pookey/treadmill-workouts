@@ -150,7 +150,7 @@ struct BodyTab: View {
     }
 
     private var fatCard: some View {
-        let points = store.trend.checkIns.compactMap { c in c.result?.bodyFat.map { FatPoint(id: c.id, date: c.date, range: $0) } }
+        let points = store.trend.checkIns.compactMap { c in BodyTrend.bodyFat(c).map { FatPoint(id: c.id, date: c.date, range: $0) } }
         return Card {
             HStack(alignment: .firstTextBaseline) {
                 Text("Body fat, rough range").font(.headline)
@@ -185,7 +185,7 @@ struct BodyTab: View {
                         Image(systemName: c.result == nil ? "ruler" : "figure.arms.open").foregroundStyle(.secondary).frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(c.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year())).font(.headline)
-                            Text(Self.line(c)).font(.caption).foregroundStyle(.secondary)
+                            Text(line(c)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
@@ -201,11 +201,12 @@ struct BodyTab: View {
         }
     }
 
-    private static func line(_ c: BodyCheckIn) -> String {
+    private func line(_ raw: BodyCheckIn) -> String {
+        if let r = raw.result, !r.isComparable { return "Measured the old way, not compared" }
+        let c = store.trend.checkIn(raw.id) ?? raw
         var out: [String] = []
-        if let r = c.result, !r.isComparable { return "Measured the old way, not compared" }
         if let w = c.result?.sizes[.waist] { out.append("Waist \(cmText(w.cm))") }
-        if let f = c.result?.bodyFat { out.append("Body fat \(bodyFatText(f))") }
+        if let f = BodyTrend.bodyFat(c) { out.append("Body fat \(bodyFatText(f))") }
         if !c.tape.isEmpty { out.append("\(c.tape.count) by tape") }
         return out.isEmpty ? "No measurements" : out.joined(separator: " · ")
     }
@@ -322,7 +323,9 @@ struct BodyPartCard: View {
                     if photo.count > 1 {
                         Text("Grey band: could just be photo scatter" + (trend.isLearned(.photo(part)) ? ", from your own repeats." : ", from typical figures."))
                     }
-                    if !tape.isEmpty { Text("Yellow diamonds: tape. It measures slightly differently from the photos, so compare tape with tape.") }
+                    if !tape.isEmpty { Text(trend.isLevelled(part)
+                         ? "Yellow diamonds: tape. It sets the level of the photos, which show the change."
+                         : "Yellow diamonds: tape. Take photos within three days of it, and it sets the level of the photos.") }
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }

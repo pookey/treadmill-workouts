@@ -26,7 +26,7 @@ To get photos for re-processing: `aws s3 sync s3://<DataBucket>/<uid>/ <somewher
 
 ## The same in the iPhone app
 
-Body tracking in the iPhone app and this page keep the same features, so a change to one is a change to both. The app runs `site/js/body3d.js`, `site/body3d.css` and `site/body3d.json` as they are. One difference for now: only this page moves photo sizes to the tape's level.
+Body tracking in the iPhone app and this page keep the same features, so a change to one is a change to both. The app runs `site/js/body3d.js`, `site/body3d.css` and `site/body3d.json` as they are.
 
 ## Made with
 

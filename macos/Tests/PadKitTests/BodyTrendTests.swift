@@ -32,6 +32,29 @@ final class BodyTrendTests: XCTestCase {
         XCTAssertNil(t.change(.photo(.upperArm), at: t.checkIns[0].id))
     }
 
+    func testTapeSetsTheLevelWithoutBendingTheTrend() throws {
+        // The same figures as in web/test/body.test.js.
+        let t = BodyTrend([checkIn(0, tape: [.waist: 76]), checkIn(1, [.waist: 80], fat: 20), checkIn(30, [.waist: 74], fat: 18), checkIn(31, tape: [.waist: 73.26])])
+        XCTAssertEqual(t.level(.waist), (0.95 + 0.99) / 2, accuracy: 1e-9)
+        let r = t.readings(.photo(.waist))
+        XCTAssertEqual(r[1].value / r[0].value, 74 / 80, accuracy: 1e-9)
+        // Body fat goes by the waist at that level, and by the tape where there are no photos.
+        let man = BodyProfile(heightCm: 180, sex: .male)
+        XCTAssertEqual(try XCTUnwrap(t.checkIns[1].result?.bodyFat?.value), BodyFat.estimate(waistCm: 80 * 0.97, profile: man)!.value, accuracy: 1e-9)
+        XCTAssertEqual(t.readings(.bodyFat).count, 4)
+        // Too long ago to compare, or a typing mistake.
+        XCTAssertFalse(BodyTrend([checkIn(0, tape: [.waist: 76]), checkIn(9, [.waist: 80])]).isLevelled(.waist))
+        XCTAssertFalse(BodyTrend([checkIn(0, tape: [.waist: 7.6]), checkIn(1, [.waist: 80])]).isLevelled(.waist))
+    }
+
+    func testOneTapedThighSetsTheLevelOfBoth() {
+        // Photos from before the app told left from right.
+        let t = BodyTrend([checkIn(0, tape: [.thighLeft: 55]), checkIn(1, [.thigh: 50]), checkIn(40, [.thigh: 50, .thighLeft: 51, .thighRight: 49])])
+        for p in [BodyPart.thigh, .thighLeft, .thighRight] { XCTAssertEqual(t.level(p), 1.1, accuracy: 1e-9, p.name) }
+        let old = BodyTrend([checkIn(0, [.thigh: 50, .thighLeft: 51, .thighRight: 49], tape: [.thigh: 55])])
+        XCTAssertEqual(old.level(.thighRight), 1.1, accuracy: 1e-9)
+    }
+
     func testLeftAndRightAreOneWord() {
         let t = BodyTrend([checkIn(0, [.upperArm: 34, .upperArmRight: 34, .upperArmLeft: 34, .forearmLeft: 27, .highHips: 95]),
                            checkIn(60, [.upperArm: 36, .upperArmRight: 36.5, .upperArmLeft: 35.5, .forearmLeft: 29, .highHips: 92])])
@@ -115,7 +138,7 @@ final class BodyTrendTests: XCTestCase {
         XCTAssertFalse(old.isComparable)
         let new = BodyResult(sizes: [.waist: BodySize(cm: 90)]), start = Date(timeIntervalSince1970: 0)
         let t = BodyTrend([BodyCheckIn(date: start, profile: p, result: old, tape: [.waist: 88]), BodyCheckIn(date: start + 60, profile: p, result: new)])
-        XCTAssertEqual(t.readings(.photo(.waist)).map(\.value), [90])
+        XCTAssertEqual(t.readings(.photo(.waist)).map(\.value), [88])  // the new one alone, at the level of the tape
         XCTAssertEqual(t.readings(.tape(.waist)).map(\.value), [88])
         XCTAssertNil(t.change(.photo(.waist)))
         XCTAssertEqual(t.repeats, 1)
