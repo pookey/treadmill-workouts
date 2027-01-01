@@ -30,6 +30,26 @@ final class BodyTurnTests: XCTestCase {
         }
     }
 
+    /// The web page's copy (web/site/js/turn.js) is tested on the same turn, and has to give what this gives.
+    func testTheWebPageIsCheckedAgainstWhatThisMeasures() throws {
+        let file = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../web/test/turn.json").standardized
+        var now: [String: [String: Double]] = [:]
+        for arms in BodyTurn.Arms.allCases {
+            let r = try BodyTurn.measure(Self.samples, arms: arms, profile: profile)
+            now[arms == .out ? "out" : "up"] = Dictionary(uniqueKeysWithValues: r.sizes.map { ($0.key.rawValue, ($0.value * 1000).rounded() / 1000) })
+        }
+        if ProcessInfo.processInfo.environment["WRITE_WEB_FIXTURES"] != nil {
+            let e = JSONEncoder()
+            e.outputFormatting = [.sortedKeys, .prettyPrinted]
+            try e.encode(now).write(to: file)
+        }
+        let kept = try JSONDecoder().decode([String: [String: Double]].self, from: Data(contentsOf: file))
+        for (arms, sizes) in now {
+            XCTAssertEqual(kept[arms]?.keys.sorted(), sizes.keys.sorted())
+            for (k, v) in sizes { XCTAssertEqual(try XCTUnwrap(kept[arms]?[k]), v, accuracy: 0.01, k) }
+        }
+    }
+
     /// Nobody turns quite on the spot: coming a fifth nearer on the way round mustn't change the sizes.
     func testComingNearerChangesNothing() throws {
         let n = Self.samples.count

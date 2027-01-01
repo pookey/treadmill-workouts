@@ -22,6 +22,14 @@ export function load() {
 /// Gives its memory back.
 export function unload() { worker?.terminate(); worker = loading = null; }
 
+/// What one picture shows: {frame, problem}. The picture is used up.
+export function look(picture, view) {
+  return new Promise((ok, no) => {
+    worker.onmessage = ({ data }) => (data.kind === 'look' ? ok(data) : no(new Error('Something went wrong while measuring. Try again.')));
+    worker.postMessage({ kind: 'look', picture, view }, [picture]);
+  });
+}
+
 /// Spoken instructions and beeps: there's nobody at the screen to read.
 export class Voice {
   constructor() {
@@ -122,22 +130,18 @@ export class Capture {
       this.canvas.width = W; this.canvas.height = H;
       this.canvas.getContext('2d').drawImage(v, 0, 0);
       const view = this.view, shot = this.wanted, lean = this.lean, at = Date.now();
-      let look;
-      if (W > H) look = { problem: 'sideways' };
+      let seen;
+      if (W > H) seen = { problem: 'sideways' };
       else {
-        const picture = await createImageBitmap(this.canvas);
-        look = await new Promise((ok, no) => {
-          worker.onmessage = ({ data }) => (data.kind === 'look' ? ok(data) : no(new Error('Something went wrong while measuring. Try again.')));
-          worker.postMessage({ kind: 'look', picture, view }, [picture]);
-        });
-        if (lean && (Math.abs(lean.x) > LEAN || Math.abs(lean.z) > LEAN)) look.problem = 'leaning';
+        seen = await look(await createImageBitmap(this.canvas), view);
+        if (lean && (Math.abs(lean.x) > LEAN || Math.abs(lean.z) > LEAN)) seen.problem = 'leaning';
       }
       if (this.stopped) break;
       if (view !== this.view) continue;
-      if (shot && !look.problem) look.blob = await new Promise(ok => this.canvas.toBlob(ok, 'image/jpeg', 0.9));
-      this.#saw({ ...look, lean: lean && [lean.x, lean.z].map(n => Math.round(n * 1000) / 1000), at });
-      if (shot) { this.wanted = false; this.took?.(look.blob ? { ...look, lean: this.latest.lean } : null); }
-      if (!look.frame) await sleep(200);
+      if (shot && !seen.problem) seen.blob = await new Promise(ok => this.canvas.toBlob(ok, 'image/jpeg', 0.9));
+      this.#saw({ ...seen, lean: lean && [lean.x, lean.z].map(n => Math.round(n * 1000) / 1000), at });
+      if (shot) { this.wanted = false; this.took?.(seen.blob ? { ...seen, lean: this.latest.lean } : null); }
+      if (!seen.frame) await sleep(200);
     }
     throw new Stopped();
   }

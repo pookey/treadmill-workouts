@@ -181,7 +181,7 @@ function slope(p) {
 }
 
 /// Widths as a share of the person's height in the photo, by band: percent of the way from crown to feet.
-function front(s) {
+export function front(s) {
   const h = s.height, speck = 0.012 * h, c = s.centre, above = s.waistWidth(c);
   const out = { torso: {}, legs: {}, calf: {}, arm: null, sides: [{}, {}] };  // sides: as in the photo, left first
   for (const b of [24, 28, 32, 36, 40, 44, 48, 50, 52]) {
@@ -229,7 +229,7 @@ function front(s) {
   return out;
 }
 
-function side(s) {
+export function side(s) {
   const depth = {};
   for (const b of [24, 28, 32, 36, 42, 44, 50, 52, 58]) {
     const w = s.band(b, b + 4).map(y => s.widest(y)).filter(Boolean).map(width);
@@ -251,7 +251,7 @@ const FITS = {
   calf: { calf: { 72: 0.718, 76: 1.776 }, perCm: 0.0328, male: -0.05, base: 4.84, possible: [20, 75] },
 };
 
-function sizes(f, s, p) {
+export function sizes(f, s, p) {
   const out = fitted(f, s, p, AVERAGED);
   // The same sums with one limb's widths. Facing the camera, the person's right is on the left of the photo.
   f.sides.forEach((one, i) => {
@@ -285,7 +285,7 @@ function fitted(f, s, p, parts) {
 }
 
 /// The joints' levels, the middle one of the shots: a single photo's joints can be a little off.
-function levels(shots, usualLevels) {
+export function levels(shots, usualLevels) {
   return (usualLevels?.[shots[0]?.frame.view] || []).flatMap(u => {
     const found = shots.map(({ frame, shape }) =>
       mean(u.joints.map(j => frame.joints[j]).filter(Boolean).map(p => (p.y - shape.top) / shape.height))).filter(v => v !== null);

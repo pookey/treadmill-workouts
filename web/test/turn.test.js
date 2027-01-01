@@ -1,0 +1,33 @@
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Shape } from '../site/js/body.js';
+import { measureTurn, quarters } from '../site/js/turn.js';
+
+const read = p => JSON.parse(readFileSync(new URL(p, import.meta.url)));
+/// The app's own made-up turn, and what the app measures on it.
+const turn = read('../../macos/Tests/PadKitTests/Fixtures/body-turn.json'), app = read('turn.json');
+/// Where the app's joint finder puts joints (BodyMeasurer.usualLevels).
+const LEVELS = { front: [{ joints: ['leftShoulder', 'rightShoulder'], at: 0.200 }, { joints: ['leftHip', 'rightHip'], at: 0.446 }] };
+const samples = () => turn.frames.map(f => {
+  const pixels = new Uint8Array(turn.width * turn.height);
+  let at = 0;
+  f.runs.forEach((n, i) => { if (i % 2) pixels.fill(1, at, at + n); at += n; });
+  return { time: f.time, shape: Shape.from({ width: turn.width, height: turn.height, pixels }), joints: Object.fromEntries(Object.entries(f.joints).map(([k, [x, y]]) => [k, { x, y }])) };
+});
+const who = { heightCm: turn.heightCm, sex: 'male' };
+
+test('the same sizes from a turn as the iPhone app', () => {
+  for (const arms of ['out', 'up']) {
+    const r = measureTurn(samples(), arms, who, LEVELS);
+    assert.deepEqual(Object.keys(r.sizes).sort(), Object.keys(app[arms]).sort());
+    for (const [k, v] of Object.entries(app[arms])) assert.ok(Math.abs(r.sizes[k] - v) < 0.01, `${arms} ${k}: ${r.sizes[k]}, app ${v}`);
+  }
+});
+
+test('counts the quarters, and refuses half a turn', () => {
+  const s = samples();
+  assert.deepEqual([4, 12, 22, 32, 40].map(n => quarters(s.slice(0, n))), [0, 1, 2, 3, 4]);
+  assert.match(measureTurn(s.slice(0, 26), 'out', who).problem, /all the way round/);
+  assert.match(measureTurn(s.slice(0, 10), 'out', who).problem, /Too little/);
+});
