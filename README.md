@@ -26,6 +26,7 @@ The apps are called **Walking Pad**. They were written for the KingSmith R3 walk
 - **Heart rate** from a Bluetooth strap (such as a Polar H10) or the Apple Watch.
 - **Apple Health, FIT files and history.** Workouts are saved to Apple Health by the iPhone, and as FIT files for Garmin Connect, Strava and others.
 - **Body tracking (iPhone).** Front and side photos show where your body is changing over months, with a rough body fat range. Everything stays on the phone.
+- **Body scan on the web.** The same measuring as a page for a phone without the app, with its own sign-in and photo history. See [web](web/README.md).
 - **Live Activity.** Follow and pause the workout from the Lock Screen or the Dynamic Island.
 
 ## Treadmills

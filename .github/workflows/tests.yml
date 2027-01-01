@@ -18,6 +18,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: swift test
         working-directory: macos
+  web:
+    # The body scan page: measuring like the iPhone app's, trends, and the server.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test web/test/*.test.js
   apps:
     # Both apps compile (iPhone with the Watch app and the Live Activity).
     runs-on: macos-latest
