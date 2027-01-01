@@ -5,6 +5,7 @@ The iPhone app's body tracking for someone who doesn't have the app: a page to a
 - **Measuring** happens on the phone. `site/js/body.js` has the same sums as `macos/Sources/PadKit/Body`, and both are tested against `test/fixtures.json`. After a change to the Swift, run `WRITE_WEB_FIXTURES=1 swift test --filter BodyWebFixture` and then the web tests.
 - **Tape sets the level.** Where photos and tape were done within three days of each other, their ratio is averaged over every such time, and that one figure is applied to all check-ins. So a tape held wrong once counts for little, and the trend keeps its shape.
 - **What counts as a change** starts from typical scatter and goes over to the person's own after four check-ins within three days.
+- **Compare** lays two check-ins over each other: as a 3D figure to turn and zoom, as outlines, and the photos side by side. The figure is a standard body shaped to the sizes. Changes too small to be sure of are drawn as none.
 - **Photos are kept**, all ten of each check-in with the joints that were found, so that they can be measured again when this gets better. Raise `METHOD` in `body.js` when sizes change: different methods are never compared.
 
 ## Who can see what
@@ -23,6 +24,12 @@ AWS_PROFILE=… web/invite.sh tracking.example.com sam  # a link to set a new pa
 
 To get photos for re-processing: `aws s3 sync s3://<DataBucket>/<uid>/ <somewhere safe>`. `c_<id>` is a check-in (JSON), `p_<id>_front0` to `p_<id>_side4` its photos (JPEG). Keep them out of this repository.
 
+## The same in the iPhone app
+
+Body tracking in the iPhone app and this page keep the same features, so a change to one is a change to both. The app runs `site/js/body3d.js`, `site/body3d.css` and `site/body3d.json` as they are. One difference for now: only this page moves photo sizes to the tape's level.
+
 ## Made with
+
+The 3D figure comes from [MakeHuman](https://github.com/makehumancommunity/makehuman)'s base mesh and shapes (CC0), smoothed by `make-figure.py`.
 
 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (MIT), [MoveNet](https://huggingface.co/Xenova/movenet-singlepose-lightning) for joints and [MODNet](https://github.com/ZHKKKe/MODNet) for the outline (both Apache 2.0), downloaded by `fetch-vendor.sh` and served from the page's own address. The size factors were fitted on Amazon's BodyM set (CC BY-NC 4.0), so this isn't for commercial use.

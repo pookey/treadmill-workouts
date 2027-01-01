@@ -5,10 +5,10 @@
 // A frame is {view: 'front' | 'side', mask, joints}: joints are {x, y} in mask pixels, by name.
 // A profile is {heightCm, sex: 'male' | 'female', age?, weightKg?}.
 
-/// What the iPhone app measures: limbs are the average of left and right.
-export const APP_PARTS = ['upperArm', 'chest', 'waist', 'hips', 'thigh', 'calf'];
-/// What only the browser measures: each limb on its own, and the top of the hips. Left and right are the person's own.
-export const WEB_PARTS = ['highHips', ...['upperArm', 'forearm', 'thigh', 'calf'].flatMap(p => [`${p}Right`, `${p}Left`])];
+/// Limbs are the average of left and right.
+const AVERAGED = ['upperArm', 'chest', 'waist', 'hips', 'thigh', 'calf'];
+/// Each limb on its own, and the top of the hips. Left and right are the person's own.
+const EACH = ['highHips', ...['upperArm', 'forearm', 'thigh', 'calf'].flatMap(p => [`${p}Right`, `${p}Left`])];
 
 /// Goes up when the browser measures differently: sizes from two methods are never compared.
 export const METHOD = 'web-1';
@@ -222,13 +222,13 @@ const FITS = {
   waist: { torso: { 36: 0.423, 40: 1.470, 44: 0.432 }, depth: { 36: 0.618, 44: 0.327 }, perCm: -0.0768, male: 4.80, base: 3.96, possible: [45, 200] },
   hips: { torso: { 44: 0.781, 48: 0.669, 52: 0.452 }, depth: { 44: 0.524, 52: 0.378 }, perCm: -0.0036, male: 1.54, base: 14.33, possible: [60, 200] },
   thigh: { torso: { 50: 0.801 }, legs: { 66: 0.741 }, depth: { 50: 0.161, 58: 0.063 }, perCm: 0.0353, male: 0.49, base: -4.75, possible: [30, 110] },
-  // Fitted the same way, for the browser only.
+  // Fitted the same way.
   forearm: { arm: 1.846, perCm: 0.031, male: 1.01, base: 3.29, possible: [13, 50] },
   calf: { calf: { 72: 0.718, 76: 1.776 }, perCm: 0.0328, male: -0.05, base: 4.84, possible: [20, 75] },
 };
 
 function sizes(f, s, p) {
-  const out = fitted(f, s, p, APP_PARTS);
+  const out = fitted(f, s, p, AVERAGED);
   // The same sums with one limb's widths. Facing the camera, the person's right is on the left of the photo.
   f.sides.forEach((one, i) => {
     const name = i ? 'Left' : 'Right';
@@ -279,7 +279,7 @@ function agreeing(shots) {
   return kept.length * 2 > shots.length ? kept : [];
 }
 
-/// Without the browser's own band, so that the same shots are kept as in the app.
+/// The top of the hips has no say in which shots count.
 const appDepth = ({ 42: _, ...rest }) => rest;
 
 /// Body fat from the waist and height: the relative fat mass formula (Woolcott & Bergman, Scientific Reports 2018).
@@ -308,7 +308,7 @@ export function measure(frames, p, usualLevels = null) {
   if (!f.length || !s.length) return null;
   const shots = Array.from({ length: Math.max(f.length, s.length) }, (_, i) => sizes(f[i % f.length].read, s[i % s.length].read, p));
   const found = {};
-  for (const part of [...APP_PARTS, ...WEB_PARTS]) {
+  for (const part of [...AVERAGED, ...EACH]) {
     const v = shots.map(x => x[part]).filter(x => x !== undefined);
     if (!v.length) continue;
     const m = mean(v);

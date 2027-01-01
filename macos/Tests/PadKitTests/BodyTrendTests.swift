@@ -32,6 +32,14 @@ final class BodyTrendTests: XCTestCase {
         XCTAssertNil(t.change(.photo(.upperArm), at: t.checkIns[0].id))
     }
 
+    func testLeftAndRightAreOneWord() {
+        let t = BodyTrend([checkIn(0, [.upperArm: 34, .upperArmRight: 34, .upperArmLeft: 34, .forearmLeft: 27, .highHips: 95]),
+                           checkIn(60, [.upperArm: 36, .upperArmRight: 36.5, .upperArmLeft: 35.5, .forearmLeft: 29, .highHips: 92])])
+        XCTAssertEqual(t.summary, "Arms and forearms up")
+        XCTAssertFalse(t.change(.photo(.upperArmLeft))!.isClear)  // one arm is less certain than both
+        XCTAssertEqual(BodyTrend([checkIn(0, tape: [.neck: 38, .thighLeft: 55]), checkIn(60, tape: [.neck: 36, .thighLeft: 57])]).summary, "Thighs up, neck down")
+    }
+
     func testNoClearChange() {
         let t = BodyTrend([checkIn(0, [.upperArm: 34, .waist: 85], fat: 20), checkIn(30, [.upperArm: 35, .waist: 83], fat: 18.5)])
         XCTAssertEqual(t.summary, "No clear change yet")

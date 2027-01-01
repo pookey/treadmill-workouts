@@ -13,6 +13,9 @@ struct BodyTapeView: View {
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
 
+    /// Left and right each have a field. Their average has one only where it was filled in before.
+    private var parts: [BodyPart] { BodyPart.allCases.filter { $0.sides.isEmpty || checkIn?.tape[$0] != nil } }
+
     private static let range = 10.0...250.0
     private var wrong: Bool { tape.values.contains { !Self.range.contains($0) } || !(weight.map { (30...300).contains($0) } ?? true) }
 
@@ -26,14 +29,14 @@ struct BodyTapeView: View {
                     }
                 }
                 Section {
-                    ForEach(BodyPart.allCases) { part in
+                    ForEach(parts) { part in
                         LabeledContent("\(part.name), cm") {
                             field(Binding(get: { tape[part] }, set: { tape[part] = $0 }))
                         }
                     }
                 } footer: {
                     Text(wrong ? "One of these can't be right. Sizes are in centimetres."
-                         : "Fill in what you like. Measure the same side at the same height each time: arm and calf at the widest point, waist at the navel, thigh halfway up. Keep the tape snug, not tight.")
+                         : "Fill in what you like. Measure at the same height each time: shoulders round the widest point with arms down, arms and calves at the widest point, waist at the navel, top of the hips at the hip bones, thighs halfway up. Keep the tape snug, not tight.")
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }

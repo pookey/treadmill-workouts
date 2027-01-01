@@ -70,6 +70,7 @@ public struct BodyTrend: Sendable {
 
     public static func defaultNeeded(_ m: Metric) -> Double {
         switch m {
+        case .tape(.shoulders): 2
         case .tape: 1
         case .bodyFat: 2
         case let .photo(part):
@@ -80,6 +81,13 @@ public struct BodyTrend: Sendable {
             case .hips: 2.9
             case .chest: 4
             case .waist: 3.8
+            case .highHips: 4.1
+            // One limb has half the photos' widths to average.
+            case .upperArmRight, .upperArmLeft: 2.1
+            case .forearmRight, .forearmLeft: 1.6
+            case .thighRight, .thighLeft: 2.3
+            case .calfRight, .calfLeft: 1.4
+            case .neck, .shoulders: .infinity  // never from photos
             }
         }
     }
@@ -158,7 +166,7 @@ public struct BodyTrend: Sendable {
         let c = photo.isEmpty ? changes(BodyTrend.Metric.tape) : photo
         guard let waist = c[.waist] else { return nil }
         var out: [String] = []
-        let grown = [BodyPart.upperArm, .thigh, .calf].filter { c[$0]?.isUp ?? false }
+        let grown = [BodyPart.upperArm, .thigh, .calf].filter { p in ([p] + p.sides).contains { c[$0]?.isUp ?? false } }
         if !grown.isEmpty, !waist.isUp {
             out.append("Bigger \(Self.list(grown.map(Self.plural))) without a bigger waist can be a sign of muscle.")
         }
@@ -182,12 +190,15 @@ public struct BodyTrend: Sendable {
     }
 
     private static func sentence(_ c: [BodyPart: Change]) -> String {
-        let up = BodyPart.allCases.filter { c[$0]?.isUp ?? false }
-        let down = BodyPart.allCases.filter { c[$0]?.isDown ?? false }
+        // Each word once: left and right are both "arms".
+        func words(_ which: (Change) -> Bool) -> [String] {
+            BodyPart.allCases.filter { c[$0].map(which) ?? false }.map(plural).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        }
+        let up = words(\.isUp), down = words(\.isDown)
         guard !up.isEmpty || !down.isEmpty else { return "No clear change yet" }
         var out: [String] = []
-        if !up.isEmpty { out.append(list(up.map(plural)) + " up") }
-        if !down.isEmpty { out.append(list(down.map(plural)) + " down") }
+        if !up.isEmpty { out.append(list(up) + " up") }
+        if !down.isEmpty { out.append(list(down) + " down") }
         if let w = c[.waist], !w.isClear { out.append("waist steady") }
         let s = out.joined(separator: ", ")
         return s.prefix(1).uppercased() + s.dropFirst()
@@ -195,12 +206,16 @@ public struct BodyTrend: Sendable {
 
     private static func plural(_ p: BodyPart) -> String {
         switch p {
-        case .upperArm: "arms"
+        case .neck: "neck"
+        case .shoulders: "shoulders"
         case .chest: "chest"
+        case .upperArm, .upperArmRight, .upperArmLeft: "arms"
+        case .forearmRight, .forearmLeft: "forearms"
         case .waist: "waist"
+        case .highHips: "top of the hips"
         case .hips: "hips"
-        case .thigh: "thighs"
-        case .calf: "calves"
+        case .thigh, .thighRight, .thighLeft: "thighs"
+        case .calf, .calfRight, .calfLeft: "calves"
         }
     }
 

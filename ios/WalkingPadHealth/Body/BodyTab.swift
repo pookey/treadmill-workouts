@@ -35,7 +35,7 @@ struct BodyTab: View {
                     if store.trend.repeats < BodyTrend.repeatsAdvised { repeatsCard }
                     if !store.trend.readings(.bodyFat).isEmpty { fatCard }
                     ForEach(BodyPart.allCases) { part in
-                        if !store.trend.readings(.photo(part)).isEmpty || !store.trend.readings(.tape(part)).isEmpty {
+                        if hasCard(part) {
                             BodyPartCard(part: part, trend: store.trend)
                         }
                     }
@@ -76,6 +76,12 @@ struct BodyTab: View {
         }
     }
 
+    /// An average of left and right has a card only while some check-ins have nothing finer.
+    private func hasCard(_ p: BodyPart) -> Bool {
+        let photo = store.trend.readings(.photo(p)).count, tape = store.trend.readings(.tape(p)).count
+        return tape > 0 || photo > (p.sides.map { store.trend.readings(.photo($0)).count }.min() ?? 0)
+    }
+
     private var age: Int? { model.age > 0 ? model.age : nil }
 
     // MARK: Starting
@@ -83,7 +89,7 @@ struct BodyTab: View {
     private var empty: some View {
         Card {
             Label("See where your body is changing", systemImage: "figure.arms.open").font(.title3.bold())
-            Text("Take front and side photos every two to four weeks, and the app works out your arms, chest, waist, hips, thighs and calves, with a rough range for body fat.")
+            Text("Take front and side photos every two to four weeks, and the app works out your chest, waist, hips, and each arm, thigh and calf, with a rough range for body fat.")
             Text("Small changes get lost in the scatter between photos, and shape can't tell muscle from fat. It isn't medical advice.")
             Text("Everything stays on this iPhone. Photos are encrypted and never sent anywhere.")
         }

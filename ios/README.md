@@ -33,9 +33,10 @@ GPS starts when you open the workout, and Start works without waiting for it. Th
 
 ## Body tracking
 
-The **Body** tab turns front and side photos into sizes for the arms, chest, waist, hips, thighs and calves, and a rough range for body fat. Tape measurements can go beside them, as a series of their own.
+The **Body** tab turns front and side photos into sizes for the chest, waist, top and bottom of the hips, and each upper arm, forearm, thigh and calf, and a rough range for body fat. Tape measurements, also of the neck and shoulders, can go beside them as a series of their own.
 
 - **What counts as a change:** photos of the same body differ by a centimetre or more, so smaller changes say "no clear change". It starts from typical figures. After four or more check-ins within three days it uses your own scatter; about ten is better.
+- **In 3D:** Compare can show two check-ins as one figure inside another, to turn and zoom. It's a standard body shaped to the sizes, and changes too small to be sure of are drawn as none. It's the web page's own code ([body3d.js](../web/site/js/body3d.js)) in a web view, kept in the app and never online.
 - **What it can't do:** shape doesn't tell muscle from fat, and it isn't medical advice.
 - **Where it's kept:** only on the iPhone, in the app's private folder and encrypted while the phone is locked. Photos also stay out of backups, and nothing goes to the Mac.
 - **Apple Health:** it can fill in height, sex, age and weight. Saving waist and body fat is off until you turn it on.

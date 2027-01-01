@@ -3,19 +3,56 @@ import Foundation
 /// Body tracking: a check-in is a few front and side photos, turned into outlines and then into measurements.
 /// Everything here works on outlines only, so it can be tested without a camera.
 
-/// Where a measurement is taken. Limbs are one side, the average of left and right where both can be seen.
+/// Where a measurement is taken, in the order of a measurement sheet. Left and right are the person's own.
 public enum BodyPart: String, Codable, CodingKeyRepresentable, CaseIterable, Identifiable, Sendable {
-    case upperArm, chest, waist, hips, thigh, calf
+    /// By tape only: too uncertain from an outline.
+    case neck, shoulders
+    case chest
+    /// The average of left and right where both can be seen.
+    case upperArm
+    case upperArmRight, upperArmLeft, forearmRight, forearmLeft
+    case waist, highHips, hips
+    case thigh, thighRight, thighLeft
+    case calf, calfRight, calfLeft
+
     public var id: String { rawValue }
     public var name: String {
         switch self {
-        case .upperArm: "Upper arm"
+        case .neck: "Neck"
+        case .shoulders: "Shoulders"
         case .chest: "Chest"
+        case .upperArm: "Upper arm"
+        case .upperArmRight: "Right upper arm"
+        case .upperArmLeft: "Left upper arm"
+        case .forearmRight: "Right forearm"
+        case .forearmLeft: "Left forearm"
         case .waist: "Waist"
-        case .hips: "Hips"
+        case .highHips: "Hips, top"
+        case .hips: "Hips, bottom"
         case .thigh: "Thigh"
+        case .thighRight: "Right thigh"
+        case .thighLeft: "Left thigh"
         case .calf: "Calf"
+        case .calfRight: "Right calf"
+        case .calfLeft: "Left calf"
         }
+    }
+
+    /// The left and right of an average.
+    public var sides: [BodyPart] {
+        switch self {
+        case .upperArm: [.upperArmRight, .upperArmLeft]
+        case .thigh: [.thighRight, .thighLeft]
+        case .calf: [.calfRight, .calfLeft]
+        default: []
+        }
+    }
+    /// What the app measured before it told left from right.
+    static let original: [BodyPart] = [.upperArm, .chest, .waist, .hips, .thigh, .calf]
+
+    /// The parts to list out of the ones there are: an average only where its two sides aren't both there.
+    public static func listed(where has: (BodyPart) -> Bool) -> [BodyPart] {
+        allCases.filter { p in has(p) && (p.sides.isEmpty || !p.sides.allSatisfy(has)) }
     }
 }
 

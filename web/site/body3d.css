@@ -1,0 +1,29 @@
+/* The 3D comparison (js/body3d.js). The iPhone app uses this file too, so it doesn't lean on style.css. */
+.b3 { --b3-less: #3cc4ee; --b3-more: #ffa04d; --b3-soft: #a3afa9; display: grid; gap: 16px; color: #f1f5f3; }
+.b3 * { box-sizing: border-box; min-width: 0; }
+.b3 [hidden] { display: none; }
+.b3 section { background: #181d1b; border-radius: 16px; padding: 16px; display: grid; gap: 12px; }
+.b3 h2 { font-size: 1.05rem; margin: 0; }
+.b3 p { margin: 0; }
+.b3-soft, .b3 small { color: var(--b3-soft); font-size: .88rem; }
+.b3 button { font: inherit; font-weight: 500; color: inherit; background: #222926; border: 1px solid #2b332f; border-radius: 12px; min-height: 44px; padding: 8px 12px; cursor: pointer; }
+.b3 button[aria-pressed="true"] { border-color: #35c46f; box-shadow: inset 0 0 0 1px #35c46f; }
+.b3 :focus-visible { outline: 3px solid #35c46f; outline-offset: 2px; }
+.b3-set { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.b3-stage { position: relative; background: radial-gradient(circle at 50% 40%, #26302b, #111513 75%); border-radius: 12px; overflow: hidden; scroll-margin-top: calc(12px + env(safe-area-inset-top)); }
+.b3-stage canvas { display: block; width: 100%; height: min(62vh, 560px); touch-action: pan-y; cursor: grab; }
+.b3-zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 8px; }
+.b3 .b3-zoom button { width: 44px; padding: 0; font-size: 22px; }
+.b3-badge { position: absolute; left: 10px; top: 10px; background: var(--b3-more); color: #1d0f00; font-weight: 650; font-size: .85rem; padding: 4px 10px; border-radius: 8px; }
+.b3-key { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .88rem; color: var(--b3-soft); }
+.b3-key i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; background: #ffffff80; }
+.b3-key i.less { background: var(--b3-less); }
+.b3-key i.more { background: var(--b3-more); }
+.b3 label { display: flex; grid-template-columns: none; gap: 10px; align-items: center; min-height: 44px; }
+.b3 input { width: 22px; height: 22px; min-height: 0; margin: 0; flex: none; accent-color: #35c46f; }
+.b3-cut { display: block; width: 100%; height: 200px; }
+.b3-list { display: grid; gap: 2px; }
+.b3 .b3-list button { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; text-align: left; background: none; border-color: transparent; padding: 7px 10px; font-variant-numeric: tabular-nums; }
+.b3 .b3-list button[aria-pressed="true"] { border-color: #35c46f; background: #222926; }
+.b3-list .less { color: var(--b3-less); font-weight: 650; }
+.b3-list .more { color: var(--b3-more); font-weight: 650; }

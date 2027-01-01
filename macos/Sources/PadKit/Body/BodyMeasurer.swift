@@ -145,6 +145,13 @@ public enum BodyMeasurer {
         var calf: [Int: Double] = [:]
         /// One upper arm, square to its own line. Missing when the arms touch the body.
         var arm: Double?
+        /// The body at the top of the hips.
+        var high: Double?
+        /// Each limb on its own, as in the photo: left first. Facing the camera, that's the person's right.
+        var sides = [Limbs(), Limbs()]
+    }
+    struct Limbs {
+        var leg: Double?, calf: [Int: Double] = [:], arm: Double?, forearm: Double?
     }
     struct Side { var depth: [Int: Double] = [:] }
 
@@ -163,28 +170,43 @@ public enum BodyMeasurer {
         out.legs[66] = mean(s.band(66, 70).map { y in
             s.rows[y].filter { abs($0.middle - c) < 0.2 * h }.reduce(0) { $0 + Double($1.width) }
         }).map { $0 / h }
+        // Each leg on its own, only where they stand apart.
+        let pairs = s.band(66, 70).map { y in s.rows[y].filter { abs($0.middle - c) < 0.2 * h && Double($0.width) >= speck } }.filter { $0.count == 2 }
+        if Double(pairs.count) > 0.02 * h { for i in 0...1 { out.sides[i].leg = mean(pairs.map { Double($0[i].width) }).map { $0 / h } } }
         for b in [72, 76] {
-            let sides = [-1.0, 1.0].compactMap { side in
+            let both = [-1.0, 1.0].map { side in
                 mean(s.band(Double(b), Double(b + 4)).compactMap { y in
                     s.rows[y].filter { ($0.middle - c) * side > 0.01 * h && !(Double($0.from) <= c && c < Double($0.to)) && Double($0.width) >= speck }
                         .min { abs($0.middle - c) < abs($1.middle - c) }.map { Double($0.width) }
                 })
             }
-            if let m = mean(sides) { out.calf[b] = m / h }
+            for i in 0...1 { if let v = both[i] { out.sides[i].calf[b] = v / h } }
+            if let m = mean(both.compactMap { $0 }) { out.calf[b] = m / h }
         }
         // The first 6% of the height below the armpit, corrected for the arm's slant.
-        out.arm = mean(s.arms(centre: c).compactMap { arm in
-            let part = arm.runs.filter { Double($0.row - arm.from) < 0.06 * h }
-            guard part.count > 8 else { return nil }
+        func across(_ part: [(row: Int, run: BodyShape.Run)]) -> Double? {
             let k = slope(part.map { (Double($0.row), $0.run.middle) })
             return mean(part.map { Double($0.run.width) }).map { $0 / (1 + k * k).squareRoot() }
+        }
+        out.arm = mean(s.arms(centre: c).compactMap { arm in
+            let i = arm.runs[0].run.middle > c ? 1 : 0, n = arm.runs.count
+            // The forearm's widest stretch: 20 to 40% of the way from the armpit to the fingertips.
+            if n > 40 {
+                let four = (4...7).compactMap { across(Array(arm.runs[($0 * n / 20)..<(($0 + 1) * n / 20)])) }.sorted()
+                out.sides[i].forearm = mean(Array(four[1...2])).map { $0 / h }
+            }
+            let part = arm.runs.filter { Double($0.row - arm.from) < 0.06 * h }
+            guard part.count > 8, let v = across(part) else { return nil }
+            out.sides[i].arm = v / h
+            return v
         }).map { $0 / h }
+        out.high = mean(s.band(42, 46).compactMap { y in s.rows[y].first { Double($0.from) <= c && c < Double($0.to) }.map { Double($0.width) } }).map { $0 / h }
         return out
     }
 
     static func side(_ s: BodyShape) -> Side {
         var out = Side()
-        for b in [24, 28, 32, 36, 44, 50, 52, 58] {
+        for b in [24, 28, 32, 36, 42, 44, 50, 52, 58] {
             out.depth[b] = mean(s.band(Double(b), Double(b + 4)).compactMap { y in s.rows[y].map(\.width).max().map(Double.init) }).map { $0 / Double(s.height) }
         }
         return out
@@ -205,20 +227,38 @@ public enum BodyMeasurer {
         .thigh: Fit(torso: [50: 0.801], legs: [66: 0.741], depth: [50: 0.161, 58: 0.063], perCm: 0.0353, male: 0.49, base: -4.75, possible: 30...110),
         .calf: Fit(calf: [72: 0.718, 76: 1.776], perCm: 0.0328, male: -0.05, base: 4.84, possible: 20...75),
     ]
+    private static let forearm = Fit(arm: 1.846, perCm: 0.031, male: 1.01, base: 3.29, possible: 13...50)
 
     static func sizes(_ f: Front, _ s: Side, _ p: BodyProfile) -> [BodyPart: Double] {
         var out: [BodyPart: Double] = [:]
-        for (part, fit) in fits {
-            var cm = fit.base + fit.perCm * p.heightCm + (p.sex == .male ? fit.male : 0)
-            var whole = true
-            func add(_ factors: [Int: Double], _ widths: [Int: Double]) {
-                for (band, k) in factors { if let w = widths[band] { cm += k * w * p.heightCm } else { whole = false } }
-            }
-            add(fit.torso, f.torso); add(fit.legs, f.legs); add(fit.calf, f.calf); add(fit.depth, s.depth)
-            if fit.arm > 0 { if let a = f.arm { cm += fit.arm * a * p.heightCm } else { whole = false } }
-            if whole, fit.possible.contains(cm) { out[part] = cm }
+        for (part, fit) in fits { out[part] = fitted(fit, f, s, p) }
+        // The same sums with one limb's widths.
+        for (i, limb) in f.sides.enumerated() {
+            var one = f
+            one.legs = limb.leg.map { [66: 2 * $0] } ?? [:]
+            one.calf = limb.calf
+            one.arm = limb.arm
+            for part in [BodyPart.upperArm, .thigh, .calf] { out[part.sides[i]] = fitted(fits[part]!, one, s, p) }
+            one.arm = limb.forearm
+            out[i == 0 ? .forearmRight : .forearmLeft] = fitted(forearm, one, s, p)
+        }
+        // No fit for the top of the hips (the set has no such size): round an oval as wide and as deep as the body there.
+        if let high = f.high, let deep = s.depth[42] {
+            let a = high * p.heightCm / 2, b = deep * p.heightCm / 2, k = 3 * ((a - b) / (a + b)) * ((a - b) / (a + b))
+            out[.highHips] = Double.pi * (a + b) * (1 + k / (10 + (4 - k).squareRoot()))
         }
         return out
+    }
+
+    private static func fitted(_ fit: Fit, _ f: Front, _ s: Side, _ p: BodyProfile) -> Double? {
+        var cm = fit.base + fit.perCm * p.heightCm + (p.sex == .male ? fit.male : 0)
+        var whole = true
+        func add(_ factors: [Int: Double], _ widths: [Int: Double]) {
+            for (band, k) in factors { if let w = widths[band] { cm += k * w * p.heightCm } else { whole = false } }
+        }
+        add(fit.torso, f.torso); add(fit.legs, f.legs); add(fit.calf, f.calf); add(fit.depth, s.depth)
+        if fit.arm > 0 { if let a = f.arm { cm += fit.arm * a * p.heightCm } else { whole = false } }
+        return whole && fit.possible.contains(cm) ? cm : nil
     }
 
     /// Where Vision puts the joints in someone standing in front of a level phone. Knees and ankles are left out: the
@@ -260,7 +300,7 @@ public enum BodyMeasurer {
         }
         var fronts = shapes(.front), sides = shapes(.side)
         var f = fronts.map(front), s = sides.map(side)
-        let goodFronts = agreeing(f.map(\.torso)), goodSides = agreeing(s.map(\.depth))
+        let goodFronts = agreeing(f.map(\.torso)), goodSides = agreeing(s.map { $0.depth.filter { $0.key != 42 } })  // the top of the hips has no say in which shots count
         (fronts, f) = (goodFronts.map { fronts[$0] }, goodFronts.map { f[$0] })
         (sides, s) = (goodSides.map { sides[$0] }, goodSides.map { s[$0] })
         guard !fronts.isEmpty, !sides.isEmpty else { return nil }
