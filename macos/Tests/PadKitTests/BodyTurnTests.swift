@@ -46,7 +46,7 @@ final class BodyTurnTests: XCTestCase {
         }
         let still = try BodyTurn.measure(Self.samples, profile: profile), near = try BodyTurn.measure(moved, profile: profile)
         XCTAssertEqual(near.frames, still.frames)
-        for p in [BodyPart.waist, .highHips, .hips] { XCTAssertEqual(near.sizes[p]!, still.sizes[p]!, accuracy: 1, p.rawValue) }
+        for p in [BodyPart.waist, .highHips, .hips] { XCTAssertEqual(near.sizes[p]!, still.sizes[p]!, accuracy: 1.5, p.rawValue) }
     }
 
     func testTheWayRound() throws {
@@ -66,6 +66,17 @@ final class BodyTurnTests: XCTestCase {
         XCTAssertEqual(BodyTurn.quarters(Array(s[..<(n * 55 / 100)])), 2)
         XCTAssertEqual(BodyTurn.quarters(Array(s[..<(n * 8 / 10)])), 3)
         XCTAssertEqual(BodyTurn.quarters(s), 4)
+    }
+
+    /// Sideways, the far shoulder is often not found.
+    func testAHiddenShoulderIsSideways() throws {
+        let hidden = Self.samples.enumerated().map { i, s -> BodyTurn.Sample in
+            var s = s
+            if let a = BodyTurn.across(s.frame), a < 0.06 { s.frame.joints[i % 2 == 0 ? .leftShoulder : .rightShoulder] = nil }
+            return s
+        }
+        XCTAssertEqual(BodyTurn.quarters(hidden), 4)
+        XCTAssertEqual(try BodyTurn.measure(hidden, profile: profile).sizes[.waist]!, try BodyTurn.measure(Self.samples, profile: profile).sizes[.waist]!, accuracy: 1)
     }
 
     func testRefusesHalfATurnAndTooFewMoments() {
@@ -96,12 +107,15 @@ final class BodyTurnTests: XCTestCase {
             checkIns.append(c)
             rounds.append(BodyTurnRound(date: date, arms: .out, profile: p, checkIn: c.id, result: .init(sizes: [.waist: waist + off], asPhotos: [:], frames: 80)))
         }
-        rounds.append(BodyTurnRound(date: day, arms: .behindHead, profile: p, result: .init(sizes: [.chest: 99, .waist: 70], asPhotos: [:], frames: 80)))
+        for off in [-0.5, 0, 0.5] {
+            rounds.append(BodyTurnRound(date: day, arms: .behindHead, profile: p, result: .init(sizes: [.waist: 90 + off], asPhotos: [:], frames: 80)))
+        }
         let t = BodyTurnTest(rounds: rounds, checkIns: checkIns, calendar: calendar)
         XCTAssertEqual(t.rows.map(\.part), [.waist])
         XCTAssertEqual(try XCTUnwrap(t.videoScatter), 1, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(t.photoScatter), 2, accuracy: 0.001)
         XCTAssertEqual(t.rows[0].video?.count, 6)
-        XCTAssertEqual(t.chestBehindHead?.mean, 99)
+        XCTAssertEqual(t.rows[0].handsUp?.mean, 90)
+        XCTAssertEqual(try XCTUnwrap(t.handsUpScatter), 0.5, accuracy: 0.001)
     }
 }

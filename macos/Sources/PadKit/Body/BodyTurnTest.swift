@@ -30,17 +30,18 @@ public struct BodyTurnTest {
     }
     public struct Row: Identifiable, Sendable {
         public var part: BodyPart
-        public var photos: Figure?, video: Figure?
+        public var photos: Figure?
+        /// From turns with the arms out, and with the hands behind the head: those only for the body itself.
+        public var video: Figure?, handsUp: Figure?
         public var tape: Double?
         public var id: BodyPart { part }
     }
 
     public static let roundsAdvised = 5
     public let rows: [Row]
-    /// Chest from turns with the hands behind the head.
-    public let chestBehindHead: Figure?
-    /// Averaged over the parts that both have a scatter for.
-    public let photoScatter: Double?, videoScatter: Double?
+    /// Averaged over the same parts for all: the chest, waist and hips. Nil until every one of those has a scatter.
+    public let photoScatter: Double?, videoScatter: Double?, handsUpScatter: Double?
+    private static let body: [BodyPart] = [.chest, .waist, .highHips, .hips]
 
     public init(rounds: [BodyTurnRound], checkIns: [BodyCheckIn], calendar: Calendar = .current) {
         func figure(_ v: [(date: Date, cm: Double)]) -> Figure? {
@@ -62,12 +63,14 @@ public struct BodyTurnTest {
         let listed = BodyPart.allCases.filter { ![.upperArm, .thigh, .calf].contains($0) }
         rows = listed.compactMap { p in
             let row = Row(part: p, photos: figure(photos.compactMap { c in c.result?.sizes[p].map { (c.date, $0.cm) } }),
-                          video: video(p, .out), tape: taped.lazy.compactMap { $0.tape[p] }.first)
-            return row.photos == nil && row.video == nil ? nil : row
+                          video: video(p, .out), handsUp: Self.body.contains(p) ? video(p, .behindHead) : nil, tape: taped.lazy.compactMap { $0.tape[p] }.first)
+            return row.photos == nil && row.video == nil && row.handsUp == nil ? nil : row
         }
-        chestBehindHead = video(.chest, .behindHead)
-        let both = rows.compactMap { r in r.photos?.scatter.flatMap { p in r.video?.scatter.map { (p, $0) } } }
-        photoScatter = both.isEmpty ? nil : both.map(\.0).reduce(0, +) / Double(both.count)
-        videoScatter = both.isEmpty ? nil : both.map(\.1).reduce(0, +) / Double(both.count)
+        let body = rows.filter { Self.body.contains($0.part) }
+        func scatter(_ of: (Row) -> Figure?) -> Double? {
+            let v = body.compactMap { of($0)?.scatter }
+            return v.isEmpty || v.count < body.count ? nil : v.reduce(0, +) / Double(v.count)
+        }
+        photoScatter = scatter(\.photos); videoScatter = scatter(\.video); handsUpScatter = scatter(\.handsUp)
     }
 }
