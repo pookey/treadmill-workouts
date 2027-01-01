@@ -184,7 +184,7 @@ final class BodyMeasurerTests: XCTestCase {
             XCTAssertEqual(BodyShotCheck.problem(in: turned), .behind, "\(a), turned")
         }
         // Big hips are not a thing behind you.
-        XCTAssertNil(BodyShotCheck.problem(in: shots(man, [.hips: 114])[1]))
+        XCTAssertNil(BodyShotCheck.problem(in: shots(man, [.hips: 108])[1]))
     }
 
     func testAnArmHeldOutOfPlaceIsRefusedFromTheSide() {

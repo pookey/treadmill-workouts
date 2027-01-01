@@ -112,21 +112,21 @@ struct BodyShape {
     }
 
     /// Something sticking out behind someone standing sideways, between the shoulder blades and the thighs: a door
-    /// handle, furniture or a hand. A back and a bottom curve gently; this is short, or starts suddenly. In 706 of
-    /// BodyM's side outlines 13 have one, nearly all a hand behind the body.
+    /// handle, furniture or a hand. A back and a bottom curve gently; this is short, or starts suddenly. About
+    /// 80 of 2,604 side outlines in BodyM have one: hands behind the body and torn outlines, not anyone's own shape.
     var bumpBehind: Bool {
         let h = Double(height), right = facesRight
         // How far back the body reaches in each row.
         let back = rows.map { r in r.isEmpty ? -Double(maskWidth) : right ? -Double(r[0].from) : Double(r.last!.to) }
-        let half = Int(0.045 * h), step = max(1, Int(0.012 * h)), part = Int(0.26 * h)..<Int(0.64 * h)
+        let half = Int(0.03 * h), step = max(1, Int(0.012 * h)), part = Int(0.26 * h)..<Int(0.64 * h)
         if part.contains(where: { abs(back[$0 + step] - back[$0]) > 0.025 * h }) { return true }
         func around(_ y: Int, _ v: [Double], _ pick: (Double, Double) -> Double) -> Double {
             let near = v[max(y - half, 0)...min(y + half, v.count - 1)]
             return near.dropFirst().reduce(near.first!, pick)
         }
-        // Without anything shorter than 9% of the height.
+        // Without anything shorter than 6% of the height.
         let least = back.indices.map { around($0, back, min) }
-        return part.contains { back[$0] - around($0, least, max) > 0.018 * h }
+        return part.contains { back[$0] - around($0, least, max) > 0.016 * h }
     }
 
     /// The middle of the body, left to right: the middle of the widest run between the ribs and the hips.

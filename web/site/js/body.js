@@ -133,11 +133,11 @@ export class Shape {
     const h = this.height, right = this.facesRight, at = v => Math.trunc(v * h);
     // How far back the body reaches in each row.
     const back = this.rows.map(r => (!r.length ? -this.maskWidth : right ? -r[0].from : r[r.length - 1].to));
-    const half = at(0.045), step = Math.max(1, at(0.012)), around = (v, y, pick) => pick(...v.slice(Math.max(y - half, 0), y + half + 1));
-    // Without anything shorter than 9% of the height.
+    const half = at(0.03), step = Math.max(1, at(0.012)), around = (v, y, pick) => pick(...v.slice(Math.max(y - half, 0), y + half + 1));
+    // Without anything shorter than 6% of the height.
     const least = back.map((_, y) => around(back, y, Math.min));
     for (let y = at(0.26); y < at(0.64); y++) {
-      if (Math.abs(back[y + step] - back[y]) > 0.025 * h || back[y] - around(least, y, Math.max) > 0.018 * h) return true;
+      if (Math.abs(back[y + step] - back[y]) > 0.025 * h || back[y] - around(least, y, Math.max) > 0.016 * h) return true;
     }
     return false;
   }
