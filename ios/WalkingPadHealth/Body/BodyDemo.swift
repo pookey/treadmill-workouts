@@ -19,5 +19,16 @@ enum BodyDemo {
             return BodyCheckIn(date: now.addingTimeInterval(-days[i] * 86400), profile: profile, result: result, tape: tape)
         }
     }
+
+    /// Five rounds of the video test on one day, and the photo check-ins that go with them.
+    static func rounds(_ checkIns: [BodyCheckIn], profile: BodyProfile) -> [BodyTurnRound] {
+        checkIns.enumerated().compactMap { i, c -> BodyTurnRound? in
+            guard let r = c.result else { return nil }
+            let sizes = r.sizes.mapValues { $0.cm + [0.4, -0.3, 0.1, -0.5, 0.3, 0][i % 6] }
+            return BodyTurnRound(date: Date().addingTimeInterval(-Double(i) * 300), arms: .out, profile: profile, checkIn: c.id,
+                                 result: i == 3 ? nil : .init(sizes: sizes, asPhotos: sizes, frames: 88),
+                                 problem: i == 3 ? "It didn't see you turn all the way round." : nil)
+        }
+    }
 }
 #endif

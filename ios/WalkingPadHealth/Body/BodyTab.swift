@@ -11,13 +11,14 @@ struct BodyTab: View {
     @Environment(\.scenePhase) private var phase
 
     enum Sheet: Identifiable {
-        case setup(thenCheckIn: Bool), checkIn, tape, compare, detail(UUID)
+        case setup(thenCheckIn: Bool), checkIn, tape, compare, video, detail(UUID)
         var id: String {
             switch self {
             case .setup: "setup"
             case .checkIn: "checkIn"
             case .tape: "tape"
             case .compare: "compare"
+            case .video: "video"
             case let .detail(id): id.uuidString
             }
         }
@@ -56,6 +57,10 @@ struct BodyTab: View {
             case .checkIn: BodyNewCheckIn(model: model, store: store)
             case .tape: BodyTapeView(store: store, checkIn: nil, age: age)
             case .compare: BodyCompareView(store: store)
+            case .video:
+                if let h = store.heightCm, let s = store.sex {
+                    BodyTurnTestView(store: store, profile: BodyProfile(heightCm: h, sex: s, age: age))
+                }
             case let .detail(id): BodyDetailView(store: store, id: id, age: age)
             }
         }
@@ -72,7 +77,7 @@ struct BodyTab: View {
         } message: {
             Text(asking == .photos
                  ? "The measurements and outlines stay. This can't be undone."
-                 : "Every check-in, photo and tape measurement goes, along with what was saved to Apple Health. This can't be undone.")
+                 : "Every check-in, photo, test video and tape measurement goes, along with what was saved to Apple Health. This can't be undone.")
         }
     }
 
@@ -114,6 +119,8 @@ struct BodyTab: View {
                     }
                 }
                 .buttonStyle(.bordered).controlSize(.large)
+                Button { sheet = .video } label: { Label("Video Test", systemImage: "video").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered).controlSize(.large).disabled(busy)
             }
         }
     }
