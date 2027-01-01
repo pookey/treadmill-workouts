@@ -1,0 +1,439 @@
+// The pages. Nothing here knows how measuring works (body.js) or how things are kept (store.js).
+import { measure, METHOD } from './body.js';
+import { askForMotion, Capture, load, Stopped, unload, Voice } from './capture.js';
+import { call, forget, photoKey, setSetting, setting, Store } from './store.js';
+import { PARTS, Trend } from './trend.js';
+
+const app = document.getElementById('app');
+let store, profile, checkIns = [], trend = new Trend([]), note = '';
+
+// MARK: Bits of page
+
+function h(tag, props = {}, ...children) {
+  const [name, ...classes] = tag.split('.'), e = document.createElement(name || 'div');
+  if (classes.length) e.className = classes.join(' ');
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e && typeof v !== 'string') e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...children.flat(3).filter(c => c !== null && c !== undefined && c !== false));
+  return e;
+}
+const page = (...children) => { document.body.className = ''; app.replaceChildren(...children.flat().filter(Boolean)); scrollTo(0, 0); };
+const back = (to, text = 'Back') => h('button.plain', { type: 'button', onclick: to }, `‹ ${text}`);
+const day = t => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+const shortDay = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const cm = v => `${v.toFixed(1)} cm`;
+const signed = v => `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`;
+const fatText = f => `${Math.round(f.low)}–${Math.round(f.high)}%`;
+const number = s => { const v = parseFloat(String(s).replace(',', '.')); return Number.isFinite(v) ? v : null; };
+const field = (label, props, hint) => h('label', {}, label, h('input', props), hint && h('small', {}, hint));
+const sideField = (label, props) => h('label.side', {}, h('span', {}, label), h('input', { inputmode: 'decimal', autocomplete: 'off', ...props }));
+
+/// A form that says what went wrong instead of doing nothing.
+function form(button, submit, ...children) {
+  const error = h('p.bad', { role: 'alert' }), go = h('button.main', { type: 'submit' }, button);
+  return h('form', { onsubmit: async e => {
+    e.preventDefault();
+    error.textContent = '';
+    go.disabled = true;
+    try { await submit(Object.fromEntries(new FormData(e.target)), e.target); } catch (x) { error.textContent = x.message; } finally { go.disabled = false; }
+  } }, children, error, go);
+}
+
+// MARK: Starting
+
+const iPhone = /iPhone|iPad/.test(navigator.userAgent), installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+
+async function start() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  // A link from whoever runs this: #invite=… The part after # is never sent when the page is opened.
+  const invite = new URLSearchParams(location.hash.slice(1)).get('invite');
+  const account = await setting('account');
+  if (invite) { join(invite); return; }
+  if (!account) { signIn(); return; }
+  await enter(account);
+}
+
+async function enter(account) {
+  await setSetting('account', account);
+  await setSetting('name', account.name);
+  history.replaceState(null, '', '/');
+  store = new Store(account);
+  navigator.storage?.persist?.().catch(() => {});
+  await refresh();
+  home();
+  await sync();
+}
+
+async function refresh() {
+  checkIns = await store.checkIns();
+  trend = new Trend(checkIns);
+  profile = await setting('profile') ?? checkIns.at(-1)?.profile ?? null;
+}
+
+let atHome = false;
+async function sync() {
+  try {
+    const changed = await store.sync();
+    const was = note;
+    note = '';
+    if (changed) await refresh();
+    if (atHome && (changed || was)) home();
+  } catch (e) {
+    if (e.status === 401) { await forgetSession(); signIn('Sign in again to carry on. What you saved on this phone is still here.'); return; }
+    const n = await store.waiting();
+    note = n ? `${e.message} ${n === 1 ? 'One thing is' : `${n} things are`} saved on this phone and will be sent later.` : e.status ? e.message : '';
+    if (atHome && note) home();
+  }
+}
+window.addEventListener('online', () => store && sync());
+document.addEventListener('visibilitychange', () => { if (!document.hidden && store && atHome) sync(); });
+const forgetSession = () => setSetting('account', null);
+
+function installCard() {
+  if (installed || !iPhone) return null;
+  return h('.card', {}, h('h2', {}, 'Put it on your Home Screen'),
+    h('p.quiet', {}, 'In Safari tap Share, then Add to Home Screen, and open it from there. It fills the screen and keeps you signed in.'));
+}
+
+const consent = () => h('.card', {}, h('h2', {}, 'Who can see your photos'),
+  h('p', {}, 'Your photos and sizes are stored encrypted in the private cloud account of the person who sent you this link.'),
+  h('p', {}, 'They can open your photos, so that old ones can be measured again when the measuring gets better. Nobody else who uses this page can.'),
+  h('p.quiet', {}, 'You can delete a check-in, or everything, at any time. Deleted photos are gone for good within 30 days.'));
+
+function join(invite) {
+  atHome = false;
+  page(h('h1', {}, 'Body Scan'), h('p.quiet', {}, 'Front and side photos show where your body is changing over months.'),
+    consent(),
+    form('Continue', async f => {
+      if (f.password !== f.again) throw new Error("The two passwords aren't the same.");
+      const a = await call('POST', 'join', { json: { invite, name: f.name.trim().toLowerCase(), password: f.password } });
+      const before = await setting('name');
+      if (before && before !== a.name) await forget();
+      await enter(a);
+    },
+    field('Name to sign in with', { name: 'name', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, pattern: ' *[A-Za-z0-9][A-Za-z0-9._\\-]{1,39} *' }, 'Letters and numbers, no spaces. If this link is for a new password, type the name you already have.'),
+    field('Password', { name: 'password', type: 'password', autocomplete: 'new-password', required: true, minlength: '10' }, 'At least 10 characters. Let the phone suggest one and save it.'),
+    field('Password again', { name: 'again', type: 'password', autocomplete: 'new-password', required: true }),
+    h('label.tick', {}, h('input', { type: 'checkbox', required: true }), h('span', {}, "I'm happy for my photos to be stored like this."))),
+    h('button.plain', { type: 'button', onclick: () => signIn() }, 'I already have an account'));
+}
+
+function signIn(why) {
+  atHome = false;
+  page(h('h1', {}, 'Body Scan'), why && h('p', {}, why), installCard(),
+    form('Sign in', async f => {
+      const name = f.name.trim().toLowerCase(), a = await call('POST', 'login', { json: { name, password: f.password } });
+      const before = await setting('name');
+      if (before && before !== a.name) await forget();
+      await enter(a);
+    },
+    field('Name', { name: 'name', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true }),
+    field('Password', { name: 'password', type: 'password', autocomplete: 'current-password', required: true })),
+    h('p.quiet', {}, h('small', {}, 'You need a link to make an account. If you forgot the password, ask the person who sent it for a new link. Nothing is lost.')));
+}
+
+// MARK: Home
+
+function home() {
+  atHome = true;
+  const first = !checkIns.length, n = trend.repeats, photos = checkIns.filter(c => c.photos);
+  const fat = trend.fat(), weight = trend.weight();
+  page(
+    h('.row', {}, h('h1', {}, 'Body Scan'), h('button.plain', { type: 'button', onclick: settings }, 'Settings')),
+    note && h('p', { role: 'status' }, note), installCard(),
+    first ? h('.card', {}, h('h2', {}, 'See where your body is changing'),
+      h('p.quiet', {}, 'Take front and side photos every two to four weeks. Small changes get lost in the scatter between photos, and shape can’t tell muscle from fat. It isn’t medical advice.'),
+      h('p.quiet', {}, 'Start with a tape measure and a set of photos on the same day or the day after. The tape sets the level, the photos show the change.'))
+      : h('.card', {}, h('p.big', {}, trend.summary), trend.checkIns.length > 1 && h('small', {}, `Since ${day(trend.checkIns[0].date)}`)),
+    h('button.main', { type: 'button', onclick: () => needProfile(before) }, 'Take photos'),
+    h('.buttons', {}, h('button', { type: 'button', onclick: () => needProfile(() => tapeForm()) }, 'Add tape figures'),
+      photos.length > 1 && h('button', { type: 'button', onclick: () => compare() }, 'Compare photos')),
+    !first && n < 10 && h('.card', {}, h('h2', {}, 'Teach it how much your photos vary'),
+      h('p.quiet', {}, `${n} of 10 check-ins close together. Do a few over two or three days, while your body hasn’t changed. ${n < 4 ? 'From four on, it goes by your own scatter instead of typical figures.' : 'It already goes by your own scatter; more make it surer.'}`)),
+    Object.keys(PARTS).map(partCard),
+    fat.length > 0 && h('.card', {}, h('.row', {}, h('h2', {}, 'Body fat, rough range'), h('span.num.big', {}, fatText(fat.at(-1)))),
+      fat.length > 1 && chart({ ranges: fat, unit: '%' }),
+      h('small', {}, 'From your waist, height and sex, and right about two times in three. Watch the direction, not the figure.')),
+    weight.length > 0 && h('.card', {}, h('.row', {}, h('h2', {}, 'Weight'), h('span.num.big', {}, `${weight.at(-1).value.toFixed(1)} kg`)), weight.length > 1 && chart({ photo: weight, unit: ' kg' })),
+    !first && h('h2', {}, 'Check-ins'),
+    [...checkIns].reverse().map(c => h('button.item', { type: 'button', onclick: () => detail(c) }, h('span', {}, day(c.date), h('br'), h('small', {}, c.result ? 'Photos' : `${Object.keys(c.tape).length} by tape`)), '›')));
+}
+
+function partCard(part) {
+  const p = PARTS[part], photo = p.photo ? trend.photo(part) : [], tape = trend.tape(part), f = trend.factors[part];
+  if (!photo.length && !tape.length) return null;
+  const change = trend.change(part), now = photo.at(-1) ?? tape.at(-1);
+  return h('.card', {}, h('.row', {}, h('h2', {}, p.name), h('span.num.big', {}, cm(now.value))),
+    change && h('p', {}, change.clear ? `${signed(change.delta)} cm since ${shortDay(change.since)}${change.by === 'tape' ? ', by tape' : ''}`
+      : h('span.quiet', {}, `No clear change (under ${change.needed.toFixed(1)} cm can be ${change.by === 'tape' ? 'how the tape was held' : 'scatter'})`)),
+    photo.length + tape.length > 1 && chart({ photo, tape, unit: ' cm' }),
+    photo.length > 0 && tape.length > 0 && h('.key', {}, h('span', {}, h('i'), 'Photos'), h('span', {}, h('i.tape'), 'Tape')),
+    f && !f.usable && h('small.bad', {}, 'The tape and the photos are far apart here. Check the tape figure for a typing mistake.'),
+    f?.usable && h('small', {}, `Photos set to your tape${f.times > 1 ? `, averaged over ${f.times} times` : ''}.`),
+    !p.photo && h('small', {}, 'By tape only: photos can’t show this well enough.'));
+}
+
+/// One unit, dates along the bottom. Touch or arrow keys show each figure.
+function chart({ photo = [], tape = [], ranges = [], unit }) {
+  const W = 340, H = 110, L = 38, R = 10, T = 12, B = 22, NS = 'http://www.w3.org/2000/svg';
+  const s = (tag, a, text) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); if (text !== undefined) e.textContent = text; return e; };
+  const all = [...photo.map(p => ({ ...p, how: 'photos' })), ...tape.map(p => ({ ...p, how: 'tape' })), ...ranges].sort((a, b) => a.date - b.date);
+  const values = ranges.length ? ranges.flatMap(r => [r.low, r.high]) : all.map(p => p.value);
+  let lo = Math.min(...values), hi = Math.max(...values);
+  const room = Math.max((hi - lo) * 0.15, 1);
+  lo = Math.floor(lo - room); hi = Math.ceil(hi + room);
+  const t0 = all[0].date, t1 = all.at(-1).date;
+  const x = t => L + 8 + (t1 > t0 ? (t - t0) / (t1 - t0) : 0.5) * (W - L - R - 16), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const say = p => `${shortDay(p.date)}: ${p.low === undefined ? `${p.value.toFixed(1)}${unit}` : fatText(p)}${photo.length && tape.length ? `, ${p.how}` : ''}`;
+  const out = h('small.num', { role: 'status' }), svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'chart', tabindex: 0, role: 'img', 'aria-label': all.map(say).join('; ') });
+  for (const v of [lo, hi]) svg.append(s('line', { class: 'grid', x1: L, x2: W - R, y1: y(v), y2: y(v) }), s('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }, v));
+  svg.append(s('text', { x: L, y: H - 4 }, shortDay(t0)));
+  if (t1 - t0 > 86400000) svg.append(s('text', { x: W - R, y: H - 4, 'text-anchor': 'end' }, shortDay(t1)));
+  const cross = s('line', { class: 'cross', y1: T, y2: H - B, visibility: 'hidden' });
+  svg.append(cross);
+  if (photo.length > 1) svg.append(s('polyline', { class: 'line', points: photo.map(p => `${x(p.date)},${y(p.value)}`).join(' ') }));
+  for (const p of photo) svg.append(s('circle', { class: 'photo', cx: x(p.date), cy: y(p.value), r: 5 }));
+  for (const p of tape) { const a = x(p.date), b = y(p.value); svg.append(s('path', { class: 'tape', d: `M${a} ${b - 6}L${a + 6} ${b}L${a} ${b + 6}L${a - 6} ${b}Z` })); }
+  for (const r of ranges) svg.append(s('line', { class: 'range', x1: x(r.date), x2: x(r.date), y1: y(r.low), y2: y(r.high) }));
+  let at = -1;
+  const point = i => { at = i; const p = all[i]; cross.setAttribute('x1', x(p.date)); cross.setAttribute('x2', x(p.date)); cross.setAttribute('visibility', 'visible'); out.textContent = say(p); };
+  const touch = e => {
+    const r = svg.getBoundingClientRect(), k = Math.min(r.width / W, r.height / H), px = (e.clientX - r.left - (r.width - W * k) / 2) / k;
+    point(all.reduce((m, p, i) => (Math.abs(x(p.date) - px) < Math.abs(x(all[m].date) - px) ? i : m), 0));
+  };
+  svg.addEventListener('pointerdown', touch);
+  svg.addEventListener('pointermove', touch);
+  svg.addEventListener('keydown', e => {
+    const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (by) { e.preventDefault(); point(Math.min(Math.max(at < 0 ? all.length - 1 : at + by, 0), all.length - 1)); }
+  });
+  return h('div', {}, svg, out);
+}
+
+// MARK: About you
+
+const needProfile = then => (profile?.heightCm && profile?.sex ? then() : about(then));
+
+function about(then) {
+  atHome = false;
+  let sex = profile?.sex;
+  const pick = ['female', 'male'].map(s => h('button', { type: 'button', 'aria-pressed': String(sex === s), onclick: () => { sex = s; pick.forEach(b => b.setAttribute('aria-pressed', String(b === pick[s === 'female' ? 0 : 1]))); } }, s === 'female' ? 'Female' : 'Male'));
+  page(back(home), h('h1', {}, 'About you'), form('Save', async f => {
+    const height = number(f.height), age = number(f.age);
+    if (!(height >= 120 && height <= 230)) throw new Error('Type your height in centimetres, between 120 and 230.');
+    if (!sex) throw new Error('Choose female or male.');
+    if (age !== null && !(age >= 18 && age <= 110)) throw new Error('This is made for adults. Check the age, or leave it empty.');
+    profile = { heightCm: height, sex, ...(age && { age }) };
+    await setSetting('profile', profile);
+    then();
+  },
+  h('.card', {}, sideField('Height, cm', { name: 'height', value: profile?.heightCm ? String(profile.heightCm) : '', required: true }), h('small', {}, 'It sets the scale of the photos, so measure it if you can.')),
+  h('div', { role: 'group', 'aria-label': 'Sex' }, h('.choice', {}, pick), h('small', {}, 'For the sizes and the body fat range.')),
+  sideField('Age (optional)', { name: 'age', value: profile?.age ? String(profile.age) : '', inputmode: 'numeric' })));
+}
+
+function kilos(s) {
+  const v = number(s);
+  if (v !== null && !(v >= 30 && v <= 300)) throw new Error('Type your weight in kilograms, between 30 and 300.');
+  return v;
+}
+const today = (t = Date.now()) => { const d = new Date(t); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+/// New tape figures, or a check-in's own to correct.
+function tapeForm(c) {
+  atHome = false;
+  const value = v => (v ? String(v) : '');
+  page(back(c ? () => detail(c) : home), h('h1', {}, 'Tape figures'),
+    h('p.quiet', {}, 'In centimetres. Leave out any you didn’t measure. A tape is easily a centimetre or two off, so they’re averaged over time.'),
+    form('Save', async f => {
+      const tape = {};
+      for (const [part, p] of Object.entries(PARTS)) {
+        const v = number(f[part]);
+        if (v === null) continue;
+        if (!(v >= 10 && v <= 250)) throw new Error(`${p.name}: type centimetres, between 10 and 250.`);
+        tape[part] = v;
+      }
+      const weight = kilos(f.weight);
+      if (!Object.keys(tape).length && !weight && !c?.result) throw new Error('Type at least one figure.');
+      const when = f.date === today(c?.date) && c ? c.date : f.date === today() ? Date.now() : new Date(`${f.date}T12:00`).getTime();
+      if (!(when <= Date.now() + 60000)) throw new Error('Choose today or an earlier day.');
+      const { weightKg: _, ...rest } = c?.profile ?? profile;
+      await saveCheckIn({ ...(c ?? { id: crypto.randomUUID(), result: null }), date: when, profile: { ...rest, ...(weight && { weightKg: weight }) }, tape });
+      home();
+    },
+    h('label.side.wide', {}, h('span', {}, 'Day'), h('input', { type: 'date', name: 'date', value: today(c?.date), max: today(), required: true })),
+    h('.card', {}, Object.entries(PARTS).map(([part, p]) => sideField(p.name, { name: part, value: value(c?.tape[part]) }))),
+    sideField('Weight, kg', { name: 'weight', value: value(c?.profile.weightKg) })));
+}
+
+async function saveCheckIn(c, photos) {
+  await store.save(c, photos);
+  await refresh();
+  sync();
+}
+
+// MARK: Photos
+
+function before() {
+  atHome = false;
+  let front = true;
+  const pick = ['Front', 'Back'].map((name, i) => h('button', { type: 'button', 'aria-pressed': String(!i), onclick: () => { front = !i; pick.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j))); lens.textContent = lensText(); } }, name));
+  const lensText = () => (front ? 'The screen faces you, so you can see yourself.' : 'Sharper, but the screen faces away. Go by the voice.');
+  const lens = h('small', {}, lensText());
+  const tips = [
+    ['Stand the phone upright', 'Straight up, not leaning back, about waist high and 2 to 3 metres from where you’ll stand. Leave it there for both views.'],
+    ['Wear fitted clothes, tie long hair up', 'Loose clothes and hair are measured as if they were you. Wear the same each time.'],
+    ['Same place, light and time of day', 'A plain wall behind you works best, with nobody else in view.'],
+    ['Arms and legs apart', 'Leave a gap all the way down to your hands, with your feet slightly apart. For the side photos, arms relaxed.'],
+    ['Sound on', 'Turn silent mode off and the volume up. Once you’ve started, just follow the voice.'],
+  ];
+  load().catch(() => {});  // a head start
+  page(back(home), h('h1', {}, 'Ten photos, hands-free'), h('.card', {}, h('ul.tips', {}, tips.map(([a, b]) => h('li', {}, h('strong', {}, a), h('span', {}, b))))),
+    form('Start', async f => {
+      const weight = kilos(f.weight), voice = new Voice();
+      await askForMotion();
+      await shoot({ ...profile, ...(weight && { weightKg: weight }) }, front, voice);
+    },
+    h('div', { role: 'group', 'aria-label': 'Camera' }, h('.choice', {}, pick), lens),
+    sideField('Weight today, kg (optional)', { name: 'weight' })));
+}
+
+async function shoot(who, front, voice) {
+  const video = h('video', { playsinline: true, muted: true, class: front ? 'mirror' : '' }), guide = h('canvas', { class: front ? 'mirror' : '', 'aria-hidden': 'true' });
+  const count = h('.count', { 'aria-hidden': 'true' }), stage = h('.stage', {}, video, guide, count), words = h('strong', { 'aria-live': 'polite' }, 'Getting ready. The first time takes a minute.'), dots = h('span');
+  const mute = h('button', { type: 'button', onclick: () => { voice.muted = !voice.muted; if (voice.muted) speechSynthesis?.cancel(); mute.textContent = voice.muted ? 'Voice on' : 'Voice off'; } }, 'Voice off');
+  const last = checkIns.filter(c => c.result?.method === METHOD).at(-1)?.result;
+  let drawn;
+  const capture = new Capture({ video, voice, front, show: s => {
+    stage.className = `stage${s.good ? ' good' : ''}${s.flash ? ' flash' : ''}`;
+    words.textContent = s.message;
+    count.textContent = s.count || '';
+    dots.replaceChildren(s.view === 'front' ? 'Front ' : 'Side ', h('span.dots', { 'aria-label': `${s.taken} of 5` }, '●'.repeat(s.taken) + '○'.repeat(5 - s.taken)));
+    if (drawn !== s.view && video.videoWidth) { drawn = s.view; drawGuide(guide, video, last?.[s.view]); }
+  } });
+  const quit = () => { capture.stop(); voice.close(); unload(); home(); };
+  const hidden = () => { if (document.hidden) quit(); };
+  document.addEventListener('visibilitychange', hidden);
+  page(h('.buttons', {}, h('button', { type: 'button', onclick: quit }, 'Cancel'), mute), stage, h('.say', {}, words, dots));
+  document.body.className = 'shooting';
+  atHome = false;
+  try {
+    await load();
+    const { frames, photos, seen } = await capture.run();
+    words.textContent = 'All done';
+    await voice.say('All done. You can come back to the phone.');
+    const result = measure(frames, who);
+    if (!result) throw new Error('The photos didn’t agree with each other, so nothing was measured. Keep still between beeps. A plain background and even light help most.');
+    voice.close();
+    unload();
+    review(who, result, photos, seen);
+  } catch (e) {
+    capture.stop();
+    if (e instanceof Stopped) return;
+    voice.close();
+    unload();
+    page(back(home), h('h1', {}, 'No check-in this time'), h('p', {}, e.message), h('button.main', { type: 'button', onclick: before }, 'Try again'));
+  } finally { document.removeEventListener('visibilitychange', hidden); }
+}
+
+/// Where you stood last time, faintly, so that it's easy to stand there again.
+function drawGuide(canvas, video, rings) {
+  const W = canvas.width = video.videoWidth, H = canvas.height = video.videoHeight, c = canvas.getContext('2d');
+  if (!rings) return;
+  c.strokeStyle = 'rgba(255,255,255,.55)';
+  c.lineWidth = W / 220;
+  c.setLineDash([W / 60, W / 90]);
+  for (const ring of rings) { c.beginPath(); ring.forEach(([x, y]) => c.lineTo(W / 2 + x * H * 0.8, H * (0.92 - y * 0.8))); c.closePath(); c.stroke(); }
+}
+
+const table = rows => h('.card', {}, rows.map(([a, b]) => h('.row', {}, h('span', {}, a), h('span.num', {}, b))));
+
+function review(who, result, photos, seen) {
+  const c = { id: crypto.randomUUID(), date: Date.now(), profile: who, result, tape: {}, photos: { front: photos.front.length, side: photos.side.length }, seen };
+  const t = new Trend([...checkIns, c]), missing = Object.entries(PARTS).filter(([p, v]) => v.photo && !result.sizes[p]).map(([, v]) => v.name.toLowerCase());
+  page(h('h1', {}, 'Your sizes'), sizeTable(t, c),
+    missing.length > 0 && h('p.quiet', {}, `Couldn’t be seen clearly: ${missing.join(', ')}. Arms and legs further apart helps.`),
+    !Object.values(t.factors).some(f => f?.usable) && h('p.quiet', {}, 'These are typical for your outline. Add your tape figures within three days and they’ll be set to your own level.'),
+    form('Save', async () => {
+      await saveCheckIn(c, Object.fromEntries(['front', 'side'].flatMap(v => photos[v].map((b, i) => [photoKey(c.id, v, i), b]))));
+      home();
+    }),
+    h('button', { type: 'button', onclick: before }, 'Take them again'), h('button.plain.danger', { type: 'button', onclick: home }, 'Throw away'));
+}
+
+function sizeTable(t, c) {
+  const rows = Object.entries(PARTS).flatMap(([part, p]) => { const r = p.photo && t.photo(part).find(x => x.id === c.id); return r ? [[p.name, cm(r.value)]] : []; });
+  const fat = t.fat().find(x => x.id === c.id);
+  return table([...rows, ...(fat ? [['Body fat, rough range', fatText(fat)]] : [])]);
+}
+
+/// A photo that stays off the screen until it's asked for. The middle shot of the five.
+async function picture(c, view) {
+  const url = URL.createObjectURL(await store.photo(photoKey(c.id, view, Math.min(2, c.photos[view] - 1))));
+  const img = h('img', { alt: `${view === 'front' ? 'Front' : 'Side'} photo, ${day(c.date)}`, src: url });
+  img.decode().catch(() => {}).finally(() => URL.revokeObjectURL(url));
+  return img;
+}
+
+function detail(c) {
+  atHome = false;
+  const shown = h('div'), tape = Object.entries(PARTS).filter(([p]) => c.tape[p]).map(([p, v]) => [v.name, cm(c.tape[p])]);
+  page(back(home), h('h1', {}, day(c.date)),
+    c.profile.weightKg && table([['Weight', `${c.profile.weightKg.toFixed(1)} kg`]]),
+    c.result && (c.result.method === METHOD ? sizeTable(trend, c) : h('p.quiet', {}, 'Measured an older way, so it isn’t compared.')),
+    tape.length > 0 && h('h2', {}, 'By tape'), tape.length > 0 && table(tape),
+    c.photos && h('button', { type: 'button', onclick: async e => {
+      e.target.disabled = true;
+      try { shown.replaceChildren(h('.pair', {}, await Promise.all(['front', 'side'].map(v => picture(c, v))))); e.target.remove(); } catch (x) { shown.replaceChildren(h('p.bad', {}, x.message)); e.target.disabled = false; }
+    } }, 'Show photos'), shown,
+    h('button', { type: 'button', onclick: () => tapeForm(c) }, tape.length ? 'Change tape figures or weight' : 'Add tape figures or weight'),
+    h('button.plain.danger', { type: 'button', onclick: () => sure('Delete this check-in?', 'Its sizes and photos go from every phone now, and from the cloud for good within 30 days.', 'Delete', async () => { await store.remove(c); await refresh(); home(); sync(); }, () => detail(c)) }, 'Delete this check-in'));
+}
+
+function sure(title, text, yes, act, no) {
+  page(h('h1', {}, title), h('p', {}, text), form(yes, act), h('button', { type: 'button', onclick: no }, 'Cancel'));
+}
+
+function compare(view = 'front', a, b) {
+  atHome = false;
+  const all = checkIns.filter(c => c.photos);
+  a ??= all[0]; b ??= all.at(-1);
+  const choose = (now, set, label) => h('select', { 'aria-label': label, onchange: e => set(all[e.target.selectedIndex]) }, all.map(c => h('option', { selected: c === now }, day(c.date))));
+  const slot = c => { const f = h('div', {}, h('p.quiet', {}, 'Loading…')); picture(c, view).then(i => f.replaceChildren(i), e => f.replaceChildren(h('p.bad', {}, e.message))); return f; };
+  const rows = Object.entries(PARTS).flatMap(([part, p]) => {
+    const r = p.photo ? trend.photo(part) : [], x = r.find(v => v.id === a.id), y = r.find(v => v.id === b.id);
+    if (!x || !y || a === b) return [];
+    const d = y.value - x.value;
+    return [[p.name, Math.abs(d) >= Math.max(trend.needed(part).cm, 1.96 * Math.hypot(x.error, y.error)) ? `${signed(d)} cm` : 'No clear change']];
+  });
+  page(back(home), h('h1', {}, 'Compare'),
+    h('.choice', {}, ['front', 'side'].map(v => h('button', { type: 'button', 'aria-pressed': String(v === view), onclick: () => compare(v, a, b) }, v === 'front' ? 'Front' : 'Side'))),
+    h('.pair', {}, h('figure', {}, choose(a, c => compare(view, c, b), 'Earlier'), slot(a)), h('figure', {}, choose(b, c => compare(view, a, c), 'Later'), slot(b))),
+    rows.length > 0 && table(rows));
+}
+
+// MARK: Settings
+
+async function settings() {
+  atHome = false;
+  const { name } = store.account;
+  const out = async () => {
+    const n = await store.waiting(), leave = async () => { await call('POST', 'logout', { token: store.account.token, json: {} }).catch(() => {}); await forget(); store = null; note = ''; signIn(); };
+    if (n) sure('Sign out now?', 'Some of what you saved hasn’t been sent yet, and would be lost.', 'Sign out anyway', leave, settings); else await leave();
+  };
+  page(back(home), h('h1', {}, 'Settings'), h('p.quiet', {}, `Signed in as ${name}.`),
+    h('button', { type: 'button', onclick: () => about(settings) }, 'Height, sex and age'), consent(),
+    h('button', { type: 'button', onclick: out }, 'Sign out'),
+    h('button.plain.danger', { type: 'button', onclick: () => sure('Delete everything?', 'Your account, every check-in and every photo go for good, at once. This can’t be undone.', 'Delete everything', async () => {
+      await call('DELETE', 'account', { token: store.account.token });
+      await forget();
+      store = null; checkIns = []; profile = null; note = '';
+      signIn('Everything has been deleted.');
+    }, settings) }, 'Delete everything'));
+}
+
+start().catch(e => page(h('h1', {}, 'Body Scan'), h('p', {}, 'This page couldn’t start. Private browsing may be on.'), h('small', {}, e.message)));
