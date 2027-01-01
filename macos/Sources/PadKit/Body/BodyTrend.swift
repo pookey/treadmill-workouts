@@ -1,7 +1,8 @@
 import Foundation
 
 /// What has changed between check-ins, and whether a change is bigger than the scatter between photos.
-/// Photo sizes, body fat and tape measurements are separate series and are never compared with each other.
+/// The tape sets the level of the photo sizes, as on the web page (web/site/js/trend.js). Photo sizes, body fat and tape
+/// measurements are still separate series, and changes are never worked out between them.
 public struct BodyTrend: Sendable {
     public enum Metric: Hashable, Sendable {
         case photo(BodyPart), tape(BodyPart), bodyFat
@@ -35,15 +36,30 @@ public struct BodyTrend: Sendable {
     public static let repeatsNeeded = 4
     public static let repeatsAdvised = 10
 
-    /// Oldest first. Sizes from an older way of measuring are left out; tape and weight stay.
+    /// Oldest first. Photo sizes and body fat are at the tape's level. Sizes from an older way of measuring are left
+    /// out; tape and weight stay.
     public let checkIns: [BodyCheckIn]
+    private let levels: [BodyPart: Double]
     private var series: [Metric: [Reading]] = [:]
     private var learned: [Metric: Double] = [:]
 
     public init(_ all: [BodyCheckIn]) {
-        checkIns = all.sorted { $0.date < $1.date }.map { c in
+        let usable = all.sorted { $0.date < $1.date }.map { c in
             var c = c
             if let r = c.result, !r.isComparable { c.result = nil }
+            return c
+        }
+        let levels = Self.levels(usable)
+        self.levels = levels
+        checkIns = usable.map { c in
+            guard var r = c.result else { return c }
+            for (part, s) in r.sizes {
+                let k = levels[part] ?? 1
+                r.sizes[part] = BodySize(cm: s.cm * k, spread: s.spread.map { $0 * k }, shots: s.shots)
+            }
+            if levels[.waist] != nil, let w = r.sizes[.waist] { r.bodyFat = BodyFat.estimate(waistCm: w.cm, profile: c.profile) }
+            var c = c
+            c.result = r
             return c
         }
         for c in checkIns {
@@ -54,7 +70,7 @@ public struct BodyTrend: Sendable {
             for (part, cm) in c.tape where cm.isFinite && cm > 0 {
                 series[.tape(part), default: []].append(Reading(id: c.id, date: c.date, value: cm))
             }
-            if let f = c.result?.bodyFat, f.value.isFinite {
+            if let f = Self.bodyFat(c), f.value.isFinite {
                 series[.bodyFat, default: []].append(Reading(id: c.id, date: c.date, value: f.value))
             }
         }
@@ -62,6 +78,51 @@ public struct BodyTrend: Sendable {
             if case .tape = m { continue }
             learned[m] = Self.scatter(r)
         }
+    }
+
+    // MARK: The tape's level
+
+    /// How the tape and the photos differ for each part, over every time both were done within three days. One figure
+    /// for all check-ins, so it sets the level and never bends the trend; a tape pulled tight once is averaged out.
+    private static func levels(_ all: [BodyCheckIn]) -> [BodyPart: Double] {
+        let photos = all.filter { $0.result != nil }
+        var own: [BodyPart: Double] = [:]
+        for part in BodyPart.allCases {
+            // Check-ins from before the app told left from right have only the average.
+            let average = BodyPart.allCases.first { $0.sides.contains(part) }
+            let ratios = all.compactMap { c -> Double? in
+                guard let tape = c.tape[part], tape > 0 else { return nil }
+                let near = photos.filter { abs($0.date.timeIntervalSince(c.date)) <= repeatWindow }
+                    .compactMap { p in (p.result?.sizes[part] ?? average.flatMap { p.result?.sizes[$0] })?.cm }.filter { $0 > 0 }
+                return near.isEmpty ? nil : tape / (near.reduce(0, +) / Double(near.count))
+            }
+            guard !ratios.isEmpty else { continue }
+            let k = ratios.reduce(0, +) / Double(ratios.count)
+            // Further apart than that is a typing mistake or the wrong place.
+            if k > 0.75, k < 1.33 { own[part] = k }
+        }
+        // One side taped, or only the average: the rest of that limb goes along.
+        var out = own
+        for average in BodyPart.allCases where !average.sides.isEmpty {
+            let limb = [average] + average.sides, known = limb.compactMap { own[$0] }
+            guard !known.isEmpty else { continue }
+            for p in limb where own[p] == nil { out[p] = own[average] ?? known.reduce(0, +) / Double(known.count) }
+        }
+        return out
+    }
+
+    /// Whether the tape sets the level of this part's photo sizes.
+    public func isLevelled(_ p: BodyPart) -> Bool { levels[p] != nil }
+    /// What photo sizes of this part are multiplied by.
+    public func level(_ p: BodyPart) -> Double { levels[p] ?? 1 }
+
+    /// A check-in as it's shown: at the tape's level.
+    public func checkIn(_ id: UUID) -> BodyCheckIn? { checkIns.first { $0.id == id } }
+
+    /// From the photos' waist, or else from the tape's.
+    public static func bodyFat(_ c: BodyCheckIn) -> BodyRange? {
+        if let r = c.result, r.sizes[.waist] != nil || r.bodyFat != nil { return r.bodyFat }
+        return c.tape[.waist].flatMap { BodyFat.estimate(waistCm: $0, profile: c.profile, fromTape: true) }
     }
 
     public func readings(_ m: Metric) -> [Reading] { series[m] ?? [] }

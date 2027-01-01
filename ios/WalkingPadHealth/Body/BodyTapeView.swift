@@ -36,7 +36,7 @@ struct BodyTapeView: View {
                     }
                 } footer: {
                     Text(wrong ? "One of these can't be right. Sizes are in centimetres."
-                         : "Fill in what you like. Measure at the same height each time: shoulders round the widest point with arms down, arms and calves at the widest point, waist at the navel, top of the hips at the hip bones, thighs halfway up. Keep the tape snug, not tight.")
+                         : "Fill in what you like. Measure at the same height each time: shoulders round the widest point with arms down, arms and calves at the widest point, waist at the navel, top of the hips at the hip bones, thighs halfway up. Keep the tape snug, not tight. Done within three days of photos, it sets the level of the photo sizes.")
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }

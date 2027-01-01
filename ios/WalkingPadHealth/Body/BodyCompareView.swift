@@ -180,7 +180,7 @@ struct BodyDetailView: View {
             ScrollView {
                 if let c = store.checkIns.first(where: { $0.id == id }) {
                     VStack(alignment: .leading, spacing: 16) {
-                        sizes(c)
+                        sizes(c.result?.isComparable ?? true ? store.trend.checkIn(id) ?? c : c)
                         if c.result != nil {
                             Card {
                                 Text("Photos").font(.headline)
@@ -228,7 +228,7 @@ struct BodyDetailView: View {
                     }
                 }
             }
-            if let f = c.result?.bodyFat { LabeledContent("Body fat, rough range", value: bodyFatText(f)).font(.body.bold()) }
+            if let f = BodyTrend.bodyFat(c) { LabeledContent("Body fat, rough range", value: bodyFatText(f)).font(.body.bold()) }
             ForEach(BodyPart.allCases) { part in
                 if let cm = c.tape[part] { LabeledContent("\(part.name), by tape", value: cmText(cm)) }
             }
