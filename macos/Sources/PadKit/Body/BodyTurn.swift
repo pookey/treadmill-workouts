@@ -129,10 +129,13 @@ public enum BodyTurn {
 
     public static func measure(_ samples: [Sample], arms: Arms = .out, profile: BodyProfile) throws -> Result {
         var seen = samples.compactMap { s in BodyShape(s.frame.mask).map { (sample: s, shape: $0) } }.filter(\.shape.isWhole)
-        // Someone who ducked or was cut off is shorter than in the other frames.
-        let tall = seen.map(\.shape.height).sorted()
-        guard tall.count >= 24 else { throw Problem.tooFew }
-        seen = seen.filter { abs(Double($0.shape.height) / Double(tall[tall.count / 2]) - 1) < 0.05 }
+        // Someone who ducked or was cut off is shorter than in the moments around it. Nobody turns quite on the spot,
+        // so the height itself drifts: on the first real turn by a fifth from start to end.
+        let heights = seen.map(\.shape.height)
+        seen = seen.indices.filter { i in
+            let near = heights[max(0, i - 6)...min(heights.count - 1, i + 6)].sorted()
+            return abs(Double(heights[i]) / Double(near[near.count / 2]) - 1) < 0.06
+        }.map { seen[$0] }
         guard seen.count >= 24 else { throw Problem.tooFew }
         guard let angle = angles(seen.map(\.sample)) else { throw Problem.notRound }
 
@@ -158,24 +161,15 @@ public enum BodyTurn {
 
         if arms == .behindHead { for p in [BodyPart.chest, .upperArm, .forearmRight, .forearmLeft] + BodyPart.upperArm.sides { out.sizes[p] = nil } }
 
-        // The toes come nearer to the camera and lower in the picture as the person turns to it, which makes them look
-        // taller than they are. With their back to it, the heels are right under them: every height is brought to that.
-        let waves = angle.map { [1, cos($0), cos(2 * $0)] }
-        guard let g = solved(waves, seen.map { Double($0.shape.height) }, Array(repeating: 1, count: seen.count)) else { return out }
-        let heights = seen.indices.map { i in
-            Double(seen[i].shape.height) * (g[0] - g[1] + g[2]) / (g[0] + g[1] * waves[i][1] + g[2] * waves[i][2])
-        }
-
         for (part, band) in bands where part != .chest || arms == .behindHead {
             let w = seen.indices.compactMap { i -> (angle: Double, width: Double)? in
                 let s = seen[i].shape, c = s.centre, above = part == .hips ? s.waistWidth(centre: c) : nil
-                // Counted down from the crown, which stays put.
-                let from = Int(band.0 / 100 * heights[i]), to = min(Int(band.1 / 100 * heights[i]), s.height)
+                let h = Double(s.height), from = Int(band.0 / 100 * h), to = Int(band.1 / 100 * h)
                 let rows = (from..<max(from, to)).compactMap { y -> Double? in
                     if let above { return s.acrossHips(y, centre: c, usual: above) }
                     return s.rows[y].first { Double($0.from) <= c && c < Double($0.to) }.map { Double($0.width) }
                 }
-                return rows.isEmpty ? nil : (angle[i], rows.reduce(0, +) / Double(rows.count) / heights[i])
+                return rows.isEmpty ? nil : (angle[i], rows.reduce(0, +) / Double(rows.count) / h)
             }
             out.sizes[part] = meanWidth(w).map { .pi * $0 * profile.heightCm }
         }

@@ -221,7 +221,7 @@ final class BodyTurnModel: ObservableObject {
         recorder.start(to: film)
         #endif
         message = "Turn slowly on the spot, all the way round"
-        await voice.say("Now turn slowly on the spot, all the way round, in about twenty seconds. Keep your arms where they are.")
+        await voice.say("Now turn slowly on the spot, all the way round, in about twenty seconds. Stay on the same spot, and keep your arms where they are.")
         var told = 0, finished: Date?
         while true {
             try await Task.sleep(for: .milliseconds(100))
@@ -266,6 +266,10 @@ final class BodyTurnModel: ObservableObject {
             var problem = look.people > 1 ? "Only you should be in the picture" : look.problem?.spoken
             // The photos' check wants a gap beside the body, which hands behind the head don't leave.
             if round.arms == .behindHead, look.people == 1, look.problem == .armsIn || look.problem == .broken { problem = nil }
+            #if !targetEnvironment(simulator)
+            // Turning takes people nearer to the phone, until their head leaves the picture.
+            if problem == nil, let tall = look.place?.tall, tall > 0.8 { problem = "Step back a little more, so there's room to turn." }
+            #endif
             let fine = problem == nil
             if fine != good { good = fine; goodSince = fine ? Date() : nil }
             if let problem { message = problem } else { message = "Hold still" }
