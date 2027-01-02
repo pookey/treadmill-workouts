@@ -744,10 +744,14 @@ final class AppModel: ObservableObject {
 
     private func loadPlan() -> TrainingPlan? {
         guard let d = try? Data(contentsOf: planURL) else { return nil }
-        return try? TrainingPlan.decoder.decode(TrainingPlan.self, from: d)
+        var p = try? TrainingPlan.decoder.decode(TrainingPlan.self, from: d)
+        p?.updateThirtyFifteens()
+        return p
     }
 
     private func savePlan(_ p: TrainingPlan?, at: Date = Date(), share: Bool = true) {
+        var p = p
+        p?.updateThirtyFifteens()  // it may come from a device with an older version
         plan = p
         if let p {
             try? FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)

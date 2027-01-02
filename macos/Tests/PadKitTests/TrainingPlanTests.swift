@@ -73,7 +73,7 @@ final class TrainingPlanTests: XCTestCase {
         // Week 4 is the easier week; week 8 tapers.
         XCTAssertLessThan(hardTime(4, .norwegian4x4)!, hardTime(3, .norwegian4x4)!)
         XCTAssertEqual(hardTime(8, .norwegian4x4), 3 * 240)
-        XCTAssertEqual(hardTime(1, .thirtyFifteen), 16 * 30)
+        XCTAssertEqual(hardTime(1, .thirtyFifteen), 20 * 30)
         XCTAssertEqual(hardTime(3, .thirtyFifteen), 30 * 30)
         XCTAssertEqual(hardTime(2, .threshold), 3 * 10 * 60)
         XCTAssertGreaterThan(hardTime(7, .threshold)!, hardTime(2, .threshold)!)
@@ -153,6 +153,37 @@ final class TrainingPlanTests: XCTestCase {
         let done = p
         p.reschedule(nextTo: start, calendar: utc)
         XCTAssertEqual(p, done)
+    }
+
+    func testThirtyFifteenKeepsYouRunning() throws {
+        let p = try plan()
+        XCTAssertEqual(p.paces.thirtyEasyKmh, 7.0)  // 55% of 12.5 is 6.9: run, don't shuffle
+        let steps = try XCTUnwrap(p.sessions.first { $0.kind == .thirtyFifteen }).workout.steps
+        XCTAssertEqual(steps.filter { $0.duration == 15 }.map(\.speedFrom), Array(repeating: 7.0, count: 20))
+        // A walker's stays a walk, below the hard speed.
+        let w = TrainingPlan.paces(thresholdKmh: 6.0, vo2max: nil)
+        XCTAssertLessThanOrEqual(w.thirtyEasyKmh, 6.2)
+        XCTAssertLessThan(w.thirtyEasyKmh, w.thirtyKmh)
+    }
+
+    func testOlderPlansGetTheNewThirtyFifteens() throws {
+        let new = try plan(weeks: 6)
+        var old = new
+        for i in old.sessions.indices {  // as made before
+            old.sessions[i].workout.steps = old.sessions[i].workout.steps.map { $0.duration == 15 ? Step(15, 4.5, nil, "Easy") : $0 }
+        }
+        let first = try XCTUnwrap(old.sessions.firstIndex { $0.kind == .thirtyFifteen })
+        old.mark(old.sessions[first].id, .done)
+        old.reschedule(nextTo: start.addingTimeInterval(86400), calendar: utc)
+        var p = old
+        p.updateThirtyFifteens()
+        XCTAssertEqual(p.sessions[first], old.sessions[first], "what's done stays as it was done")
+        XCTAssertEqual(p.sessions.map(\.day), old.sessions.map(\.day))
+        XCTAssertNotEqual(p.sessions, old.sessions)
+        for i in p.sessions.indices where i != first { XCTAssertEqual(p.sessions[i].workout, new.sessions[i].workout) }
+        let once = p
+        p.updateThirtyFifteens()
+        XCTAssertEqual(p, once)
     }
 
     func testRoundTrip() throws {

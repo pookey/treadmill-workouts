@@ -7,7 +7,7 @@ import Foundation
 /// - Easy / long: ~72% / ~68% of threshold (zone 2).
 /// - Threshold intervals: 100% of threshold.
 /// - Norwegian 4×4: ~92% of vVO2max, at least 4% above threshold (90–95% of max HR by the 3rd minute).
-/// - 30/15s: ~100% of vVO2max, at least 15% above threshold.
+/// - 30/15s: ~100% of vVO2max, at least 15% above threshold, with the 15 s at ~55% of it or your easy speed.
 /// Hard speeds that would pass the pad's maximum are held at the maximum.
 ///
 /// Each week has a 4×4 day, an easy day and a third key day (30/15s or threshold, alternating),
@@ -82,6 +82,14 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         public var fourByFourKmh: Double
         public var thirtyKmh: Double
         public var capped: Bool
+
+        /// The 15 s between the hard 30s. Studies of these intervals keep it at 50–55% of the hard effort: at a slow walk,
+        /// heart rate drops away every time, and the belt spends much of the rep getting back up to speed.
+        public var thirtyEasyKmh: Double {
+            var v = max(easyKmh, 0.55 * (vo2maxKmh ?? thirtyKmh))
+            if v > 6.2 && v < 7.0 { v = 7.0 }  // too fast to walk, too slow to run
+            return TrainingPlan.r1(min(v, thirtyKmh))
+        }
     }
 
     public var created: Date
@@ -191,6 +199,17 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         return out
     }
 
+    /// Brings the 30/15s still to do up to date in a plan made before their easy parts got quicker and their sets longer.
+    /// Everything else, finished sessions included, stays as it was.
+    public mutating func updateThirtyFifteens() {
+        let now = Dictionary(uniqueKeysWithValues: Self.build(weeks: weeks, perWeek: sessionsPerWeek, paces: paces, maxKmh: maxKmh).map { ($0.id, $0) })
+        for i in sessions.indices where sessions[i].kind == .thirtyFifteen && !isFinished(sessions[i].id) {
+            guard let s = now[sessions[i].id], s.kind == .thirtyFifteen else { continue }
+            sessions[i].workout = s.workout
+            sessions[i].detail = s.detail
+        }
+    }
+
     static func f(_ v: Double) -> String { String(format: "%.1f", v) }
 
     /// Steps and a one-line explanation for a session at progression `level` (0 = first week).
@@ -213,14 +232,14 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
             s.append(cool)
             return (s, "\(reps) × 4 min at \(f(v)) km/h with 3 min easy. Aim for 90–95% of max heart rate by the end of each rep.")
         case .thirtyFifteen:
-            let (sets, reps) = easier ? (2, 6) : [(2, 8), (2, 10), (3, 10), (3, 12), (3, 13)][li]
+            let (sets, reps) = easier ? (2, 8) : [(2, 10), (2, 13), (3, 10), (3, 12), (3, 13)][li]
             var s = [warm]
             for set in 1...sets {
-                for _ in 0..<reps { s += [Step(30, p.thirtyKmh, nil, "Hard"), Step(15, p.recoveryKmh, nil, "Easy")] }
+                for _ in 0..<reps { s += [Step(30, p.thirtyKmh, nil, "Hard"), Step(15, p.thirtyEasyKmh, nil, "Easy")] }
                 s.append(Step(set < sets ? 180 : 120, p.recoveryKmh, nil, set < sets ? "Recover" : "Easy"))
             }
             s.append(cool)
-            return (s, "\(sets) sets of \(reps) × 30 s at \(f(p.thirtyKmh)) km/h, 15 s at \(f(p.recoveryKmh)). Heart rate climbs rep by rep.")
+            return (s, "\(sets) sets of \(reps) × 30 s at \(f(p.thirtyKmh)) km/h, 15 s at \(f(p.thirtyEasyKmh)). Heart rate climbs rep by rep.")
         case .threshold:
             let (reps, mins) = [(3, 8), (3, 10), (2, 15), (3, 12), (2, 20)][li]
             var s = [warm]
