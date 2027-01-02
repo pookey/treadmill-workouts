@@ -170,6 +170,7 @@ WAYS=8
 rng=np.random.default_rng(1)
 area=np.zeros(len(V)); _x=V[used]; np.add.at(area,used[T].ravel(),np.repeat(np.linalg.norm(np.cross(_x[T[:,1]]-_x[T[:,0]],_x[T[:,2]]-_x[T[:,0]]),axis=1),3))
 area*=np.where(head>.5,.3,1)*np.where(weight(lambda b:b.startswith(hand+('toe','foot')))/tot>.5,.1,1)  # the body counts, not the face and fingers
+BUILT={'male':1,'female':.6}
 def ways(sex):
     """WAYS shapes to add to the standard V, each as big as one standard deviation."""
     age=('young','old'); cache={}
@@ -185,6 +186,8 @@ def ways(sex):
     std=V+sum(t(f'{r}-{sex}-young') for r in('african','asian','caucasian'))/3+t(f'universal-{sex}-young-averagemuscle-averageweight')
     def one(x):  # 1 tall, feet on the floor, the middle of the body at 0
         y=x[used][:,1]; return (x-[0,y.min(),(x[:,2]*area).sum()/area.sum()])/(y.max()-y.min())
+    # MakeHuman's most muscular body is a lean runner's. People who lift weights get a full chest, a broad back and strong thighs.
+    built=sum(k*target(f'{f}/{n}-incr','.') for f,ns in {'torso':{'torso-muscle-pectoral':1,'torso-muscle-dorsi':1,'torso-vshape':.3},'arms':{f'{s}-{n}':1 for s in 'lr' for n in('upperarm-muscle','upperarm-shoulder-muscle','lowerarm-muscle')},'legs':{f'{s}-{n}':1 for s in 'lr' for n in('upperleg-muscle','lowerleg-muscle')}}.items() for n,k in ns.items())
     P=[]
     for _ in range(400):
         a,m,w=rng.uniform(0,.6),*np.clip(rng.normal(0,.55,2),-1,1); h,p=np.clip(rng.normal(0,(.35,.5)),-1,1); race=rng.dirichlet([1,1,1])
@@ -192,7 +195,7 @@ def ways(sex):
         x=x+mix(lambda g,k,l:f'universal-{sex}-{g}-{k}-{l}',a,m,w)
         x=x+abs(h)*mix(lambda g,k,l:f'height/{sex}-{g}-{k}-{l}-{"max" if h>0 else "min"}height',a,m,w)
         x=x+abs(p)*mix(lambda g,k,l:f'proportions/{sex}-{g}-{k}-{l}-{"ideal" if p>0 else "uncommon"}proportions',a,m,w)
-        P.append(one(x).ravel())
+        b=np.clip(rng.normal(-.1,.7),0,1.6); x=x+b*BUILT[sex]*built; P.append(one(x).ravel())
     D=np.array(P); D-=D.mean(0); q=np.sqrt(np.repeat(area,3)); G=(D*q)@(D*q).T
     e,U=np.linalg.eigh(G); e,U=e[::-1][:WAYS],U[:,::-1][:,:WAYS]
     print(sex,'ways explain',(e/np.trace(G)).round(3),round(e.sum()/np.trace(G),3))
@@ -203,12 +206,11 @@ def spread(x,w,d,many=1500):
     q=np.concatenate([x,w*.1],1); near=np.full(len(q),9.); at=[int(x[:,1].argmax())]
     while len(at)<many:
         near=np.minimum(near,((q-q[at[-1]])**2).sum(1)); at.append(int(near.argmax()))
-    D=((q[at][:,None]-q[at][None])**2).sum(2); I=np.argsort(D,1,kind='stable')[:,:10]
-    K=np.exp(-np.take_along_axis(D,I,1)/(2*.012**2)); K/=K.sum(1,keepdims=True)
+    D=((q[at][:,None]-q[at][None])**2).sum(2); K=np.clip(1-D/.0008,0,1)**2; K/=K.sum(1,keepdims=True)
     o=[]
     for m in d:
         c=m[at].copy()
-        for _ in range(3): c+=m[at]-(c[I]*K[:,:,None]).sum(1)  # what spreading takes off is put on first
+        for _ in range(3): c+=m[at]-K@c  # what spreading takes off is put on first
         o.append(c)
     return at,np.array(o)
 tips={}

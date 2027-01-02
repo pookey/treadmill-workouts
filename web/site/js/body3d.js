@@ -7,7 +7,7 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
-const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer;
+const bytes = s => { const t = atob(s), o = new Uint8Array(t.length); for (let i = 0; i < o.length; i++) o[i] = t.charCodeAt(i); return o.buffer; };
 
 /// Where each size is taken: on the body by height (share of the whole, from the floor), on a limb by how far along it
 /// is (0 shoulder or hip, 1 elbow or knee, 2 wrist or ankle). limb: 0 right arm, 1 left arm, 2 right leg, 3 left leg.
@@ -29,28 +29,47 @@ function between(stops, v) {
   return stops[stops.length - 1][1];
 }
 /// The same without levelling off at each stop: that would show as rings round a body that's much bigger than the figure.
-function flowing(stops, v) {
-  const n = stops.length - 1, rise = i => (stops[i + 1][1] - stops[i][1]) / (stops[i + 1][0] - stops[i][0]);
-  if (v <= stops[0][0]) return stops[0][1];
-  if (v >= stops[n][0]) return stops[n][1];
-  const i = stops.findIndex(s => v <= s[0]) - 1, way = k => { if (!k || k === n) return 0; const a = rise(k - 1), b = rise(k); return a * b > 0 ? 2 * a * b / (a + b) : 0; };
-  const [a, x] = stops[i], [b, y] = stops[i + 1], h = b - a, t = (v - a) / h, u = 1 - t;
-  return u * u * ((1 + 2 * t) * x + t * h * way(i)) + t * t * ((3 - 2 * t) * y - u * h * way(i + 1));
+/// As a table, like the next one.
+function flowing(stops, end = 1) {
+  const n = stops.length - 1, rise = stops.slice(1).map(([b, y], i) => (y - stops[i][1]) / (b - stops[i][0]));
+  const way = stops.map((_, k) => { const a = rise[k - 1], b = rise[k]; return k && k < n && a * b > 0 ? 2 * a * b / (a + b) : 0; });
+  let i = 0;
+  return table(v => {
+    if (v <= stops[0][0]) return stops[0][1];
+    if (v >= stops[n][0]) return stops[n][1];
+    while (v > stops[i + 1][0]) i++;
+    const [a, x] = stops[i], [b, y] = stops[i + 1], h = b - a, t = (v - a) / h, u = 1 - t;
+    return u * u * ((1 + 2 * t) * x + t * h * way[i]) + t * t * ((3 - 2 * t) * y - u * h * way[i + 1]);
+  }, end);
 }
 /// The same as a table, for using at every point of the figure: goes from 0 to `end`.
 function table(f, end = 1) {
-  const n = 256, t = Float32Array.from({ length: n + 2 }, (_, i) => f(i / n * end));
+  const n = 256, t = new Float32Array(n + 2);
+  for (let i = 0; i < n + 2; i++) t[i] = f(i / n * end);
   return v => { const x = Math.min(Math.max(v / end, 0), 1) * n, i = x | 0; return t[i] + (t[i + 1] - t[i]) * (x - i); };
 }
 
-/// The outline a tape would follow: the convex hull.
-function hull(p) {
-  p.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const turn = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-  const half = q => { const o = []; for (const v of q) { while (o.length > 1 && turn(o[o.length - 2], o[o.length - 1], v) <= 0) o.pop(); o.push(v); } o.pop(); return o; };
-  return [...half(p), ...half([...p].reverse())];
+/// The outline a tape would follow: the convex hull of the first `n` points (x, y, x, y, ...), as their numbers in order. It goes from each
+/// point to the one that has all the others on its left, like a string pulled round them.
+const RING = new Int32Array(4096);
+function hull(p, n) {
+  let start = 0, many = 0;
+  for (let i = 1; i < n; i++) if (p[i * 2] < p[start * 2] || (p[i * 2] === p[start * 2] && p[i * 2 + 1] < p[start * 2 + 1])) start = i;
+  for (let at = start; n && many < n;) {
+    RING[many++] = at;
+    const x = p[at * 2], y = p[at * 2 + 1];
+    let to = -1, dx = 0, dy = 0;
+    for (let i = 0; i < n; i++) {
+      const ex = p[i * 2] - x, ey = p[i * 2 + 1] - y, turn = dx * ey - dy * ex;
+      if ((ex || ey) && (to < 0 || turn < 0 || (turn === 0 && ex * ex + ey * ey > dx * dx + dy * dy))) { to = i; dx = ex; dy = ey; }
+    }
+    if (to < 0 || (p[to * 2] === p[start * 2] && p[to * 2 + 1] === p[start * 2 + 1])) break;
+    at = to;
+  }
+  return many;
 }
-const round = p => p.reduce((t, a, i) => t + Math.hypot(a[0] - p[(i + 1) % p.length][0], a[1] - p[(i + 1) % p.length][1]), 0);
+/// Where the points of a cut are put, before the hull.
+const CUT = new Float64Array(8192);
 
 /// Check-ins from before the app told left from right have only the averages: each side gets that, and what nobody
 /// measured goes along with the parts next to it.
@@ -171,103 +190,131 @@ const MESHES = new WeakMap();
 
 /// The mesh in the file, and the one that's drawn: each of the first `split` faces becomes four (Catmull-Clark), so that it's round
 /// close up without being big to download. {coarse: triangles, given: limb weights; tris, weights: the same for all the points; points: base => all the points}.
+/// Plain loops over plain numbers, here and below: this is what someone waits for.
 function refined(data) {
-  const faces = new Uint16Array(bytes(data.faces)), given = new Uint8Array(bytes(data.weights)), n = given.length / 4, { split } = data, edges = new Map(), ends = [], by = [];
-  const key = (a, b) => (a < b ? a * 65536 + b : b * 65536 + a), corners = f => { const c = [...faces.subarray(f * 4, f * 4 + 4)]; return c[3] === 65535 ? c.slice(0, 3) : c; };
-  const fan = (c, to) => { for (let i = 1; i < c.length - 1; i++) to.push(c[0], c[i], c[i + 1]); };
-  const all = Array.from({ length: faces.length / 4 }, (_, f) => corners(f)), coarse = [], tris = [];
-  for (const c of all) fan(c, coarse);
-  for (let f = 0; f < split; f++) all[f].forEach((p, i, c) => {
-    const q = c[(i + 1) % c.length], k = key(p, q), e = edges.get(k);
-    if (e === undefined) { edges.set(k, ends.length / 2); ends.push(p, q); by.push(f, f); } else by[e * 2 + 1] = f;
-  });
-  const many = ends.length / 2, middle = n + many, count = middle + split, fresh = (p, q) => { const e = edges.get(key(p, q)); return e === undefined ? -1 : n + e; };
-  all.forEach((c, f) => {
-    const m = c.map((p, i) => fresh(p, c[(i + 1) % c.length]));
-    if (f < split) { c.forEach((p, i) => fan([p, m[i], middle + f, m.at(i - 1)], tris)); return; }
-    // One that stays, next to one that doesn't: it gets the edge's new point too, so there's no gap.
-    const r = c.flatMap((p, i) => (m[i] < 0 ? [p] : [p, m[i]])), o = Math.max(r.findIndex(p => p >= n), 0);
-    fan([...r.slice(o), ...r.slice(0, o)], tris);
-  });
-  const faced = new Float32Array(n), rim = new Uint8Array(n);
-  for (let f = 0; f < split; f++) for (const p of all[f]) faced[p]++;
-  for (let e = 0; e < many; e++) if (by[e * 2] === by[e * 2 + 1]) rim[ends[e * 2]] = rim[ends[e * 2 + 1]] = 1;
-  const points = x => {
-    const size = x.length / n, out = new Float32Array(count * size), sum = new Float32Array(n);
-    out.set(x);
-    for (let d = 0; d < size; d++) {
-      const at = (i, v) => { out[i * size + d] = v; };
-      sum.fill(0);
-      for (let f = 0; f < split; f++) { const c = all[f]; let m = 0; for (const p of c) m += x[p * size + d]; m /= c.length; at(middle + f, m); for (const p of c) sum[p] += m; }
-      for (let e = 0; e < many; e++) {
-        const p = ends[e * 2], q = ends[e * 2 + 1], f = by[e * 2], g = by[e * 2 + 1], half = (x[p * size + d] + x[q * size + d]) / 2;
-        sum[p] += 2 * half; sum[q] += 2 * half;
-        at(n + e, f === g ? half : (half + (out[(middle + f) * size + d] + out[(middle + g) * size + d]) / 2) / 2);
-      }
-      for (let p = 0; p < n; p++) if (faced[p] && !rim[p]) at(p, (sum[p] / faced[p] + (faced[p] - 3) * x[p * size + d]) / faced[p]);
+  const faces = new Uint16Array(bytes(data.faces)), given = new Uint8Array(bytes(data.weights)), n = given.length / 4, { split } = data, many = faces.length / 4;
+  // Each edge of the faces that are split: its ends and the faces on both sides. Found by its lower end.
+  const first = new Int32Array(n).fill(-1), next = new Int32Array(split * 4), ends = new Uint16Array(split * 8), by = new Int32Array(split * 8);
+  let edges = 0;
+  const edge = (p, q) => { const lo = p < q ? p : q, hi = p < q ? q : p; for (let e = first[lo]; e >= 0; e = next[e]) if (ends[e * 2 + 1] === hi) return e; return -1; };
+  const corners = f => (faces[f * 4 + 3] === 65535 ? 3 : 4);
+  for (let f = 0; f < split; f++) for (let i = 0, c = corners(f); i < c; i++) {
+    const p = faces[f * 4 + i], q = faces[f * 4 + (i + 1) % c], e = edge(p, q);
+    if (e >= 0) { by[e * 2 + 1] = f; continue; }
+    const lo = Math.min(p, q);
+    ends[edges * 2] = lo; ends[edges * 2 + 1] = Math.max(p, q); by[edges * 2] = by[edges * 2 + 1] = f; next[edges] = first[lo]; first[lo] = edges++;
+  }
+  const middle = n + edges, count = middle + split, coarse = new Uint16Array(many * 6), tris = new Uint16Array(many * 24);
+  let c0 = 0, t0 = 0;
+  const put = (a, b, c) => { tris[t0++] = a; tris[t0++] = b; tris[t0++] = c; };
+  for (let f = 0; f < many; f++) {
+    const c = corners(f), at = f * 4;
+    for (let i = 1; i < c - 1; i++) { coarse[c0++] = faces[at]; coarse[c0++] = faces[at + i]; coarse[c0++] = faces[at + i + 1]; }
+    if (f < split) {
+      for (let i = 0; i < c; i++) { const p = faces[at + i], a = n + edge(p, faces[at + (i + 1) % c]), b = n + edge(p, faces[at + (i + c - 1) % c]); put(p, a, middle + f); put(p, middle + f, b); }
+      continue;
     }
+    // One that stays, next to one that doesn't: it gets the edge's new point too, so there's no gap.
+    const r = [];
+    for (let i = 0; i < c; i++) { const p = faces[at + i], e = edge(p, faces[at + (i + 1) % c]); r.push(p); if (e >= 0) r.push(n + e); }
+    const o = Math.max(r.findIndex(p => p >= n), 0), k = r.length;
+    for (let i = 1; i < k - 1; i++) put(r[o], r[(o + i) % k], r[(o + i + 1) % k]);
+  }
+  const faced = new Uint8Array(n), rim = new Uint8Array(n);
+  for (let f = 0; f < split; f++) for (let i = 0; i < corners(f); i++) faced[faces[f * 4 + i]]++;
+  for (let e = 0; e < edges; e++) if (by[e * 2] === by[e * 2 + 1]) rim[ends[e * 2]] = rim[ends[e * 2 + 1]] = 1;
+  const points = x => {
+    const out = new Float32Array(count * 3), sum = new Float32Array(n * 3);
+    out.set(x);
+    for (let f = 0; f < split; f++) {
+      const c = corners(f), a = faces[f * 4] * 3, b = faces[f * 4 + 1] * 3, g = faces[f * 4 + 2] * 3, h = c > 3 ? faces[f * 4 + 3] * 3 : 0, o = (middle + f) * 3;
+      for (let d = 0; d < 3; d++) {
+        const m = (x[a + d] + x[b + d] + x[g + d] + (c > 3 ? x[h + d] : 0)) / c;
+        out[o + d] = m; sum[a + d] += m; sum[b + d] += m; sum[g + d] += m; if (c > 3) sum[h + d] += m;
+      }
+    }
+    for (let e = 0; e < edges; e++) {
+      const p = ends[e * 2] * 3, q = ends[e * 2 + 1] * 3, f = (middle + by[e * 2]) * 3, g = (middle + by[e * 2 + 1]) * 3, o = (n + e) * 3;
+      for (let d = 0; d < 3; d++) { const two = x[p + d] + x[q + d]; sum[p + d] += two; sum[q + d] += two; out[o + d] = f === g ? two / 2 : (two + out[f + d] + out[g + d]) / 4; }
+    }
+    for (let p = 0; p < n; p++) if (faced[p] && !rim[p]) for (let d = p * 3, k = faced[p]; d < p * 3 + 3; d++) out[d] = (sum[d] / k + (k - 3) * x[d]) / k;
     return out;
   };
   // A new point belongs to a limb as much as the ones round it.
   const weights = new Uint8Array(count * 4);
   weights.set(given);
-  for (let e = 0; e < many; e++) for (let l = 0; l < 4; l++) weights[(n + e) * 4 + l] = (given[ends[e * 2] * 4 + l] + given[ends[e * 2 + 1] * 4 + l]) / 2;
-  for (let f = 0; f < split; f++) for (let l = 0; l < 4; l++) weights[(middle + f) * 4 + l] = all[f].reduce((t, p) => t + given[p * 4 + l], 0) / all[f].length;
-  return { coarse: Uint16Array.from(coarse), given, tris: Uint16Array.from(tris), weights, points };
+  for (let e = 0; e < edges; e++) for (let l = 0; l < 4; l++) weights[(n + e) * 4 + l] = (given[ends[e * 2] * 4 + l] + given[ends[e * 2 + 1] * 4 + l]) / 2;
+  for (let f = 0; f < split; f++) for (let l = 0, c = corners(f); l < 4; l++) { let t = 0; for (let i = 0; i < c; i++) t += given[faces[f * 4 + i] * 4 + l]; weights[(middle + f) * 4 + l] = t / c; }
+  return { coarse: coarse.slice(0, c0), given, tris: tris.slice(0, t0), weights, points };
 }
+
+/// For #rows: the small boxes, and how much is open in each, and the ends.
+const MANY = 1024, open = new Int16Array(ROWS * (MANY + 1)), lo = new Float32Array(ROWS * (MANY + 1)), hi = new Float32Array(ROWS * (MANY + 1));
 
 class Figure {
   /// The standard figure. `from` is for the ones made from it: what's different about them.
   constructor(data, sex, from = null) {
     if (from) { Object.assign(this, from); return; }
-    const { xyz, joints: j, ways } = data.people[sex], base = Float32Array.from(new Int16Array(bytes(xyz)), v => v / 30000);
+    const { xyz, joints: j, ways } = data.people[sex], whole = new Int16Array(bytes(xyz)), base = new Float32Array(whole.length);
+    for (let i = 0; i < base.length; i++) base[i] = whole[i] / 30000;
     // Everything is worked out on the mesh as it is in the file, `coarse`, and only what's drawn has all the points.
     let mesh = MESHES.get(data);
     if (!mesh) MESHES.set(data, mesh = refined(data));
-    const coarse = new Figure(null, null, { tris: mesh.coarse, weights: mesh.given, base, count: base.length / 3, bones: LIMBS.map(([s, ...n]) => n.map(k => j[`${s}-${k}`])), mesh, ways: [], fields: null, own: false, cuts: {}, fineCuts: {} });
+    const coarse = new Figure(null, null, { tris: mesh.coarse, weights: mesh.given, base, count: base.length / 3, bones: LIMBS.map(([s, ...n]) => n.map(k => j[`${s}-${k}`])), mesh, ways: null, fields: null, own: false, cuts: null });
+    coarse.cuts = coarse.#edges(0.1);
     if (ways) coarse.ways = coarse.#waysOf(ways);
-    Object.assign(this, coarse.#finer());
+    return coarse.#finer();
   }
 
   /// This (coarse) figure with all its points.
   #finer() {
-    const { tris, weights, points } = this.mesh, base = points(this.base);
-    return new Figure(null, null, { ...this, coarse: this, tris, weights, base, count: base.length / 3, cuts: this.fineCuts, along: null, middles: null });
+    const { tris, weights, points } = this.mesh, f = new Figure(null, null, { ...this, coarse: this, tris, weights, count: weights.length / 4, cuts: null, along: null, middles: null });
+    // Worked out when it's needed: the standard figure is only a start for someone's own.
+    let base = null;
+    Object.defineProperty(f, 'base', { get: () => base ??= points(this.base), enumerable: true });
+    return f;
   }
 
   /// How people differ (see ways() in make-figure.py): for each way, how far every point and joint moves. They're kept at some
   /// of the points, and the rest go along with the nearest of those on the same limb.
   #waysOf({ at, size, moves, joints }) {
     at = new Uint16Array(bytes(at)); moves = new Int16Array(bytes(moves));
-    const n = this.count, m = at.length, W = this.weights, B = this.base, out = size.map(() => new Float32Array(n * 3));
-    const order = Array.from(at, (_, i) => i).sort((a, b) => B[at[a] * 3 + 1] - B[at[b] * 3 + 1]), level = Float32Array.from(order, i => B[at[i] * 3 + 1]);
-    const near = new Int32Array(10), far = new Float64Array(10);
-    for (let i = 0; i < n; i++) {
-      const y = B[i * 3 + 1];
-      let lo = 0, hi = m, c = 0;
-      while (lo < hi) { const k = (lo + hi) >> 1; if (level[k] < y) lo = k + 1; else hi = k; }
-      far.fill(9);
-      // Outwards from the same height, until the height alone is further than the tenth nearest.
-      for (let a = lo - 1, b = lo; a >= 0 || b < m;) {
-        const up = b < m && (a < 0 || level[b] - y < y - level[a]), k = up ? b++ : a--, gap = (level[k] - y) ** 2;
-        if (gap > far[9]) break;
-        const q = at[order[k]];
-        let d = gap + (B[q * 3] - B[i * 3]) ** 2 + (B[q * 3 + 2] - B[i * 3 + 2]) ** 2;
-        for (let l = 0; l < 4; l++) d += ((W[q * 4 + l] - W[i * 4 + l]) / 2550) ** 2;
-        if (d >= far[9]) continue;
-        for (c = 9; c > 0 && far[c - 1] > d; c--) { far[c] = far[c - 1]; near[c] = near[c - 1]; }
-        far[c] = d; near[c] = order[k];
-      }
-      const least = far[0];
-      let all = 0;
-      for (c = 0; c < 10; c++) all += far[c] = Math.exp(-(far[c] - least) / 0.000288);
-      for (let w = 0; w < size.length; w++) for (let d = 0; d < 3; d++) {
-        let v = 0;
-        for (c = 0; c < 10; c++) v += far[c] * moves[(w * m + near[c]) * 3 + d];
-        out[w][i * 3 + d] = v / all / 32767 * size[w];
-      }
+    const n = this.count, m = at.length, many = size.length, W = this.weights, B = this.base, move = new Float32Array(n * 3 * many);
+    // Points and kept points in boxes: for all the points in a box, only the kept ones in and next to it count.
+    const BOX = 0.045, WIDE = 20, TALL = 26, place = (x, most) => Math.min(Math.max(Math.floor(x / BOX) + 1, 1), most - 2);
+    const box = new Int32Array(n), held = Array.from({ length: WIDE * WIDE * TALL }, () => null), v = new Float32Array(m * many * 3);
+    for (let i = 0; i < n; i++) box[i] = (place(B[i * 3 + 1], TALL) * WIDE + place(B[i * 3 + 2] + 0.45, WIDE)) * WIDE + place(B[i * 3] + 0.45, WIDE);
+    for (let k = 0; k < m; k++) {
+      (held[box[at[k]]] ??= []).push(k);
+      for (let w = 0; w < many; w++) for (let d = 0; d < 3; d++) v[(k * many + w) * 3 + d] = moves[(w * m + k) * 3 + d] / 32767 * size[w];
     }
-    return out.map((move, w) => ({ move, bones: LIMBS.map(([s, ...k]) => k.map(b => joints[`${s}-${b}`][w])) }));
+    const near = new Int32Array(m), far = new Float64Array(m), much = new Float64Array(m), x = new Float64Array(m * 7), who = new Int32Array(m), members = new Map();
+    for (let i = 0; i < n; i++) { const l = members.get(box[i]); if (l) l.push(i); else members.set(box[i], [i]); }
+    const gather = home => {
+      let c = 0;
+      for (let p = -1; p <= 1; p++) for (let q = -1; q <= 1; q++) for (let r = -1; r <= 1; r++) for (const k of held[home + (p * WIDE + q) * WIDE + r] || []) {
+        const i = at[k], o = c * 7;
+        who[c++] = k; x[o] = B[i * 3]; x[o + 1] = B[i * 3 + 1]; x[o + 2] = B[i * 3 + 2];
+        for (let l = 0; l < 4; l++) x[o + 3 + l] = W[i * 4 + l] / 2550;
+      }
+      return c;
+    };
+    // Each counts by how near it is, where being on another limb is further away.
+    const spread = (i, c) => {
+      const X = B[i * 3], Y = B[i * 3 + 1], Z = B[i * 3 + 2], a = W[i * 4] / 2550, b = W[i * 4 + 1] / 2550, e = W[i * 4 + 2] / 2550, f = W[i * 4 + 3] / 2550;
+      let least = 9, all = 0;
+      for (let k = 0, o = 0; k < c; k++, o += 7) {
+        const p = x[o] - X, q = x[o + 1] - Y, r = x[o + 2] - Z, s = x[o + 3] - a, t = x[o + 4] - b, u = x[o + 5] - e, g = x[o + 6] - f, d = p * p + q * q + r * r + s * s + t * t + u * u + g * g;
+        far[k] = d;
+        if (d < least) least = d;
+      }
+      let found = 0;
+      for (let k = 0; k < c; k++) { const u = 1 - (far[k] - least) / 0.0008; if (u > 0) { near[found] = who[k]; all += much[found++] = u * u; } }
+      const size = many * 3, o = i * size;
+      for (let j = 0; j < found; j++) { const k = much[j] / all, t = near[j] * size; for (let d = 0; d < size; d++) move[o + d] += k * v[t + d]; }
+    };
+    for (const [home, mine] of members) { const c = gather(home); for (const i of mine) spread(i, c); }
+    return { many, move, bones: LIMBS.map(([s, ...k]) => k.map(b => joints[`${s}-${b}`])) };
   }
 
   /// This figure with its points and joints moved by `f` ([x, y, z], the four limbs' shares) => [x, y, z].
@@ -279,9 +326,9 @@ class Figure {
 
   /// This figure with so much of each way.
   #mixed(much) {
-    const base = this.base.slice();
-    much.forEach((k, w) => { const m = this.ways[w].move; for (let i = 0; i < base.length; i++) base[i] += k * m[i]; });
-    const bones = this.bones.map((b, l) => b.map((p, n) => p.map((v, d) => v + much.reduce((t, k, w) => t + k * this.ways[w].bones[l][n][d], 0))));
+    const base = this.base.slice(), { move, many, bones: to } = this.ways;
+    for (let w = 0; w < many; w++) { const k = much[w]; if (k) for (let i = 0, o = w * 3, n = base.length; i < n; i += 3, o += many * 3) { base[i] += k * move[o]; base[i + 1] += k * move[o + 1]; base[i + 2] += k * move[o + 2]; } }
+    const bones = this.bones.map((b, l) => b.map((p, n) => p.map((v, d) => v + much.reduce((t, k, w) => t + k * to[l][n][w][d], 0))));
     return new Figure(null, null, { ...this, base, bones, along: null, middles: null });
   }
 
@@ -289,14 +336,18 @@ class Figure {
 
   /// How far along its limb each point is, and where the middle of the limb is there.
   get #alongs() {
-    return this.along ??= this.bones.map((bone, l) => {
-      const out = new Float32Array(this.count * 4), [a, b, c] = bone, u = sub(b, a), v = sub(c, b), uu = dot(u, u), vv = dot(v, v);
-      for (let i = 0; i < this.count; i++) {
-        if (!this.weights[i * 4 + l]) continue;
-        const p = this.#p(this.base, i), first = dot(sub(p, a), u) / uu, second = dot(sub(p, b), v) / vv;
-        const lower = first + second > 1, k = lower ? Math.max(second, 0) : Math.min(first, 1), o = lower ? b : a, d = lower ? v : u;  // past the joint's bisector, near enough
-        out[i * 4] = lower ? 1 + k : k;
-        for (let e = 0; e < 3; e++) out[i * 4 + 1 + e] = o[e] + d[e] * k;
+    return this.along ??= this.bones.map(([a, b, c], l) => {
+      const v = this.base, W = this.weights, out = new Float32Array(this.count * 4), [ax, ay, az] = a, [bx, by, bz] = b, [ux, uy, uz] = sub(b, a), [wx, wy, wz] = sub(c, b), uu = ux * ux + uy * uy + uz * uz, ww = wx * wx + wy * wy + wz * wz;
+      for (let i = 0, n = this.count; i < n; i++) {
+        if (!W[i * 4 + l]) continue;
+        const x = v[i * 3], y = v[i * 3 + 1], z = v[i * 3 + 2], first = ((x - ax) * ux + (y - ay) * uy + (z - az) * uz) / uu, second = ((x - bx) * wx + (y - by) * wy + (z - bz) * wz) / ww, o = i * 4;
+        if (first + second > 1) {  // past the joint's bisector, near enough
+          const k = Math.max(second, 0);
+          out[o] = 1 + k; out[o + 1] = bx + wx * k; out[o + 2] = by + wy * k; out[o + 3] = bz + wz * k;
+        } else {
+          const k = Math.min(first, 1);
+          out[o] = k; out[o + 1] = ax + ux * k; out[o + 2] = ay + uy * k; out[o + 3] = az + uz * k;
+        }
       }
       return out;
     });
@@ -316,20 +367,21 @@ class Figure {
     if (front && side) f = f.#curved(known, heightCm, front, side);
     f.own = !!(front && side);
     // How far a wider trunk pushes out the arms and the legs is part of the one shape too: an arm that only moved isn't bigger or smaller.
-    f.carry = this.#carried(f.#scales(known, heightCm));
+    f.start = f.#scales(known, heightCm, 0.003);
+    f.carry = this.#carried(f.start);
     return f.#finer();
   }
 
   /// First the ways people differ: as much of each as explains the sizes and the outlines best, without going further from
   /// the standard than they make it.
   #alike(known, heightCm, front, side, photos) {
-    const n = this.ways.length;
-    if (!n) return this;
+    if (!this.ways) return this;
+    const n = this.ways.many;
     // How much everything that can be read changes with each way. The same for everyone, so it's worked out once.
-    const mine = this.reads ??= this.#simple(), each = this.changes ??= this.ways.map((_, w) => { const r = this.#mixed(this.ways.map((_, i) => +(i === w))).#simple(); return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((x, i) => x - mine[k][i])])); });
+    const mine = this.reads ??= this.#simple(), each = this.changes ??= Array.from({ length: n }, (_, w) => { const r = this.#mixed(Array.from({ length: n }, (_, i) => +(i === w))).#simple(); return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((x, i) => x - mine[k][i])])); });
     let much = Array(n).fill(0), f = this;
     for (let round = 0; round < 2; round++) {
-      const now = f.#simple(), look = front || side ? f.#looks() : null;
+      const now = f.#simple(), look = front && readFront(f.#rows(0));
       // The last unknown: clothes make an outline bigger all over.
       const a = Array.from({ length: n + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => (i === j ? (i < n ? 1 : 625) : 0))), b = [...much.map(v => -v), 0];
       const add = (off, off1, usual, clothes = 0) => {  // off: how far off, in the same unit as `usual`, how far off is normal
@@ -340,10 +392,10 @@ class Figure {
       NAMES.forEach((k, i) => { if (known[k]) add(known[k] / heightCm - now.size[i], e => e.size[i], 0.015 * now.size[i]); });
       if (side) STEPS.forEach((y, i) => { if ((y > 0.19 && y < 0.41) || (y > 0.56 && y < 0.86)) add(side.ahead[i] - side.back[i] - now.depth[i], e => e.depth[i], y < 0.63 ? 0.02 : 0.012, now.depth[i]); });
       if (front) {
-        STEPS.forEach((y, i) => add(front.width[i] - look.front.width[i], e => e.width[i], 0.012, now.width[i]));
+        STEPS.forEach((y, i) => add(front.width[i] - look.width[i], e => e.width[i], 0.012, now.width[i]));
         // Clothes and stance move the crotch by several cm from photo to photo.
-        add(front.crotch - look.front.crotch, e => e.high[0], Math.hypot(0.012, 0.025 / Math.sqrt(photos)));
-        add(front.shoulders - look.front.shoulders, e => e.high[1], 0.01);
+        add(front.crotch - look.crotch, e => e.high[0], Math.hypot(0.012, 0.025 / Math.sqrt(photos)));
+        add(front.shoulders - look.shoulders, e => e.high[1], 0.01);
       }
       const by = solved(a, b);
       much = much.map((v, i) => limit(v + by[i], 3.2));
@@ -355,42 +407,43 @@ class Figure {
   /// What's quick to measure on the figure itself, without the arms.
   #simple() {
     const e = this.#extents(this.base);
+    const E = this.cuts.body, v = this.base;
     let low = 1;
-    for (let i = 0, T = this.tris, v = this.base; i < T.length; i += 3) {
-      const a = T[i] * 3, b = T[i + 1] * 3, c = T[i + 2] * 3;
-      if ((v[a] > 0) !== (v[b] > 0) || (v[b] > 0) !== (v[c] > 0)) { const y = Math.min(v[a + 1], v[b + 1], v[c + 1]); if (y > 0.3 && y < low) low = y; }
-    }
+    for (let i = 0; i < E.length; i += 2) { const a = E[i] * 3, b = E[i + 1] * 3; if ((v[a] > 0) !== (v[b] > 0)) { const y = Math.min(v[a + 1], v[b + 1]); if (y > 0.3 && y < low) low = y; } }
     return { size: NAMES.map(k => this.size(this.base, k, 1)), depth: e.map(s => s.depth), width: e.map(s => s.width), high: [low, this.bones[0][0][1]] };
   }
 
-  /// The figure's own outlines, read like someone's.
-  #looks() { return { front: readFront(this.#rows(0)), side: readSide(this.#rows(2)) }; }
-
   /// Where the figure is body in each row, from the front (axis 0) or from the side (axis 2, without the arms).
   #rows(axis) {
-    const rows = Array.from({ length: ROWS }, () => []), T = this.tris, v = this.base, W = this.weights;
+    // Each row is a line of small boxes. A triangle covers a few, and keeps its exact ends in the first and last.
+    const rows = [], T = this.tris, v = this.base, W = this.weights; 
+    open.fill(0); lo.fill(9); hi.fill(-9);
     for (let t = 0; t < T.length; t += 3) {
       if (axis && W[T[t] * 4] + W[T[t] * 4 + 1] >= 90) continue;
-      const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, lo = Math.min(v[a + 1], v[b + 1], v[c + 1]), hi = Math.max(v[a + 1], v[b + 1], v[c + 1]);
-      for (let n = Math.max(Math.ceil(lo / ROW), 0); n < ROWS && n * ROW <= hi; n++) {
+      const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, ya = v[a + 1], yb = v[b + 1], yc = v[c + 1], xa = v[a + axis], xb = v[b + axis], xc = v[c + axis];
+      for (let n = Math.max(Math.ceil(Math.min(ya, yb, yc) / ROW), 0), most = Math.max(ya, yb, yc); n < ROWS && n * ROW <= most; n++) {
         const y = n * ROW;
         let from = 9, to = -9;
-        for (let e = 0; e < 3; e++) {
-          const p = e ? (e > 1 ? c : b) : a, q = e ? (e > 1 ? a : c) : b;
-          if ((v[p + 1] > y) === (v[q + 1] > y)) continue;
-          const x = v[p + axis] + (v[q + axis] - v[p + axis]) * (y - v[p + 1]) / (v[q + 1] - v[p + 1]);
-          if (x < from) from = x;
-          if (x > to) to = x;
-        }
-        if (to >= from) rows[n].push([from, to]);
+        if ((ya > y) !== (yb > y)) { const x = xa + (xb - xa) * (y - ya) / (yb - ya); from = to = x; }
+        if ((yb > y) !== (yc > y)) { const x = xb + (xc - xb) * (y - yb) / (yc - yb); if (x < from) from = x; if (x > to) to = x; }
+        if ((yc > y) !== (ya > y)) { const x = xc + (xa - xc) * (y - yc) / (ya - yc); if (x < from) from = x; if (x > to) to = x; }
+        if (to < from) continue;
+        const o = n * (MANY + 1), p = o + Math.min(Math.max(((from + 0.512) * 1000) | 0, 0), MANY - 1), q = o + Math.min(Math.max(((to + 0.512) * 1000) | 0, 0), MANY - 1);
+        open[p]++; open[q + 1]--;
+        if (from < lo[p]) lo[p] = from;
+        if (to > hi[q]) hi[q] = to;
       }
     }
-    return rows.map(r => {
-      const whole = [];
-      r.sort((a, b) => a[0] - b[0]);
-      for (const s of r) { const last = whole.at(-1); if (last && s[0] <= last[1] + 1e-4) last[1] = Math.max(last[1], s[1]); else whole.push([s[0], s[1]]); }
-      return whole;
-    });
+    for (let n = 0; n < ROWS; n++) {
+      const r = [];
+      for (let i = n * (MANY + 1), end = i + MANY, deep = 0, from = 0; i <= end; i++) {
+        const was = deep;
+        deep += open[i];
+        if (!was && deep) from = lo[i]; else if (was && !deep) r.push([from, hi[i - 1]]);
+      }
+      rows.push(r);
+    }
+    return rows;
   }
 
   /// Then how they stand and what the ways leave over: shoulders, neck and head, how far the arms are out and how wide the legs stand.
@@ -400,9 +453,10 @@ class Figure {
     const off = (theirs, mine, most, far = most * 2.5) => { const d = theirs - mine; return Number.isFinite(d) && Math.abs(d) < far ? limit(d, most) : 0; };
     const ratio = (theirs, mine, most, far) => Math.exp(off(Math.log(theirs), Math.log(mine), most, far));
     // Arms first: how they hang has a say in how wide the shoulders look.
-    const arm = off(front.arm, f.#looks().front.arm, 0.25, 0.5);
-    if (arm) f = f.#turnedArms(arm);
-    let now = f.#looks();
+    let seen = readFront(f.#rows(0));
+    const arm = off(front.arm, seen.arm, 0.25, 0.5);
+    if (arm) { f = f.#turnedArms(arm); seen = readFront(f.#rows(0)); }
+    const where = f.#rows(2), now = { front: seen, side: readSide(where) };
     const raise = off(front.shoulders, now.front.shoulders, 0.02, 0.06), broad = off(front.broad, now.front.broad, 0.03, 0.08) / 2;
     const chin = off(side?.chin, now.side?.chin, 0.02, 0.03) * 0.6, c = now.side?.chin || 0.875, head = (1 - c - chin) / (1 - c);
     // Heads and necks differ less than hair and collars make it look, so they go most of the way, not all. Hair never makes a head smaller.
@@ -412,7 +466,7 @@ class Figure {
     const up = table(y => between([[0.62, 0], [0.80, raise], [0.84, raise], [c, chin], [1, 0]], y));
     const out = table(y => between([[0.70, 0], [0.80, broad], [0.83, broad], [0.86, 0]], y)), skull = table(y => between([[c - 0.03, 0], [c + 0.005, 1]], y));
     const neck = table(y => between([[0.82, 0], [0.845, 1], [c - 0.025, 1], [c - 0.003, 0]], y));
-    const where = f.#rows(2), centreAt = y => { const r = row(where, y).find(s => wide(s) > 0.02); return r ? centre(r) : 0; };
+    const centreAt = y => { const r = row(where, y).find(s => wide(s) > 0.02); return r ? centre(r) : 0; };
     const nape = centreAt(c - 0.03), face = centreAt(0.94), mid = table(y => between([[c - 0.03, nape], [c + 0.005, face]], y));
     return f.#moved(([x, y, z], w) => {
       const a = w[0] + w[1], s = skull(y), k = neck(y), sx = 1 + s * (head * headWide - 1) + k * (neckWide - 1), sz = 1 + s * (head * headDeep - 1) + k * (neckDeep - 1);
@@ -443,7 +497,8 @@ class Figure {
     const within = STEPS.map(y => between([[0.45, 0], [0.50, 1], [0.84, 1], [0.88, 0]], y));  // only the trunk
     const high = STEPS.map(y => between([[0.72, 0], [0.78, 1]], y));  // from the chest up the arms are in the way, so there's only the depth
     for (let round = 0; round < 2; round++) {
-      const shaped = f.shape(known, heightCm).map(v => v / heightCm), e = f.#extents(shaped), at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y);
+      f.start = f.#scales(known, heightCm, 0.003);
+      const shaped = f.#build(new Float32Array(this.base.length), f.start, 1), e = f.#extents(shaped), at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y);
       // The legs stand where the figure's do.
       const legs = STEPS.flatMap((y, i) => (y > 0.15 && y < 0.41 && Number.isFinite(side.back[i]) ? [(side.back[i] + side.ahead[i]) / 2 - e[i].middle] : []));
       if (legs.length < 5) break;
@@ -469,7 +524,7 @@ class Figure {
         const my = mean(stance.map(q => q[0])), mx = mean(stance.map(q => q[1])), lean = stance.reduce((t, [y, d]) => t + (y - my) * (d - mx), 0) / stance.reduce((t, [y]) => t + (y - my) ** 2, 0);
         add('apart', STEPS.map(y => (mx + lean * (y - my)) * between([[0.38, 1], [0.54, 0]], y)), 0.045);
       }
-      f = new Figure(null, null, { ...this, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, along(v)])) });
+      f = new Figure(null, null, { ...this, start: f.start, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, along(v)])) });
     }
     return f;
   }
@@ -486,33 +541,29 @@ class Figure {
 
   /// A figure's depth, its middle, and its width at each step, without the arms.
   #extents(v) {
-    const T = this.tris, W = this.weights, e = STEPS.map(() => [9, -9, 9, -9]);
-    for (let t = 0; t < T.length; t += 3) {
-      const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3;
-      if (W[T[t] * 4] + W[T[t] * 4 + 1] >= 90) continue;
-      const lo = Math.min(v[a + 1], v[b + 1], v[c + 1]), hi = Math.max(v[a + 1], v[b + 1], v[c + 1]);
-      for (let n = Math.max(Math.ceil((lo - 0.1) / 0.02), 0); n < STEPS.length && STEPS[n] <= hi; n++) {
-        const y = STEPS[n], s = e[n];
-        for (let k = 0; k < 3; k++) {
-          const p = k ? (k > 1 ? c : b) : a, q = k ? (k > 1 ? a : c) : b;
-          if ((v[p + 1] > y) === (v[q + 1] > y)) continue;
-          const m = (y - v[p + 1]) / (v[q + 1] - v[p + 1]), x = v[p] + (v[q] - v[p]) * m, z = v[p + 2] + (v[q + 2] - v[p + 2]) * m;
-          s[0] = Math.min(s[0], x); s[1] = Math.max(s[1], x); s[2] = Math.min(s[2], z); s[3] = Math.max(s[3], z);
-        }
+    const E = this.cuts.body, n = STEPS.length, x0 = new Float32Array(n).fill(9), x1 = new Float32Array(n).fill(-9), z0 = new Float32Array(n).fill(9), z1 = new Float32Array(n).fill(-9);
+    for (let i = 0; i < E.length; i += 2) {
+      const a = E[i] * 3, b = E[i + 1] * 3, p = v[a + 1], q = v[b + 1], lo = p < q ? p : q, hi = p < q ? q : p;
+      for (let k = Math.max(Math.floor((lo - 0.1) / 0.02) + 1, 0); k < n && 0.1 + k * 0.02 <= hi; k++) {
+        const m = (0.1 + k * 0.02 - p) / (q - p), x = v[a] + (v[b] - v[a]) * m, z = v[a + 2] + (v[b + 2] - v[a + 2]) * m;
+        if (x < x0[k]) x0[k] = x;
+        if (x > x1[k]) x1[k] = x;
+        if (z < z0[k]) z0[k] = z;
+        if (z > z1[k]) z1[k] = z;
       }
     }
-    return e.map(([a, b, c, d]) => ({ width: b - a, depth: d - c, middle: (c + d) / 2 }));
+    return STEPS.map((_, k) => ({ width: x1[k] - x0[k], depth: z1[k] - z0[k], middle: (z0[k] + z1[k]) / 2 }));
   }
 
   // MARK: Sizes
 
   /// The figure with these sizes (cm) at this height: positions in cm, feet at 0.
-  shape(known, heightCm) { return this.#build(new Float32Array(this.base.length), this.#scales(known, heightCm), heightCm); }
+  shape(known, heightCm) { return this.#build(new Float32Array(this.count * 3), this.#scales(known, heightCm), heightCm); }
 
   /// How much wider each place has to be for these sizes.
-  #scales(known, heightCm) {
-    const sizes = filled(known), scale = Object.fromEntries(NAMES.map(k => [k, 1]));
-    const some = [...new Set(NAMES.flatMap(k => Array.from(this.#near(k), t => [this.tris[t], this.tris[t + 1], this.tris[t + 2]]).flat()))], v = new Float32Array(this.base.length);
+  #scales(known, heightCm, close = 0.0005) {
+    const sizes = filled(known), scale = { ...(this.start || Object.fromEntries(NAMES.map(k => [k, 1]))) };
+    const { some } = this.cuts ??= this.#edges(0.04), v = new Float32Array(this.count * 3);
     // Parts next to each other share a little, so it takes a few rounds, with only the points round the cuts.
     for (let n = 0; n < 7; n++) {
       this.#build(v, scale, heightCm, some);
@@ -520,7 +571,7 @@ class Figure {
       for (const k of NAMES) if (sizes[k]) { const by = sizes[k] / this.size(v, k, heightCm); scale[k] *= by; off = Math.max(off, Math.abs(by - 1)); }
       if (!sizes.highHips) scale.highHips = (scale.waist + scale.hips) / 2;
       for (const side of ['Right', 'Left']) if (!sizes[`forearm${side}`]) scale[`forearm${side}`] = scale[`upperArm${side}`];
-      if (off < 0.0005) break;
+      if (off < close) break;
     }
     return scale;
   }
@@ -530,9 +581,9 @@ class Figure {
 
   #build(out, s, heightCm, some = null) {
     // From one place to the next, without steps. Above the chest it goes back to the figure's own.
-    const torso = table(y => flowing([[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.6], [0.87, 1]], y));
+    const torso = flowing([[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.6], [0.87, 1]]);
     // A limb is mostly muscle and fat in its thick parts, and bone at the joints: those change less.
-    const part = (up, low, top = up) => table(k => flowing([[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.3], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.3]], k), 2);
+    const part = (up, low, top = up) => flowing([[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.3], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.3]], 2);
     const limbs = [part(s.upperArmRight, s.forearmRight), part(s.upperArmLeft, s.forearmLeft), part(s.thighRight, s.calfRight, s.hips), part(s.thighLeft, s.calfLeft, s.hips)];
     // Hands and feet are a little bigger on a bigger body, all over.
     const ends = [s.forearmRight, s.forearmLeft, s.calfRight, s.calfLeft].map(k => (k - 1) * 0.15);
@@ -567,21 +618,32 @@ class Figure {
   /// The middle of the body from front to back, by height.
   get #middle() {
     if (this.middles) return this.middles;
+    if (this.coarse) return this.middles = this.coarse.#middle;
     const e = this.#extents(this.base);
     return this.middles = along(e.map(s => s.middle));
   }
 
-  /// The triangles that can come near a place's cut: where each starts in `tris`. Worked out once, generously.
-  #near(part) {
-    return this.cuts[part] ??= (() => {
-      const { limb } = PLACES[part], W = this.weights, T = this.tris, v = this.base, out = [], { o, n } = this.#plane(part);
-      const mine = i => (limb === undefined ? W[i * 4] + W[i * 4 + 1] < 90 : W[i * 4 + limb] > 128);
-      for (let t = 0; t < T.length; t += 3) {
-        const i = T[t] * 3;
-        if (Math.abs((v[i] - o[0]) * n[0] + (v[i + 1] - o[1]) * n[1] + (v[i + 2] - o[2]) * n[2]) < 0.07 && mine(T[t]) && mine(T[t + 1]) && mine(T[t + 2])) out.push(t);
-      }
-      return Uint32Array.from(out);
-    })();
+  /// The edges that can come near each place's cut (within `by` of it), two points each, and those of the whole body without the arms
+  /// (`body`). `some`: all the points near a cut.
+  #edges(by) {
+    const W = this.weights, T = this.tris, v = this.base, n = this.count, near = new Uint16Array(n), out = NAMES.map(() => []), body = [], all = [];
+    const planes = NAMES.map((k, p) => { const { o, n: [a, b, c] } = this.#plane(k); return { limb: PLACES[k].limb ?? -1, bit: 1 << p, a, b, c, at: o[0] * a + o[1] * b + o[2] * c }; });
+    const mark = (i, { a, b, c, at, bit }) => { const d = v[i * 3] * a + v[i * 3 + 1] * b + v[i * 3 + 2] * c - at; if (d < by && d > -by) near[i] |= bit; };
+    const ofLimb = [-1, 0, 1, 2, 3].map(l => planes.filter(p => p.limb === l));
+    for (let i = 0; i < n; i++) {
+      if (W[i * 4] + W[i * 4 + 1] < 90) for (const p of ofLimb[0]) mark(i, p);
+      for (let l = 0; l < 4; l++) if (W[i * 4 + l] > 128) for (const p of ofLimb[l + 1]) mark(i, p);
+    }
+    // An edge is in two triangles, once in each direction: one of them will do.
+    for (let t = 0; t < T.length; t++) {
+      const a = T[t], b = T[t % 3 === 2 ? t - 2 : t + 1];
+      if (a > b) continue;
+      const m = near[a] & near[b];
+      if (m) for (let p = 0; p < out.length; p++) if (m >> p & 1) out[p].push(a, b);
+      if (!this.coarse && W[a * 4] + W[a * 4 + 1] < 90 && W[b * 4] + W[b * 4 + 1] < 90) body.push(a, b);
+    }
+    for (let i = 0; i < n; i++) if (near[i]) all.push(i);
+    return { ...Object.fromEntries(NAMES.map((k, p) => [k, Uint16Array.from(out[p])])), body: Uint16Array.from(body), some: Uint16Array.from(all) };
   }
 
   /// Where a cut is, the person 1 tall: a point and the way it faces.
@@ -594,24 +656,31 @@ class Figure {
 
   /// The cut a tape would follow: {ring: [[x, y] in cm], middle, across}.
   cut(v, part, heightCm) {
-    const plane = this.#plane(part), o = plane.o.map(x => x * heightCm), n = plane.n;
-    const x = unit(cross(n, [0, 0, 1])), y = cross(x, n), pts = [], T = this.tris;
-    const off = i => (v[i * 3] - o[0]) * n[0] + (v[i * 3 + 1] - o[1]) * n[1] + (v[i * 3 + 2] - o[2]) * n[2];
-    for (const t of this.#near(part)) {
-      const a = off(T[t]), b = off(T[t + 1]), c = off(T[t + 2]);
-      if ((a > 0) === (b > 0) && (b > 0) === (c > 0)) continue;
-      const d = [a, b, c];
-      for (let e = 0; e < 3; e++) {
-        const f = (e + 1) % 3;
-        if ((d[e] > 0) === (d[f] > 0)) continue;
-        const k = d[e] / (d[e] - d[f]), p = sub(this.#p(v, T[t + e]), o), q = sub(this.#p(v, T[t + f]), o), r = p.map((a, i) => a + (q[i] - a) * k);
-        pts.push([dot(r, x), dot(r, y)]);
-      }
-    }
-    return { ring: hull(pts), middle: o };
+    const n = hull(CUT, this.#cross(v, part, heightCm));
+    return { ring: Array.from(RING.subarray(0, n), i => [CUT[i * 2], CUT[i * 2 + 1]]), middle: this.#plane(part).o.map(x => x * heightCm) };
   }
 
-  size(v, part, heightCm) { return round(this.cut(v, part, heightCm).ring); }
+  /// How long the tape would be.
+  size(v, part, heightCm) {
+    const n = hull(CUT, this.#cross(v, part, heightCm));
+    let long = 0;
+    for (let i = 0; i < n; i++) { const a = RING[i] * 2, b = RING[(i + 1) % n] * 2; long += Math.sqrt((CUT[a] - CUT[b]) ** 2 + (CUT[a + 1] - CUT[b + 1]) ** 2); }
+    return long;
+  }
+
+  /// Puts where the edges go through a place's cut into CUT, and says how many.
+  #cross(v, part, heightCm) {
+    const plane = this.#plane(part), n = plane.n, o = plane.o, x = unit(cross(n, [0, 0, 1])), y = cross(x, n), E = (this.cuts ??= this.#edges(0.04))[part];
+    const [n0, n1, n2] = n, [x0, x1, x2] = x, [y0, y1, y2] = y, at = dot(o, n) * heightCm, ox = dot(o, x) * heightCm, oy = dot(o, y) * heightCm;
+    let many = 0;
+    for (let i = 0; i < E.length && many < 4096; i += 2) {
+      const a = E[i] * 3, b = E[i + 1] * 3, p = v[a] * n0 + v[a + 1] * n1 + v[a + 2] * n2 - at, q = v[b] * n0 + v[b + 1] * n1 + v[b + 2] * n2 - at;
+      if ((p > 0) === (q > 0)) continue;
+      const k = p / (p - q), r0 = v[a] + (v[b] - v[a]) * k, r1 = v[a + 1] + (v[b + 1] - v[a + 1]) * k, r2 = v[a + 2] + (v[b + 2] - v[a + 2]) * k;
+      CUT[many * 2] = r0 * x0 + r1 * x1 + r2 * x2 - ox; CUT[many++ * 2 + 1] = r0 * y0 + r1 * y1 + r2 * y2 - oy;
+    }
+    return many;
+  }
 
   normals(v) {
     const n = new Float32Array(v.length), T = this.tris;
