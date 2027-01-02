@@ -172,6 +172,14 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
   const deep = y => { const z = []; for (let i = 0; i < v1.length; i += 3) if (W[i / 3 * 4] + W[i / 3 * 4 + 1] < 90 && Math.abs(v1[i + 1] - y * 172) < 1) z.push(v1[i + 2]); return Math.max(...z) - Math.min(...z); };
   right(slim, v1, small, 172, 'a small top of the hips');
   assert.ok((deep(0.52) + deep(0.6)) / 2 - deep(0.56) < 0.5, `${[0.52, 0.56, 0.6].map(deep)} cm deep`);
+  // Without that size, as in older check-ins, the hips are as wide as in the outline, and not as wide as guessed.
+  const { highHips, ...old } = want, narrow = known.map((x, i) => (i % 3 || W[i / 3 * 4] + W[i / 3 * 4 + 1] >= 90 ? x : x * (1 - 0.1 * Math.exp(-(((known[i + 1] / 172 - 0.57) / 0.03) ** 2)))));
+  const looks = [{ front: photo(narrow, 0), side: photo(narrow, 2) }], guess = fit(looks, [old]), v2 = guess.shape(old, 172);
+  right(guess, v2, old, 172, 'no top of the hips');
+  assert.ok(Math.abs(across(v2, 0.56) - across(narrow, 0.56)) < 1.2, `hips ${across(v2, 0.56)} cm wide, not ${across(narrow, 0.56)}`);
+  // When only one of two has it, the other goes along with it.
+  const pair = fit([...looks, ...looks], [old, want]);
+  assert.ok(worst(pair.shape(old, 172), pair.shape(want, 172)) < 0.3);
   // Shoulders that slope more, or less, are where the outline has them.
   const neck = v => 172 * Math.max(...photo(v, 0).flatMap(r => r.flatMap(([a, b], k) => { const [c, d] = r[(k + 1) % r.length]; return (a > 0.085) !== (c > 0.085) ? [b + (d - b) * (0.085 - a) / (c - a)] : []; })));
   for (const by of [-2.5, 2]) {

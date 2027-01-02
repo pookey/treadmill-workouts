@@ -615,6 +615,7 @@ class Figure {
     const high = STEPS.map(y => between([[0.72, 0], [0.78, 1]], y));  // from the chest up the arms are in the way, so there's only the depth
     // The size least sure of all is the one at the top of the hips. When it doesn't fit the outline, the depth does and the width gives
     // way: less deep there than above and below would show as a hollow.
+    // Older check-ins don't have that size at all: then both are as in the outline.
     const yields = STEPS.map(y => between([[0.50, 0], [0.54, 1], [0.58, 1], [0.62, 0]], y));
     const made = () => new Figure(null, null, { ...this, start: f.start, fields: { ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, along(v)])), fork: forked(fork), broad, raise, halfX, halfZ, midZ, oval: table(y => oval * between([[0.48, 0], [0.54, 1], [0.58, 1], [0.64, 0]], y)), lift: table(y => raise * between([[0.68, 0], [0.80, 1], [0.84, 1], [0.88, 0]], y)), out: table(y => broad * between([[0.70, 0], [0.80, 1], [0.83, 1], [0.86, 0]], y)) } });
     for (let round = 0; round < 2; round++) {
@@ -632,9 +633,11 @@ class Figure {
       const above = bridged(STEPS.map((y, i) => (y < 0.41 || y > 0.63 ? seen[i] : y < 0.56 ? NaN : Number.isFinite(thick(i)) ? Math.min(seen[i], thick(i) + 0.02) : seen[i])));
       const ahead = smooth(above.map((v, i) => (STEPS[i] > 0.41 && STEPS[i] < 0.56 ? Math.min(Number.isFinite(thick(i)) ? v + (thick(i) - v) * (1 - yields[i]) / 2 : v, Number.isFinite(seen[i]) ? seen[i] : v) : v)));
       const ratio = STEPS.map((_, i) => [Math.log(Math.max(e[i].depth + ahead[i] - back[i], 0.3 * e[i].depth) / e[i].depth), front.width[i] > 0.7 * e[i].width && front.width[i] < 1.4 * e[i].width ? Math.log(front.width[i] / e[i].width) : NaN]);
-      const gives = ratio.map(([d, w], i) => (round && Number.isFinite(w) ? w - yields[i] * (d * e[i].depth / e[i].width + w) : w));
-      const deep = bridged(ratio.map(([d], i) => d - gives[i])), full = bridged(ratio.map(([d, w]) => (d + w) / 2));
-      const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
+      const gives = ratio.map(([d, w], i) => (round && known.highHips && Number.isFinite(w) ? w - yields[i] * (d * e[i].depth / e[i].width + w)
+        : !known.highHips && yields[i] ? Math.min(w, 0.05) : w));  // much wider than between the waist and the hips is a hand
+      const deep = bridged(ratio.map(([d], i) => d - gives[i])), full = bridged(ratio.map(([d, w], i) => (d + (known.highHips ? w : gives[i])) / 2));
+      // What doesn't fit at a place with a size stays, as the size counts there. Without one the outline does.
+      const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, k !== 'highHips' || known.highHips ? at(full, PLACES[k].at) : 0]);
       const mix = (i, low, top) => within[i] * ((1 - high[i]) * low + high[i] * top), add = (k, v, most) => { fields[k] = fields[k].map((x, i) => limit(x + v[i], most)); };
       add('forward', smooth(ahead.map((a, i) => (a + back[i]) / 2)), 0.06);
       add('deep', smooth(STEPS.map((_, i) => mix(i, deep[i], ratio[i][0]))), 0.35);
@@ -664,7 +667,7 @@ class Figure {
     // body.js works that size out as an oval as wide and as deep as the outline, and bodies are a little squarer than that: as drawn
     // they'd be too thin for it. So first the corners go off (`oval`, 0 to 1). Then what's left of a hollow from front to back, unless
     // the outline has one too: deeper makes it less wide, as the size round it stays.
-    for (let round = 0; round < 4; round++) {
+    for (let round = 0; known.highHips && round < 4; round++) {
       f.start = f.#scales(known, heightCm, 0.003);
       const e = f.#extents(f.#build(new Float32Array(this.base.length), f.start, 1)), d = e.map(s => s.depth);
       const less = d.map((v, i) => {
@@ -707,13 +710,15 @@ class Figure {
   /// How much wider each place has to be for these sizes.
   #scales(known, heightCm, close = 0.0005) {
     const sizes = this.#drawn(filled(known), heightCm), scale = { ...(this.start || Object.fromEntries(NAMES.map(k => [k, 1]))) };
+    // One without the top of the hips has it between the waist and the hips, like the one it's compared with.
+    const top = this.start ? 2 * this.start.highHips / (this.start.waist + this.start.hips) : 1;
     const { some } = this.cuts ??= this.#edges(0.04), v = new Float32Array(this.count * 3);
     // Parts next to each other share a little, so it takes a few rounds, with only the points round the cuts.
     for (let n = 0; n < 7; n++) {
       this.#build(v, scale, heightCm, some);
       let off = 0;
       for (const k of NAMES) if (sizes[k]) { const by = sizes[k] / this.size(v, k, heightCm); scale[k] *= by; off = Math.max(off, Math.abs(by - 1)); }
-      if (!sizes.highHips) scale.highHips = (scale.waist + scale.hips) / 2;
+      if (!sizes.highHips) scale.highHips = top * (scale.waist + scale.hips) / 2;
       for (const side of ['Right', 'Left']) if (!sizes[`forearm${side}`]) scale[`forearm${side}`] = scale[`upperArm${side}`];
       if (off < close) break;
     }
