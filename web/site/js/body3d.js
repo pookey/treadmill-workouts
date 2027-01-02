@@ -627,9 +627,10 @@ class Figure {
 /// How open to the light each point of a body is, for soft shadows under the chin, arms and between the fingers: how much
 /// of what's above its skin it can see (the last of four numbers), and which way the open part lies (the first three).
 /// The body is seen from all round as heights on a grid, and a point is hidden from a side when something there is higher.
-/// Yields now and then, so a slow phone can draw meanwhile. Also gives the shadow on the floor, from the view from below.
-function* openness(v, normals, tris, height, views = 40) {
-  const S = 360, k = S / (1.3 * height), count = v.length / 3, sum = new Float32Array(count * 4), all = new Float32Array(count), floor = new Float32Array(S * S);
+/// Worked out on the mesh as it is in the file, and spread from there to all the points. Yields after every bit of work, so
+/// a slow phone can draw meanwhile. Also gives the shadow on the floor, from the view from below.
+function* openness(v, normals, { mesh: { coarse: tris, points, given } }, height, views = 40) {
+  const S = 360, k = S / (1.3 * height), count = given.length / 4, sum = new Float32Array(count * 4), all = new Float32Array(count), floor = new Float32Array(S * S);
   const top = new Float32Array(S * S), low = new Float32Array(S * S), X = new Float32Array(count), Y = new Float32Array(count), Z = new Float32Array(count);
   const off = 0.0028 * height;  // starts a little above the skin, or the skin would shade itself
   for (let n = 0; n < views; n++) {
@@ -643,6 +644,7 @@ function* openness(v, normals, tris, height, views = 40) {
     }
     top.fill(-1e9); low.fill(1e9);
     for (let t = 0; t < tris.length; t += 3) {
+      if (t % 4500 === 0) yield;
       const a = tris[t], b = tris[t + 1], c = tris[t + 2], ax = X[a], ay = Y[a], bx = X[b], by = Y[b], cx = X[c], cy = Y[c];
       const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
       if (!area) continue;
@@ -659,6 +661,7 @@ function* openness(v, normals, tris, height, views = 40) {
     if (!n) for (let i = 0; i < floor.length; i++) floor[i] = low[i] < 1e8 ? Math.max(low[i], 0) : Infinity;
     const soft = 1 / (0.005 * height);
     for (let i = 0, j = 0; i < count; i++, j += 3) {
+      if (i % 2000 === 0) yield;
       const nx = normals[j], ny = normals[j + 1], nz = normals[j + 2], c = nx * w[0] + ny * w[1] + nz * w[2], side = c < 0 ? -1 : 1, lit = c * side;
       const px = X[i] + (nx * x[0] + ny * x[1] + nz * x[2]) * off * k, py = Y[i] + (nx * y[0] + ny * y[1] + nz * y[2]) * off * k;
       const p = Math.floor(px), q = Math.floor(py), fx = px - p, fy = py - q;
@@ -681,8 +684,10 @@ function* openness(v, normals, tris, height, views = 40) {
   // Evened out with the points next to it: there are only so many views.
   let from = sum;
   for (let n = 0; n < 2; n++) {
-    const to = Float32Array.from(from, x => x * 2), times = new Float32Array(count).fill(2);
+    const to = new Float32Array(from.length), times = new Float32Array(count).fill(2);
+    for (let i = 0; i < to.length; i++) to[i] = from[i] * 2;
     for (let t = 0; t < tris.length; t++) {
+      if (t % 9000 === 0) yield;
       const a = tris[t], b = tris[t % 3 === 2 ? t - 2 : t + 1];
       times[a]++;
       for (let d = 0; d < 4; d++) to[a * 4 + d] += from[b * 4 + d];
@@ -691,9 +696,20 @@ function* openness(v, normals, tris, height, views = 40) {
     from = to;
     yield;
   }
+  let open;
+  for (let d = 0; d < 4; d++) {
+    const one = new Float32Array(count);
+    for (let i = 0; i < count; i++) one[i] = Math.min(Math.max(from[i * 4 + d], -1), 1) * 127;
+    const all = points(one);
+    open ||= new Int8Array(all.length * 4);
+    for (let i = 0; i < all.length; i++) open[i * 4 + d] = Math.min(Math.max(Math.round(all[i]), -127), 127);
+    yield;
+  }
   // The floor: dark and sharp where the feet touch it, faint and wide under the rest.
-  const shade = (reach, blur, strength) => {
-    let m = floor.map(h => strength * Math.exp(-h / (reach * height)));
+  const shade = function* (reach, blur, strength) {
+    let m = new Float32Array(S * S);
+    for (let i = 0; i < m.length; i++) if (floor[i] < Infinity) m[i] = strength * Math.exp(-floor[i] / (reach * height));
+    yield;
     for (const [step, next] of [[1, S], [S, 1]]) for (let n = 0; n < 2; n++) {
       const o = new Float32Array(m.length), r = Math.round(blur * S);
       for (let line = 0; line < S; line++) for (let i = -r, run = 0; i < S; i++) {
@@ -702,29 +718,48 @@ function* openness(v, normals, tris, height, views = 40) {
         if (i >= 0) o[line * next + i * step] = run / (2 * r + 1);
       }
       m = o;
+      yield;
     }
     return m;
   };
-  const near = shade(0.012, 0.007, 1);
-  yield;
-  const mid = shade(0.05, 0.03, 0.8);
-  yield;
-  const wide = shade(0.6, 0.085, 0.75), side = S / 2, shadow = new Uint8Array(side * side);
+  const near = yield* shade(0.012, 0.007, 1), mid = yield* shade(0.05, 0.03, 0.8), wide = yield* shade(0.6, 0.085, 0.75), side = S / 2, shadow = new Uint8Array(side * side);
   // Half the size is plenty for something this soft.
   for (let i = 0; i < shadow.length; i++) { const j = (i / side | 0) * 2 * S + i % side * 2; shadow[i] = 255 * (1 - (1 - near[j]) * (1 - mid[j]) * (1 - wide[j])); }
-  return { open: Int8Array.from(from, x => Math.round(Math.min(Math.max(x, -1), 1) * 127)), shadow, side };
+  return { open, shadow, side };
+}
+
+/// How much each point moved, evened out over the skin for some 6 cm round it. Point by point it's uneven (a fold moves less
+/// than what's next to it), and between two sizes it turns quickly: as colours, that gave blotches and straight edges.
+function* spread(moved, { coarse: tris, points, given }, rounds = 50) {
+  const count = given.length / 4, share = new Float32Array(count).fill(1);
+  for (let t = 0; t < tris.length; t++) share[tris[t]]++;
+  for (let i = 0; i < count; i++) share[i] = 1 / share[i];
+  let from = moved.slice(0, count), to = new Float32Array(count);
+  for (let n = 0; n < rounds; n++) {
+    to.set(from);
+    for (let t = 0; t < tris.length; t += 3) {
+      const a = tris[t], b = tris[t + 1], c = tris[t + 2];
+      to[a] += from[b]; to[b] += from[c]; to[c] += from[a];
+    }
+    for (let i = 0; i < count; i++) to[i] *= share[i];
+    [from, to] = [to, from];
+    yield;
+  }
+  const all = points(from);
+  yield;
+  return all;
 }
 
 // The body. It turns in front of fixed lights, like on a turntable: a large soft one up on the left, a weak one from all
 // round, and two from behind that draw the edges. Light is added up in linear values and turned into screen values last.
 const LENS = 2.7;  // how far the camera is, in body heights: about an 85 mm portrait lens, so near hands don't look big
 const VERTEX = `precision highp float;
-attribute vec3 p, n; attribute vec4 o; attribute float d;
+attribute vec3 p, n; attribute vec4 o; attribute float d, c;
 uniform mat3 r; uniform vec3 f; uniform vec4 s; uniform float soft;
-varying vec3 N, V; varying vec4 O; varying float D;
+varying vec3 N, V; varying vec4 O; varying float D, C;
 void main() {
   vec3 e = r * (p - f);
-  N = r * n; D = d; O = mix(vec4(N, 1.), vec4(r * o.xyz, o.w), soft); V = vec3(0., 0., s.w) - e;
+  N = r * n; D = d; C = c; O = mix(vec4(N, 1.), vec4(r * o.xyz, o.w), soft); V = vec3(0., 0., s.w) - e;
   float far = s.w - e.z;
   gl_Position = vec4(e.xy * s.xy, far * 1.95 / s.w - 1.46, far / s.w);
 }`;
@@ -733,18 +768,18 @@ precision highp float;
 #else
 precision mediump float;
 #endif
-varying vec3 N, V; varying vec4 O; varying float D; uniform float shell, tint; uniform vec3 clay;
+varying vec3 N, V; varying vec4 O; varying float D, C; uniform float shell, tint; uniform vec3 clay;
 const vec3 KEY = vec3(-.62, .58, .53), LEFT = vec3(-.83, .18, -.53), RIGHT = vec3(.80, .28, -.53);
 void main() {
   vec3 n = normalize(N), v = normalize(V);
-  float face = clamp(dot(n, v), 0., 1.), edge = 1. - face, moved = abs(D);
+  float face = clamp(dot(n, v), 0., 1.), edge = 1. - face, moved = abs(D), much = abs(C);
   if (shell > .5) {
     if (moved < .05) discard;
     float a = (.05 + .80 * edge * edge) * smoothstep(.05, .5, moved);
     gl_FragColor = vec4(a); return;
   }
-  float k = tint * .92 * (1. - exp(-max(moved - .05, 0.) * 2.6));  // stronger for more
-  vec3 c = mix(clay, D < 0. ? vec3(.018, .30, .56) : vec3(.84, .235, .030), k);
+  float k = tint * much * much / ((much + .05) * (much + .17));  // stronger for more, and it comes in gently
+  vec3 c = mix(clay, C < 0. ? vec3(.018, .30, .56) : vec3(.84, .235, .030), k);
   vec3 way = normalize(O.xyz + n * .001);
   float open = clamp(O.w, 0., 1.);
   // Soft shadow from the big light: how far it's inside the open part of what this point sees.
@@ -793,24 +828,24 @@ class Viewer {
     this.canvas = canvas;
     const gl = this.gl = canvas.getContext('webgl', { antialias: true, alpha: true });
     if (!gl) throw new Error('This browser can’t draw in 3D.');
-    Object.assign(this, { ...HOME, zoom: 1, focus: null, show: 'both', soft: 0, spin: 0 });
+    Object.assign(this, { ...HOME, zoom: 1, focus: null, show: 'both', soft: 0, paint: 0, spin: 0 });
     this.#start();
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.ready = false; });
     canvas.addEventListener('webglcontextrestored', () => { this.#start(); if (this.bodies) this.set(...this.bodies); this.tape(this.ring); });
     this.#hands();
-    this.sizer = new ResizeObserver(() => this.draw());
+    this.sizer = new ResizeObserver(() => { const now = `${canvas.clientWidth} ${canvas.clientHeight}`; if (now !== this.drawn) this.draw(); });
     this.sizer.observe(canvas);
   }
 
   /// Turning with a finger, the mouse or keys; zooming with two fingers, a trackpad, keys or two quick taps.
   #hands() {
     const c = this.canvas, held = new Map();
-    let gap = 0, middle, tap = null, down = null;
+    let gap = 0, middle, tap = null, down = null, start;
     const pair = () => { const [a, b] = [...held.values()]; return [Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), [(a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2]]; };
     c.addEventListener('pointerdown', e => {
       this.move = null; this.spin = 0; this.held = true;
       held.set(e.pointerId, e); c.setPointerCapture(e.pointerId);
-      down = held.size === 1 ? e : null;
+      down = held.size === 1 ? e : null; start = [this.yaw, this.pitch];
       if (held.size === 2) [gap, middle] = pair();
     });
     const up = e => {
@@ -825,6 +860,8 @@ class Viewer {
         tap = e;
       }
       if (this.zoom < 1.15 && this.zoom !== 1) return this.go({ zoom: 1, focus: null });
+      // The page scrolls instead: what moved before that was clear goes back.
+      if (e.type === 'pointercancel' && down) { [this.yaw, this.pitch] = start; this.#wake(); }
       // Held still before letting go: it stays there.
       if (e.type === 'pointercancel' || calm() || e.timeStamp - this.turned > 60) this.spin = 0;
       if (this.spin) this.#wake();
@@ -901,14 +938,25 @@ class Viewer {
     this.#fill('tris', figure.tris, this.gl.ELEMENT_ARRAY_BUFFER);
     this.tris = figure.tris.length;
     this.ready = true;
-    // The soft shadows take a moment: the body is drawn at once, and they fade in. Both bodies share them.
-    if (this.shaded?.of !== after) {
-      this.shaded = { of: after, work: openness(after, na, figure.tris, heightCm) };
-      this.soft = 0;
-      this.#fill('o', new Int8Array(after.length / 3 * 4));
-    } else if (this.shaded.open) this.#shade();
+    // The soft shadows take a moment: the body is drawn at once, and they fade in. Both bodies share them. On another
+    // body with the same points the last ones stay until then: they hardly differ.
+    // So do the colours: they're the same however big the differences are drawn.
+    const old = this.shaded, kept = old?.open?.length === d.length * 4 ? old : null, same = old?.of === after && old.from === this.bodies[1];
+    if (!same) this.shaded = { open: kept?.open, shadow: kept?.shadow, side: kept?.side, of: after, from: this.bodies[1], work: this.#later(one ? null : d, after, na, figure, heightCm) };
+    if (kept) this.#shade(); else { this.soft = 0; this.#fill('o', new Int8Array(d.length * 4)); }
+    this.#fill('c', this.shaded.colours ?? new Float32Array(d.length));
+    if (!this.shaded.colours) this.paint = 0;
     this.draw();
+    this.last = performance.now();
     this.#next();
+  }
+
+  /// What takes longer than a picture may: first the colours, then the soft shadows.
+  *#later(moved, body, normals, figure, heightCm) {
+    const mine = this.shaded;
+    if (moved) { const c = mine.colours = yield* spread(moved, figure.mesh); if (this.ready) this.#fill('c', c); yield; }
+    Object.assign(mine, yield* openness(body, normals, figure, heightCm));
+    if (this.ready) this.#shade();
   }
 
   #shade() {
@@ -986,7 +1034,10 @@ class Viewer {
   /// One step of whatever moves. When nothing does, nothing is drawn.
   #tick(now) {
     this.frame = 0;
-    const dt = Math.min(now - (this.last ?? now - 16), 50), m = this.move;
+    const gap = now - (this.last ?? now - 16), dt = Math.min(gap, 50), m = this.move;
+    // Where drawing can't keep up, it's coarser while it moves, and sharp again when it stops.
+    this.late = Math.min(Math.max((this.late || 0) + (gap > 120 ? 3 : gap > 30 ? 1 : -0.02), 0), 4);
+    this.slow = this.late > 2 || this.slow && this.late > 0;
     let more = false, draw = this.stale;
     this.stale = false;
     if (m) {
@@ -1005,24 +1056,28 @@ class Viewer {
       this.spin = Math.abs(this.spin) < 0.00006 ? 0 : this.spin * keep;
       more ||= !!this.spin;
     }
-    if (this.shaded?.work) {
-      const until = performance.now() + 9;
-      do {
-        const { done, value } = this.shaded.work.next();
-        if (done) { Object.assign(this.shaded, value, { work: null }); if (this.ready) this.#shade(); }
-      } while (this.shaded.work && performance.now() < until);
+    const made = this.shaded;
+    if (made?.work) {
+      const until = performance.now() + 7;
+      while (made.work && performance.now() < until) if (made.work.next().done) made.work = null;
       more = true;
-    } else if (this.soft < 1 && this.ready && this.shaded) { draw = true; this.soft = Math.min(this.soft + dt / 350, 1); more ||= this.soft < 1; }
-    if (draw) this.draw();
+    }
+    for (const [k, done] of [['paint', made?.colours], ['soft', made?.open]]) if (done && this[k] < 1 && this.ready) { draw = more = true; this[k] = Math.min(this[k] + dt / 350, 1); }
+    if (draw) this.draw(this.slow && (more || this.held) ? 1.25 : 3);
+    if (this.rough && !more && !this.held) this.#wake();
     this.last = more ? now : undefined;
     if (more) this.#next();
   }
 
-  draw() {
+  /// `most`: the most pixels to draw for each of the page's.
+  draw(most = 3) {
     const gl = this.gl, c = this.canvas, wide = c.clientWidth, tall = c.clientHeight;
     if (!wide || !tall || !this.ready || gl.isContextLost()) return;
-    const r = Math.min(devicePixelRatio || 1, 3, Math.sqrt(2.4e6 / (wide * tall))), w = Math.round(wide * r), h = Math.round(tall * r);
+    this.rough = most < Math.min(devicePixelRatio || 1, 3);
+    const r = Math.min(devicePixelRatio || 1, most, Math.sqrt(2.4e6 / (wide * tall))), w = Math.round(wide * r), h = Math.round(tall * r);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    this.drawn = `${wide} ${tall}`;
+    this.stale = false;
     gl.viewport(0, 0, w, h);
     gl.depthMask(true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const [sy, cy, sp, cp] = [Math.sin(this.yaw), Math.cos(this.yaw), Math.sin(this.pitch), Math.cos(this.pitch)];
@@ -1039,8 +1094,8 @@ class Viewer {
       });
     };
     const body = (p, n, shell, tint) => {
-      use(this.look.body, { p: [p, 3], n: [n, 3], o: ['o', 4, gl.BYTE], d: ['d', 1] });
-      gl.uniform1f(to.shell, shell); gl.uniform1f(to.tint, tint); gl.uniform1f(to.soft, this.soft);
+      use(this.look.body, { p: [p, 3], n: [n, 3], o: ['o', 4, gl.BYTE], d: ['d', 1], c: ['c', 1] });
+      gl.uniform1f(to.shell, shell); gl.uniform1f(to.tint, tint * this.paint); gl.uniform1f(to.soft, this.soft);
       gl.uniform3fv(to.clay, CLAY);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.tris);
       gl.drawElements(gl.TRIANGLES, this.tris, gl.UNSIGNED_SHORT, 0);
