@@ -167,6 +167,18 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
   for (const y of [0.56, 0.6, 0.64, 0.68]) assert.ok(Math.abs(across(drawn, y) - across(known, y)) < 1.5, `arms close by: ${across(drawn, y)} cm wide at ${y}, not ${across(known, y)}`);
   assert.ok(tips(known) - tips(plainMan.shape(want, 172)) > 3);
   assert.ok(Math.abs(tips(drawn) - tips(known)) < 1.5, `fingertips at ${tips(drawn)}, not ${tips(known)}`);
+  // The top of the hips measures a little small, as an oval does: no hollow there from front to back, and the size is still right.
+  const small = { ...want, highHips: 95 }, slim = fit([{ front, side: photo(known, 2) }], [small]), v1 = slim.shape(small, 172);
+  const deep = y => { const z = []; for (let i = 0; i < v1.length; i += 3) if (W[i / 3 * 4] + W[i / 3 * 4 + 1] < 90 && Math.abs(v1[i + 1] - y * 172) < 1) z.push(v1[i + 2]); return Math.max(...z) - Math.min(...z); };
+  right(slim, v1, small, 172, 'a small top of the hips');
+  assert.ok((deep(0.52) + deep(0.6)) / 2 - deep(0.56) < 0.5, `${[0.52, 0.56, 0.6].map(deep)} cm deep`);
+  // Shoulders that slope more, or less, are where the outline has them.
+  const neck = v => 172 * Math.max(...photo(v, 0).flatMap(r => r.flatMap(([a, b], k) => { const [c, d] = r[(k + 1) % r.length]; return (a > 0.085) !== (c > 0.085) ? [b + (d - b) * (0.085 - a) / (c - a)] : []; })));
+  for (const by of [-2.5, 2]) {
+    const v = known.map((x, i) => (i % 3 === 1 ? x + by * (W[(i - 1) / 3 * 4] + W[(i - 1) / 3 * 4 + 1] > 90 ? 1 : Math.min(Math.max((x - 115) / 20, 0), 1) * Math.min(Math.max((152 - x) / 6, 0), 1)) : x));
+    const f = fit([{ front: photo(v, 0), side: photo(v, 2) }]);
+    assert.ok(Math.abs(neck(f.shape(want, 172)) - neck(v)) < 0.8, `shoulders at ${neck(f.shape(want, 172))}, not ${neck(v)}`);
+  }
   // Whichever way he faces, and with a box or a post beside his legs, or a bag behind his head.
   for (const way of [1, -1]) for (const more of [[], [[0.13, 0.2, 0, 0.3]], [[-0.2, -0.1, 0, 0.3]], [[-0.13, -0.09, 0.1, 0.22]], [[-0.2, -0.13, 0.5, 0.8]]])
     assert.ok(worst(fit([{ front, side: photo(known, 2, more, way) }]).shape(want, 172), drawn) < 1.2, `facing ${way}, with ${JSON.stringify(more)}`);

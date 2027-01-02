@@ -609,9 +609,14 @@ class Figure {
   #curved(known, heightCm, front, side, photos) {
     let f = new Figure(null, null, { ...this });
     const zero = STEPS.map(() => 0), fields = { forward: zero, deep: zero, full: zero, apart: zero, leg: zero };
-    let broad = 0, fork = 0;
+    let broad = 0, fork = 0, raise = 0, oval = 0;
+    const plain = this.#extents(this.base), [halfX, halfZ, midZ] = [e => e.width / 2, e => e.depth / 2, e => e.middle].map(g => along(plain.map(g)));
     const within = STEPS.map(y => between([[0.45, 0], [0.50, 1], [0.84, 1], [0.88, 0]], y));  // only the trunk
     const high = STEPS.map(y => between([[0.72, 0], [0.78, 1]], y));  // from the chest up the arms are in the way, so there's only the depth
+    // The size least sure of all is the one at the top of the hips. When it doesn't fit the outline, the depth does and the width gives
+    // way: less deep there than above and below would show as a hollow.
+    const yields = STEPS.map(y => between([[0.50, 0], [0.54, 1], [0.58, 1], [0.62, 0]], y));
+    const made = () => new Figure(null, null, { ...this, start: f.start, fields: { ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, along(v)])), fork: forked(fork), broad, raise, halfX, halfZ, midZ, oval: table(y => oval * between([[0.48, 0], [0.54, 1], [0.58, 1], [0.64, 0]], y)), lift: table(y => raise * between([[0.68, 0], [0.80, 1], [0.84, 1], [0.88, 0]], y)), out: table(y => broad * between([[0.70, 0], [0.80, 1], [0.83, 1], [0.86, 0]], y)) } });
     for (let round = 0; round < 2; round++) {
       f.start = f.#scales(known, heightCm, 0.003);
       const shaped = f.#build(new Float32Array(this.base.length), f.start, 1), e = f.#extents(shaped), at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y);
@@ -625,9 +630,10 @@ class Figure {
       // known, so wider than the figure also means less deep: halfway between the two. And never further out than what's seen.
       const seen = STEPS.map((y, i) => (y < 0.19 ? NaN : from(side.ahead, i, 1))), thick = i => back[i] - limit(front.width[i] - e[i].width, 0.02);
       const above = bridged(STEPS.map((y, i) => (y < 0.41 || y > 0.63 ? seen[i] : y < 0.56 ? NaN : Number.isFinite(thick(i)) ? Math.min(seen[i], thick(i) + 0.02) : seen[i])));
-      const ahead = smooth(above.map((v, i) => (STEPS[i] > 0.41 && STEPS[i] < 0.56 ? Math.min(Number.isFinite(thick(i)) ? (v + thick(i)) / 2 : v, Number.isFinite(seen[i]) ? seen[i] : v) : v)));
+      const ahead = smooth(above.map((v, i) => (STEPS[i] > 0.41 && STEPS[i] < 0.56 ? Math.min(Number.isFinite(thick(i)) ? v + (thick(i) - v) * (1 - yields[i]) / 2 : v, Number.isFinite(seen[i]) ? seen[i] : v) : v)));
       const ratio = STEPS.map((_, i) => [Math.log(Math.max(e[i].depth + ahead[i] - back[i], 0.3 * e[i].depth) / e[i].depth), front.width[i] > 0.7 * e[i].width && front.width[i] < 1.4 * e[i].width ? Math.log(front.width[i] / e[i].width) : NaN]);
-      const deep = bridged(ratio.map(([d, w]) => d - w)), full = bridged(ratio.map(([d, w]) => (d + w) / 2));
+      const gives = ratio.map(([d, w], i) => (round && Number.isFinite(w) ? w - yields[i] * (d * e[i].depth / e[i].width + w) : w));
+      const deep = bridged(ratio.map(([d], i) => d - gives[i])), full = bridged(ratio.map(([d, w]) => (d + w) / 2));
       const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
       const mix = (i, low, top) => within[i] * ((1 - high[i]) * low + high[i] * top), add = (k, v, most) => { fields[k] = fields[k].map((x, i) => limit(x + v[i], most)); };
       add('forward', smooth(ahead.map((a, i) => (a + back[i]) / 2)), 0.06);
@@ -647,10 +653,32 @@ class Figure {
       // The shoulders once more: the sizes have moved the arms.
       const d = (front.broad - mine.broad) / 2;
       if (Math.abs(d) < 0.05) broad = limit(broad + d, 0.025);
+      // How high they are, now that they're that wide.
+      const higher = front.shoulders - mine.shoulders;
+      if (Math.abs(higher) < 0.05) raise = limit(raise + higher, 0.02);
       // And where the legs part. In an outline that's where they touch, which is never above where they really part.
       const up = front.crotch - mine.crotch, most = front.crotch - f.#crotch(shaped);
       if (Math.abs(up) < 0.06) fork = limit(fork + (up > 0 ? Math.max(Math.min(up, most), 0) : Math.max(up, Math.min(most, 0))) * agreed(photos), 0.03);
-      f = new Figure(null, null, { ...this, start: f.start, fields: { ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, along(v)])), fork: forked(fork), broad, out: table(y => broad * between([[0.70, 0], [0.80, 1], [0.83, 1], [0.86, 0]], y)) } });
+      f = made();
+    }
+    // body.js works that size out as an oval as wide and as deep as the outline, and bodies are a little squarer than that: as drawn
+    // they'd be too thin for it. So first the corners go off (`oval`, 0 to 1). Then what's left of a hollow from front to back, unless
+    // the outline has one too: deeper makes it less wide, as the size round it stays.
+    for (let round = 0; round < 4; round++) {
+      f.start = f.#scales(known, heightCm, 0.003);
+      const e = f.#extents(f.#build(new Float32Array(this.base.length), f.start, 1)), d = e.map(s => s.depth);
+      const less = d.map((v, i) => {
+        if (STEPS[i] < 0.49 || STEPS[i] > 0.63) return 0;
+        let flat = v;
+        for (let a = 1; a < 4; a++) for (let b = 1; b < 4; b++) flat = Math.max(flat, d[i - a] + (d[i + b] - d[i - a]) * a / (a + b));
+        const theirs = side.ahead[i] - side.back[i];
+        return Math.log(Math.max(Math.min(flat, Number.isFinite(theirs) ? theirs : flat), v) / v) * (1 + v / e[i].width);
+      });
+      const thin = mean(STEPS.flatMap((y, i) => (y > 0.53 && y < 0.59 ? [(less[i] / (1 + d[i] / e[i].width) + (Number.isFinite(front.width[i]) ? limit(Math.log(front.width[i] / e[i].width), 0.1) : 0)) / 2] : [])));
+      if (thin > 0.005 && oval < 1 && round < 2) { oval = Math.min(oval + thin * 20, 1); f = made(); continue; }
+      if (Math.max(...less) < 0.01) break;
+      fields.deep = fields.deep.map((v, i) => limit(v + less[i], 0.5));
+      f = made();
     }
     return f;
   }
@@ -724,6 +752,12 @@ class Figure {
       // Where the sizes are taken doesn't go along when the crotch moves.
       const fork = fields ? fields.fork(y) : 0, to = y + fork, k = rest * (torso(to) - 1);
       X += k * x; Z += k * z;
+      const oval = fields ? rest * fields.oval(to) : 0;
+      if (oval) {
+        // What's outside an oval as wide and as deep as the body there goes in towards it.
+        const m = fields.midZ(y), r = Math.hypot(x / fields.halfX(y), (z - m) / fields.halfZ(y));
+        if (r > 1) { const by = oval * (1 / r - 1) * torso(to); X += by * x; Z += by * (z - m); }
+      }
       if (fields) X += rest * fields.out(to) * Math.min(Math.max(x / 0.08, -1), 1);
       if (fields) {
         // Deeper and narrower by the same share, round the middle of the body: the sizes stay with `s`.
@@ -731,7 +765,7 @@ class Figure {
         X *= Math.exp(full - deep); Z = m + (Z - m) * Math.exp(full + deep);
         Z += (1 - arms) * fields.forward(to) + arms * fields.forward(0.8);  // arms go with the shoulders
       }
-      if (fields) Y += (1 - arms) * fork;
+      if (fields) Y += (1 - arms) * (fork + fields.lift(y)) + arms * fields.raise;
       out[i * 3] = X * heightCm; out[i * 3 + 1] = Y * heightCm; out[i * 3 + 2] = Z * heightCm;
     }
     return out;
