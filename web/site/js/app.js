@@ -5,7 +5,7 @@ import { canFilm, every, Film } from './film.js';
 import { askForMotion, Capture, load, Stopped, unload, Voice } from './capture.js';
 import { call, forget, photoKey, setSetting, setting, Store } from './store.js';
 import { PARTS, Trend } from './trend.js';
-import { measureTurn } from './turn.js';
+import { measureTurn, TURN_METHOD } from './turn.js';
 
 const app = document.getElementById('app');
 let store, profile, checkIns = [], trend = new Trend([]), note = '';
@@ -449,7 +449,7 @@ async function filmTurns(c, front, voice) {
     try {
       const all = await every(f, part => { say.textContent = `Measuring them: ${Math.round((i + part) / films.length * 100)}%. This can take a few minutes. You can skip it: the videos are kept.`; return !left; });
       if (left || !all) break;
-      r = { seen: all.length, ...measureTurn(all, f.arms, c.profile) };
+      r = { seen: all.length, method: TURN_METHOD, ...measureTurn(all, f.arms, c.profile) };
     } catch { r = { problem: 'It couldn’t be measured.' }; }
     if (left) break;
     const round = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 100) / 100]));

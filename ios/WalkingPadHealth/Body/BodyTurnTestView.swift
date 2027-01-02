@@ -14,6 +14,9 @@ struct BodyTurnTestView: View {
     @State private var next: Cover?
     @State private var watching: BodyTurnRound?
     @State private var clearing = false
+    /// How far it is with measuring the old turns again.
+    @State private var again: Double?
+    @State private var work: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
     private enum Cover: Identifiable {
@@ -39,6 +42,7 @@ struct BodyTurnTestView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     about
                     start
+                    if !old.isEmpty { outdated }
                     if !turns.rounds.isEmpty { results(test); list }
                 }
                 .padding(16)
@@ -48,6 +52,7 @@ struct BodyTurnTestView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .onAppear { turns.load() }
+        .onDisappear { work?.cancel() }
         .fullScreenCover(item: $cover, onDismiss: { cover = next; next = nil }) { c in
             switch c {
             case .photos:
@@ -88,8 +93,36 @@ struct BodyTurnTestView: View {
                 Button("Hands behind your head") { arms = [.behindHead]; cover = .turn(nil) }
             } label: { Label("Just Film a Turn", systemImage: "video").frame(maxWidth: .infinity) }
                 .buttonStyle(.bordered).controlSize(.large)
-            Text("Stand far enough back to turn without your head leaving the picture, and stay on the same spot.")
+            Text("Stand far enough back to turn, and stay on the same spot. It doesn't matter if the top of your head leaves the picture while you turn.")
                 .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    private var old: [BodyTurnRound] { turns.rounds.filter { $0.isOutdated && FileManager.default.fileExists(atPath: turns.video($0.id).path) } }
+
+    private var outdated: some View {
+        Card {
+            Text("Measuring has changed").font(.headline)
+            Text("\(old.count == 1 ? "One turn was" : "\(old.count) turns were") measured the old way. Measure again from the video\(old.count == 1 ? "" : "s") before comparing.")
+                .font(.callout).foregroundStyle(.secondary)
+            if let again { ProgressView(value: again) } else {
+                Button("Measure Again", action: measureOld).buttonStyle(.bordered).controlSize(.large)
+            }
+        }
+    }
+
+    private func measureOld() {
+        let all = old
+        again = 0
+        work = Task {
+            for (i, r) in all.enumerated() {
+                let new = await BodyTurnFilm.remeasured(r, turns.video(r.id)) { share in
+                    Task { @MainActor in if again != nil { again = (Double(i) + share) / Double(all.count) } }
+                }
+                guard let new else { break }
+                turns.save(new)
+            }
+            again = nil
         }
     }
 
@@ -200,16 +233,10 @@ private struct BodyTurnFilmView: View {
     private func measure() {
         progress = 0
         work = Task {
-            var r = now
-            do {
-                r.result = try await BodyTurnFilm.measure(turns.video(r.id), arms: r.arms, profile: r.profile) { share in
-                    Task { @MainActor in if progress != nil { progress = share } }
-                }
-                r.problem = nil
-            } catch {
-                if !Task.isCancelled { r.result = nil; r.problem = BodyTurnFilm.problem(error) }
+            let r = await BodyTurnFilm.remeasured(now, turns.video(round.id)) { share in
+                Task { @MainActor in if progress != nil { progress = share } }
             }
-            if !Task.isCancelled { turns.save(r) }
+            if let r { turns.save(r) }
             progress = nil
         }
     }

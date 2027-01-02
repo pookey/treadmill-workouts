@@ -87,6 +87,7 @@ public struct BodyMask: Equatable, Sendable {
 public enum BodyJoint: String, CaseIterable, Sendable {
     case neck, leftShoulder, rightShoulder, leftElbow, rightElbow, leftWrist, rightWrist
     case leftHip, rightHip, leftKnee, rightKnee, leftAnkle, rightAnkle
+    case leftEar, rightEar
 }
 public struct BodyPoint: Codable, Equatable, Sendable {
     public var x: Double, y: Double

@@ -24,9 +24,8 @@ final class BodyTurnTests: XCTestCase {
     func testTorsoSizesFollowTheTape() throws {
         let r = try BodyTurn.measure(Self.samples, profile: profile)
         for (name, cm) in Self.fixture.truth where name != "chest" {
-            // A little low: near the camera, the feet make a person look taller than they are. The tape sets the level.
             let share = try XCTUnwrap(r.sizes[BodyPart(rawValue: name)!]) / cm
-            XCTAssertTrue((0.92...1.01).contains(share), "\(name) \(share)")
+            XCTAssertTrue((0.95...1.03).contains(share), "\(name) \(share)")
         }
     }
 
@@ -67,6 +66,22 @@ final class BodyTurnTests: XCTestCase {
         let still = try BodyTurn.measure(Self.samples, profile: profile), near = try BodyTurn.measure(moved, profile: profile)
         XCTAssertEqual(near.frames, still.frames)
         for p in [BodyPart.waist, .highHips, .hips] { XCTAssertEqual(near.sizes[p]!, still.sizes[p]!, accuracy: 1.5, p.rawValue) }
+    }
+
+    /// In a small room people come so near that their head leaves the picture, each time they're side-on.
+    func testTheHeadOutOfThePicture() throws {
+        let n = Self.samples.count
+        let cut = Self.samples.enumerated().map { i, s -> BodyTurn.Sample in
+            guard abs(sin(2 * Double.pi * Double(i) / Double(n - 1))) > 0.5 else { return s }
+            var s = s
+            let m = s.frame.mask, off = BodyShape(m)!.top + 25
+            s.frame.mask = BodyMask(width: m.width, height: m.height, pixels: Array(m.pixels[(off * m.width)...]) + Array(repeating: false, count: off * m.width))!
+            s.frame.joints = s.frame.joints.mapValues { BodyPoint(x: $0.x, y: $0.y - Double(off)) }
+            return s
+        }
+        let whole = try BodyTurn.measure(Self.samples, arms: .behindHead, profile: profile), r = try BodyTurn.measure(cut, arms: .behindHead, profile: profile)
+        XCTAssertEqual(r.frames, whole.frames)
+        for p in [BodyPart.waist, .highHips, .hips] { XCTAssertEqual(r.sizes[p]!, whole.sizes[p]!, accuracy: 0.5, p.rawValue) }
     }
 
     func testTheWayRound() throws {

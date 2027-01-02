@@ -68,6 +68,11 @@ export class Shape {
   /// Head and feet are in the photo, and big enough to measure.
   get isWhole() { return this.height >= 150 && this.top > 0 && this.top + this.height < this.maskHeight; }
 
+  /// The same person with crown and feet somewhere else, also outside the photo.
+  reframed(top, height) {
+    return Object.assign(new Shape(), this, { top, height, rows: Array.from({ length: height }, (_, y) => this.rows[y + top - this.top] ?? []) });
+  }
+
   level(v) {
     if (!this.levels.length) return v;
     const stops = [{ usual: 0, here: 0 }, ...this.levels, { usual: 1, here: 1 }];

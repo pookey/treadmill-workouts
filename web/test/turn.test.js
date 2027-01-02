@@ -25,9 +25,14 @@ test('the same sizes from a turn as the iPhone app', () => {
   }
 });
 
-test('counts the quarters, and refuses half a turn', () => {
+test('counts the quarters, does without the head, and refuses half a turn', () => {
   const s = samples();
   assert.deepEqual([4, 12, 22, 32, 40].map(n => quarters(s.slice(0, n))), [0, 1, 2, 3, 4]);
+  const cut = samples().map((f, i, all) => {
+    if (Math.abs(Math.sin(2 * Math.PI * i / (all.length - 1))) < 0.5) return f;
+    return { ...f, shape: f.shape.reframed(f.shape.top + 25, f.shape.height - 25) };
+  });
+  for (const k of ['waist', 'highHips', 'hips']) assert.ok(Math.abs(measureTurn(cut, 'up', who).sizes[k] - measureTurn(samples(), 'up', who).sizes[k]) < 0.5, k);
   assert.match(measureTurn(s.slice(0, 26), 'out', who).problem, /all the way round/);
   assert.match(measureTurn(s.slice(0, 10), 'out', who).problem, /Too little/);
 });
