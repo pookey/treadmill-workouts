@@ -4,6 +4,8 @@ import './body3d.js';
 import { canFilm, every, Film } from './film.js';
 import { askForMotion, Capture, load, Stopped, unload, Voice } from './capture.js';
 import { call, forget, photoKey, setSetting, setting, Store } from './store.js';
+import { helpPage, tapeHelp } from './help.js';
+import { h } from './page.js';
 import { PARTS, Trend } from './trend.js';
 import { measureTurn, TURN_METHOD } from './turn.js';
 
@@ -12,18 +14,6 @@ let store, profile, checkIns = [], trend = new Trend([]), note = '';
 
 // MARK: Bits of page
 
-function h(tag, props = {}, ...children) {
-  const [name, ...classes] = tag.split('.'), e = document.createElement(name || 'div');
-  if (classes.length) e.className = classes.join(' ');
-  for (const [k, v] of Object.entries(props)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
-    else if (k in e && typeof v !== 'string') e[k] = v;
-    else e.setAttribute(k, v === true ? '' : v);
-  }
-  e.append(...children.flat(3).filter(c => c !== null && c !== undefined && c !== false));
-  return e;
-}
 const page = (...children) => { document.body.className = ''; app.replaceChildren(...children.flat().filter(Boolean)); scrollTo(0, 0); };
 const back = (to, text = 'Back') => h('button.plain', { type: 'button', onclick: to }, `‹ ${text}`);
 const day = t => new Date(t).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -55,10 +45,23 @@ async function start() {
   // A link from whoever runs this: #invite=… The part after # is never sent when the page is opened.
   const invite = new URLSearchParams(location.hash.slice(1)).get('invite');
   const account = await setting('account');
+  if (location.hash === '#help') { await help(); return; }
   if (invite) { join(invite); return; }
   if (!account) { signIn(); return; }
   await enter(account);
 }
+
+/// Open to anyone, signed in or not: also at /#help.
+async function help() {
+  atHome = false;
+  const leave = async () => {
+    history.replaceState(null, '', '/');
+    const account = store ? null : await setting('account');
+    if (store) home(); else if (account) await enter(account); else signIn();
+  };
+  page(back(leave), h('h1', {}, 'How it works'), await helpPage().catch(e => h('p.bad', {}, e.message)));
+}
+window.addEventListener('hashchange', () => { if (location.hash === '#help') help(); });
 
 async function enter(account) {
   await setSetting('account', account);
@@ -144,7 +147,8 @@ function signIn(why) {
     },
     field('Name', { name: 'name', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true }),
     field('Password', { name: 'password', type: 'password', autocomplete: 'current-password', required: true })),
-    h('p.quiet', {}, h('small', {}, 'You need a link to make an account. If you forgot the password, ask the person who sent it for a new link. Nothing is lost.')));
+    h('p.quiet', {}, h('small', {}, 'You need a link to make an account. If you forgot the password, ask the person who sent it for a new link. Nothing is lost.')),
+    h('button', { type: 'button', onclick: help }, 'How it works'));
 }
 
 // MARK: Home
@@ -164,6 +168,7 @@ function home() {
     h('.buttons', {}, h('button', { type: 'button', onclick: () => needProfile(() => tapeForm()) }, 'Add tape figures'),
       photos.length > 1 && h('button', { type: 'button', onclick: () => compare() }, 'Compare')),
     latest && h('button', { type: 'button', onclick: () => oneBody(latest, home) }, 'See your body in 3D'),
+    h('button', { type: 'button', onclick: help }, 'How it works'),
     !first && n < 10 && h('.card', {}, h('h2', {}, 'Teach it how much your photos vary'),
       h('p.quiet', {}, `${n} of 10 check-ins close together. Do a few over two or three days, while your body hasn’t changed. ${n < 4 ? 'From four on, it goes by your own scatter instead of typical figures.' : 'It already goes by your own scatter; more make it surer.'}`)),
     Object.keys(PARTS).map(partCard),
@@ -260,7 +265,7 @@ function tapeForm(c) {
   atHome = false;
   const value = v => (v ? String(v) : '');
   page(back(c ? () => detail(c) : home), h('h1', {}, 'Tape figures'),
-    h('p.quiet', {}, 'In centimetres. Leave out any you didn’t measure. A tape is easily a centimetre or two off, so they’re averaged over time.'),
+    h('p.quiet', {}, 'In centimetres. Leave out any you didn’t measure. A tape is easily a centimetre or two off, so they’re averaged over time.'), tapeHelp(),
     form('Save', async f => {
       const tape = {};
       for (const [part, p] of Object.entries(PARTS)) {

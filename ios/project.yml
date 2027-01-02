@@ -14,7 +14,7 @@ targets:
     platform: iOS
     # The workout screens, pad and heart-rate code are shared with the Mac app.
     # The Live Activity's attributes and Pause button are shared with the widget extension that draws it.
-    # The 3D body comparison is the web page's own.
+    # The 3D body comparison and the words of "How It Works" are the web page's own.
     sources:
       - WalkingPadHealth
       - ../macos/Sources/WalkingPad/Shared
@@ -23,6 +23,7 @@ targets:
       - {path: ../web/site/js/body3d.js, buildPhase: resources}
       - {path: ../web/site/body3d.css, buildPhase: resources}
       - {path: ../web/site/body3d.json, buildPhase: resources}
+      - {path: ../web/site/help.json, buildPhase: resources}
     dependencies:
       - package: PadKit
       - target: WalkingPadWatch

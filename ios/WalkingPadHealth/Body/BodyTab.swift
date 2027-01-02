@@ -11,7 +11,7 @@ struct BodyTab: View {
     @Environment(\.scenePhase) private var phase
 
     enum Sheet: Identifiable {
-        case setup(thenCheckIn: Bool), checkIn, tape, compare, video, body, detail(UUID)
+        case setup(thenCheckIn: Bool), checkIn, tape, compare, video, body, help, detail(UUID)
         var id: String {
             switch self {
             case .setup: "setup"
@@ -20,6 +20,7 @@ struct BodyTab: View {
             case .compare: "compare"
             case .video: "video"
             case .body: "body"
+            case .help: "help"
             case let .detail(id): id.uuidString
             }
         }
@@ -68,6 +69,7 @@ struct BodyTab: View {
                         Body3DPage(scene: scene).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } }
                     }
                 }
+            case .help: BodyHelpView()
             case let .detail(id): BodyDetailView(store: store, id: id, age: age)
             }
         }
@@ -136,6 +138,8 @@ struct BodyTab: View {
                 Button { sheet = .video } label: { Label("Video Test", systemImage: "video").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered).controlSize(.large).disabled(busy)
             }
+            Button { sheet = .help } label: { Label("How It Works", systemImage: "questionmark.circle").frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered).controlSize(.large)
         }
     }
 

@@ -11,6 +11,7 @@ struct BodyTapeView: View {
     @State private var weight: Double?
     @State private var tape: [BodyPart: Double] = [:]
     @State private var failure: String?
+    @State private var help = false
     @Environment(\.dismiss) private var dismiss
 
     /// Left and right each have a field. Their average has one only where it was filled in before.
@@ -29,6 +30,9 @@ struct BodyTapeView: View {
                     }
                 }
                 Section {
+                    Button { help = true } label: { Label("How to measure each one", systemImage: "questionmark.circle") }
+                }
+                Section {
                     ForEach(parts) { part in
                         LabeledContent("\(part.name), cm") {
                             field(Binding(get: { tape[part] }, set: { tape[part] = $0 }))
@@ -36,7 +40,7 @@ struct BodyTapeView: View {
                     }
                 } footer: {
                     Text(wrong ? "One of these can't be right. Sizes are in centimetres."
-                         : "Fill in what you like. Measure at the same height each time: shoulders round the widest point with arms down, arms and calves at the widest point, waist at the navel, top of the hips at the hip bones, thighs halfway up. Keep the tape snug, not tight. Done within three days of photos, it sets the level of the photo sizes.")
+                         : "Fill in what you like. Done within three days of photos, it sets the level of the photo sizes.")
                 }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }
@@ -51,6 +55,7 @@ struct BodyTapeView: View {
                 }
             }
             .keyboardDone()
+            .sheet(isPresented: $help) { BodyHelpView(tapeOnly: true) }
         }
         .onAppear { tape = checkIn?.tape ?? [:] }
         .task {
