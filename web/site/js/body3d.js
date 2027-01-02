@@ -109,7 +109,7 @@ class Figure {
 
   #outlined({ front, side } = {}) {
     if (!front?.length || !side?.length) return null;
-    this.plain ??= STEPS.map(y => this.#extent(y));
+    const figure = this.#plain;
     // Feet point forward: the middle of the feet is ahead of the shins. From here on, forward is up.
     const feet = [0.01, 0.02, 0.03].flatMap(y => spans(side, y)).flat(), shin = spans(side, 0.16).flat();
     if (!feet.length || !shin.length) return null;
@@ -120,15 +120,16 @@ class Figure {
       return s[0] ?? [NaN, NaN];
     });
     // The legs stand where the figure's do.
-    const legs = STEPS.flatMap((y, i) => (y > 0.15 && y < 0.41 && Number.isFinite(edges[i][0]) ? [(edges[i][0] + edges[i][1]) / 2 - this.plain[i].middle] : []));
+    const legs = STEPS.flatMap((y, i) => (y > 0.15 && y < 0.41 && Number.isFinite(edges[i][0]) ? [(edges[i][0] + edges[i][1]) / 2 - figure[i].middle] : []));
     if (legs.length < 5) return null;
-    const home = mean(legs), from = (i, e) => edges[i][e] - home - (this.plain[i].middle + (e ? 1 : -1) * this.plain[i].depth / 2);
+    const home = mean(legs), from = (i, e) => edges[i][e] - home - (figure[i].middle + (e ? 1 : -1) * figure[i].depth / 2);
     // Hands hang in front of the thighs and hips, so the front there comes from above and below. The back shows.
-    const back = bridged(STEPS.map((_, i) => from(i, 0))), ahead = bridged(STEPS.map((y, i) => (y > 0.41 && y < 0.56 ? NaN : from(i, 1))));
+    // At the ankles the far foot makes the outline wider.
+    const back = bridged(STEPS.map((y, i) => (y < 0.19 ? NaN : from(i, 0)))), ahead = bridged(STEPS.map((y, i) => (y < 0.19 || (y > 0.41 && y < 0.56) ? NaN : from(i, 1))));
     const shape = STEPS.map((y, i) => {
-      const p = this.plain[i], depth = p.depth + ahead[i] - back[i];
-      const mid = y > 0.47 && y < 0.77 ? spans(front, y).find(([a, b]) => a <= 0 && b >= 0) : null, wide = mid ? mid[1] - mid[0] : NaN;
-      // Arms that touch the body make it far too wide.
+      const p = figure[i], depth = p.depth + ahead[i] - back[i];
+      const mid = y > 0.47 && y < 0.69 ? spans(front, y).find(([a, b]) => a <= 0 && b >= 0) : null, wide = mid ? mid[1] - mid[0] : NaN;
+      // Further up, the arms touch the body and count as width.
       const good = depth > 0.3 * p.depth && wide > 0.6 * p.width && wide < 1.7 * p.width;
       return good ? { deep: Math.log(depth / wide / (p.depth / p.width)), full: Math.log((depth + wide) / (p.depth + p.width)) } : { deep: NaN, full: NaN };
     });
@@ -142,6 +143,8 @@ class Figure {
       full: STEPS.map((y, i) => within(y) * limit(full[i] - between(sizes, y), 0.12)),
     };
   }
+
+  get #plain() { return this.extents ??= STEPS.map(y => this.#extent(y)); }
 
   /// The plain figure's own depth, its middle, and its width without the arms at a height.
   #extent(y) {
@@ -208,7 +211,8 @@ class Figure {
 
   #middle(y) {
     const i = Math.min(Math.max((y - STEPS[0]) / 0.02, 0), STEPS.length - 1), a = Math.floor(i), b = Math.min(a + 1, STEPS.length - 1);
-    return this.plain[a].middle + (this.plain[b].middle - this.plain[a].middle) * (i - a);
+    const figure = this.#plain;
+    return figure[a].middle + (figure[b].middle - figure[a].middle) * (i - a);
   }
 
   /// The cut a tape would follow: {ring: [[x, y] in cm], middle, across}.
