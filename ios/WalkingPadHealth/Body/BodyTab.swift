@@ -11,7 +11,7 @@ struct BodyTab: View {
     @Environment(\.scenePhase) private var phase
 
     enum Sheet: Identifiable {
-        case setup(thenCheckIn: Bool), checkIn, tape, compare, video, detail(UUID)
+        case setup(thenCheckIn: Bool), checkIn, tape, compare, video, body, detail(UUID)
         var id: String {
             switch self {
             case .setup: "setup"
@@ -19,6 +19,7 @@ struct BodyTab: View {
             case .tape: "tape"
             case .compare: "compare"
             case .video: "video"
+            case .body: "body"
             case let .detail(id): id.uuidString
             }
         }
@@ -61,6 +62,12 @@ struct BodyTab: View {
                 if let h = store.heightCm, let s = store.sex {
                     BodyTurnTestView(store: store, profile: BodyProfile(heightCm: h, sex: s, age: age))
                 }
+            case .body:
+                if let scene = newest {
+                    NavigationStack {
+                        Body3DPage(scene: scene).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = nil } } }
+                    }
+                }
             case let .detail(id): BodyDetailView(store: store, id: id, age: age)
             }
         }
@@ -102,6 +109,9 @@ struct BodyTab: View {
         .foregroundStyle(.secondary)
     }
 
+    /// The newest check-in with sizes, in 3D.
+    private var newest: Body3DScene? { store.checkIns.lazy.compactMap { Body3DScene($0, trend: store.trend) }.first }
+
     /// The camera and the voice prompts would get in the way of a workout.
     private var busy: Bool { model.runner != nil || model.localActive || model.remote != nil }
 
@@ -119,6 +129,10 @@ struct BodyTab: View {
                     }
                 }
                 .buttonStyle(.bordered).controlSize(.large)
+                if newest != nil {
+                    Button { sheet = .body } label: { Label("Your Body in 3D", systemImage: "rotate.3d").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered).controlSize(.large)
+                }
                 Button { sheet = .video } label: { Label("Video Test", systemImage: "video").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered).controlSize(.large).disabled(busy)
             }

@@ -2,7 +2,7 @@ import PadKit
 import SwiftUI
 import WebKit
 
-/// Two check-ins as one 3D figure inside another. The drawing is web/site/js/body3d.js, the same file the web page
+/// One check-in as a 3D figure, or two with one inside the other. The drawing is web/site/js/body3d.js, the same file the web page
 /// runs, so the two always show the same thing. It's in the app itself, and nothing here goes online.
 struct Body3DPage: View {
     let scene: Body3DScene
@@ -16,7 +16,7 @@ struct Body3DPage: View {
                 Body3DWeb(scene: scene, failure: $failure).ignoresSafeArea(edges: .bottom)
             }
         }
-        .navigationTitle("3D Comparison")
+        .navigationTitle(scene.single ? "Your Body in 3D" : "3D Comparison")
         .navigationBarTitleDisplayMode(.inline)
         .privacySensitive()
     }
@@ -24,22 +24,41 @@ struct Body3DPage: View {
 
 /// What `Body3D.Panel.show` takes.
 struct Body3DScene: Encodable, Equatable {
-    struct Part: Encodable, Equatable { var key: String, name: String, before: Double, after: Double, needed: Double }
+    /// `size` is for a single body, the rest for two.
+    struct Part: Encodable, Equatable { var key: String, name: String, size: Double?, before: Double?, after: Double?, needed: Double? }
+    /// The outlines: closed rings of x and y, the person 1 tall.
+    struct Look: Encodable, Equatable { var front: [[[Double]]], side: [[[Double]]] }
     var sex: BodySex
     var heightCm: Double
     var parts: [Part]
+    var looks: [Look]
+    var single: Bool
 
-    /// Nil when nothing was measured from photos in both.
+    /// Two bodies. Nil when nothing was measured from photos in both.
     init?(_ a: BodyCheckIn, _ b: BodyCheckIn, trend: BodyTrend) {
         guard a.id != b.id else { return nil }
         let changes = Dictionary(uniqueKeysWithValues: BodyPart.allCases.compactMap { p in trend.change(.photo(p), from: a.id, to: b.id).map { (p, $0) } })
-        parts = BodyPart.listed { changes[$0] != nil }.map { p in
+        self.init(b, looks: [a, b], single: false, parts: BodyPart.listed { changes[$0] != nil }.map { p in
             let c = changes[p]!
             return Part(key: p.rawValue, name: p.name, before: c.from.value, after: c.to.value, needed: c.needed)
-        }
-        sex = b.profile.sex
-        heightCm = b.profile.heightCm
+        })
+    }
+
+    /// One body. Nil when its photos gave no sizes, or were measured the old way.
+    init?(_ c: BodyCheckIn, trend: BodyTrend) {
+        guard c.result?.isComparable ?? false else { return nil }
+        let sizes = Dictionary(uniqueKeysWithValues: BodyPart.allCases.compactMap { p in trend.readings(.photo(p)).first { $0.id == c.id }.map { (p, $0.value) } })
+        self.init(c, looks: [c], single: true, parts: BodyPart.listed { sizes[$0] != nil }.map { Part(key: $0.rawValue, name: $0.name, size: sizes[$0]!) })
+    }
+
+    private init?(_ c: BodyCheckIn, looks: [BodyCheckIn], single: Bool, parts: [Part]) {
         if parts.isEmpty { return nil }
+        func rings(_ o: BodyOutline?) -> [[[Double]]] { (o?.rings ?? []).map { $0.map { [$0.x, $0.y] } } }
+        sex = c.profile.sex
+        heightCm = c.profile.heightCm
+        self.parts = parts
+        self.looks = looks.map { Look(front: rings($0.result?.front), side: rings($0.result?.side)) }
+        self.single = single
     }
 }
 

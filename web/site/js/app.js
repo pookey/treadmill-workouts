@@ -152,7 +152,7 @@ function signIn(why) {
 function home() {
   atHome = true;
   const first = !checkIns.length, n = trend.repeats, photos = checkIns.filter(c => c.photos);
-  const fat = trend.fat(), weight = trend.weight();
+  const fat = trend.fat(), weight = trend.weight(), latest = checkIns.findLast(measured);
   page(
     h('.row', {}, h('h1', {}, 'Body Scan'), h('button.plain', { type: 'button', onclick: settings }, 'Settings')),
     note && h('p', { role: 'status' }, note), h('p.quiet', { id: 'films', role: 'status' }, filmsLeft), installCard(),
@@ -163,6 +163,7 @@ function home() {
     h('button.main', { type: 'button', onclick: () => needProfile(before) }, 'Take photos'),
     h('.buttons', {}, h('button', { type: 'button', onclick: () => needProfile(() => tapeForm()) }, 'Add tape figures'),
       photos.length > 1 && h('button', { type: 'button', onclick: () => compare() }, 'Compare')),
+    latest && h('button', { type: 'button', onclick: () => oneBody(latest, home) }, 'See your body in 3D'),
     !first && n < 10 && h('.card', {}, h('h2', {}, 'Teach it how much your photos vary'),
       h('p.quiet', {}, `${n} of 10 check-ins close together. Do a few over two or three days, while your body hasn’t changed. ${n < 4 ? 'From four on, it goes by your own scatter instead of typical figures.' : 'It already goes by your own scatter; more make it surer.'}`)),
     Object.keys(PARTS).map(partCard),
@@ -493,6 +494,7 @@ function detail(c) {
   page(back(home), h('h1', {}, day(c.date)),
     c.profile.weightKg && table([['Weight', `${c.profile.weightKg.toFixed(1)} kg`]]),
     c.result && (c.result.method === METHOD ? sizeTable(trend, c) : h('p.quiet', {}, 'Measured an older way, so it isn’t compared.')),
+    measured(c) && h('button', { type: 'button', onclick: () => oneBody(c, () => detail(c)) }, 'See it in 3D'),
     c.turns && h('h2', {}, 'From the videos'), c.turns && turnTable(c),
     tape.length > 0 && h('h2', {}, 'By tape'), tape.length > 0 && table(tape),
     c.photos && h('button', { type: 'button', onclick: async e => {
@@ -506,6 +508,17 @@ function detail(c) {
 
 function sure(title, text, yes, act, no) {
   page(h('h1', {}, title), h('p', {}, text), form(yes, act), h('button', { type: 'button', onclick: no }, 'Cancel'));
+}
+
+const look = c => ({ front: c.result.front, side: c.result.side });
+const measured = c => c?.result?.method === METHOD;
+
+/// One check-in as a 3D figure.
+function oneBody(c, leave) {
+  atHome = false;
+  const figure = h('div'), parts = Object.entries(PARTS).flatMap(([key, p]) => { const r = p.photo && trend.photo(key).find(x => x.id === c.id); return r ? [{ key, name: p.name, size: r.value }] : []; });
+  page(back(leave), h('h1', {}, 'Your body in 3D'), h('p.quiet', {}, day(c.date)), figure);
+  threeD(figure, { sex: c.profile.sex, heightCm: c.profile.heightCm, parts, looks: [look(c)], single: true });
 }
 
 /// Two check-ins: the 3D figure, the outlines over each other, and the photos side by side.
@@ -526,7 +539,7 @@ function compare(a, b, view = 'front') {
     both && h('.card', {}, h('h2', {}, 'Outlines'), h('.pair', {}, overlay('Front', a.result.front, b.result.front), overlay('Side', a.result.side, b.result.side)),
       h('p.quiet', {}, 'Filled is earlier, the line is later, both at the same height. Arms and feet held differently show up here too, so go by the sizes.')),
     a.photos && b.photos && photos);
-  if (parts.length) threeD(figure, { sex: b.profile.sex, heightCm: b.profile.heightCm, parts });
+  if (parts.length) threeD(figure, { sex: b.profile.sex, heightCm: b.profile.heightCm, parts, looks: [a, b].map(look) });
   if (a.photos && b.photos) show(view);
 
   function show(v) {
@@ -551,7 +564,7 @@ async function threeD(place, what) {
     if (!place.isConnected) return;  // another pair was picked meanwhile
     place.replaceChildren(panel.root);
     panel.view.show(what);
-  } catch (e) { figureData = null; place.replaceChildren(h('p.bad', {}, e.message), table(what.parts.map(p => [p.name, Math.abs(p.after - p.before) >= p.needed ? `${signed(p.after - p.before)} cm` : 'No clear change']))); }
+  } catch (e) { figureData = null; place.replaceChildren(h('p.bad', {}, e.message), table(what.parts.map(p => [p.name, what.single ? cm(p.size) : Math.abs(p.after - p.before) >= p.needed ? `${signed(p.after - p.before)} cm` : 'No clear change']))); }
 }
 
 function overlay(title, before, after) {

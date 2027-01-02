@@ -401,8 +401,10 @@ function h(tag, props = {}, ...children) {
   return e;
 }
 
-/// The whole comparison, put into `root`: the figure, its buttons, a cut through one part, and what changed.
-/// `data` is body3d.json. Call show({sex, heightCm, parts: [{key, name, before, after, needed}]}) with sizes in cm.
+/// One body or the whole comparison of two, put into `root`: the figure, its buttons, a cut through one part, and the sizes
+/// or what changed.
+/// `data` is body3d.json. Call show({sex, heightCm, looks, parts: [{key, name, before, after, needed}]}) with sizes in
+/// cm, and `looks` the outlines: [{front, side}]. With `single`, it shows one body: parts are [{key, name, size}].
 class Panel {
   constructor(root, data) {
     this.data = data;
@@ -416,9 +418,13 @@ class Panel {
       button('−', () => (this.view.zoom < 1.5 ? this.view.go({ zoom: 1, focus: null }) : this.view.zoomBy(1 / 1.4)), { 'aria-label': 'Zoom out' })));
     this.which = h('div', { class: 'b3-set' }, ...[['before', 'Earlier'], ['both', 'Both'], ['after', 'Later']].map(([v, t]) => button(t, () => this.#which(v), { 'data-v': v })));
     const turn = h('div', { class: 'b3-set' }, ...[['Front', 0], ['Side', -Math.PI / 2], ['Back', Math.PI]].map(([t, yaw]) => button(t, () => this.view.go({ yaw, pitch: 0.05, zoom: 1, focus: null }))));
-    const key = (c, t) => h('span', {}, h('i', { class: c }), t);
     this.times = h('input', { type: 'checkbox', onchange: () => this.#draw() });
+    const mark = (c, t) => h('span', {}, h('i', { class: c }), t);
+    /// Only for two bodies.
+    this.two = [h('div', { class: 'b3-key' }, mark('was', 'Earlier, as a shell'), mark('less', 'Smaller now'), mark('more', 'Bigger now')), h('label', {}, this.times, 'Draw differences 3× bigger')];
     this.title = h('h2');
+    this.head = h('h2');
+    this.foot = h('p', { class: 'b3-soft' });
     this.cut = h('canvas', { role: 'img', class: 'b3-cut' });
     this.about = h('p', { class: 'b3-soft' });
     this.sum = h('p', { class: 'b3-soft' });
@@ -426,26 +432,36 @@ class Panel {
     root.classList.add('b3');
     root.replaceChildren(
       h('section', {}, this.which, this.stage, turn,
-        h('div', { class: 'b3-key' }, key('was', 'Earlier, as a shell'), key('less', 'Smaller now'), key('more', 'Bigger now')),
-        h('label', {}, this.times, 'Draw differences 3× bigger')),
+        ...this.two),
       h('section', {}, this.title, this.cut, this.about),
-      h('section', {}, h('h2', {}, 'What changed'), this.sum, this.list),
-      h('p', { class: 'b3-soft' }, 'A standard figure shaped to your sizes, so the posture, the face and the curve of the stomach aren’t yours. Where a change is smaller than photos can reliably show, both bodies are drawn the same. Shape can’t tell muscle from fat.'));
+      h('section', {}, this.head, this.sum, this.list),
+      this.foot);
     this.view = new Viewer(this.canvas);
     this.#which('both');
     this.sizer = new ResizeObserver(() => this.#slice());
     this.sizer.observe(this.cut);
   }
 
-  show({ sex, heightCm, parts }) {
-    const { before, after } = believable(parts), f = this.figures[sex] ||= new Figure(this.data, sex);
-    Object.assign(this, { figure: f, heightCm, parts, before: f.shape(before, heightCm), after: f.shape(after, heightCm) });
+  show({ sex, heightCm, parts, looks = [], single = false }) {
+    if (single) parts = parts.map(p => ({ ...p, before: p.size, after: p.size, needed: 1 }));
+    const { before, after } = believable(parts), f = this.figures[sex] ||= new Figure(this.data, sex), own = f.own(looks);
+    Object.assign(this, { figure: f, heightCm, parts, single, before: f.shape(before, heightCm, own), after: single ? null : f.shape(after, heightCm, own) });
+    this.after ??= this.before;
+    for (const e of [this.which, ...this.two]) e.hidden = single;
+    if (single) this.times.checked = false;
+    this.#which(single ? 'after' : 'both');
     const n = parts.filter(clear).length;
-    this.sum.textContent = n ? `${n} of ${parts.length} places changed clearly. Pick one to look closer.` : 'No clear change, so the two bodies are drawn the same.';
+    this.head.textContent = single ? 'Sizes' : 'What changed';
+    this.sum.textContent = single ? 'Pick one to look closer.' : n ? `${n} of ${parts.length} places changed clearly. Pick one to look closer.` : 'No clear change, so the two bodies are drawn the same.';
+    this.foot.textContent = [
+      own ? `Shaped to your sizes and to your outlines from the front and side. In between it’s a standard figure, and so are the face, hands and feet.${single ? '' : ' Both have the same posture and curves, so that standing differently doesn’t look like a change.'}`
+        : 'A standard figure shaped to your sizes, so the posture, the face and the curve of the stomach aren’t yours.',
+      single ? '' : 'Where a change is smaller than photos can reliably show, both bodies are drawn the same.',
+      'Shape can’t tell muscle from fat.'].filter(Boolean).join(' ');
     this.list.replaceChildren(...parts.map(p => h('button', { type: 'button', 'data-k': p.key, onclick: () => this.#closer(p.key) },
-      h('span', {}, p.name),
-      h('span', { class: clear(p) ? tone(p) : 'b3-soft' }, clear(p) ? `${Math.abs(p.after - p.before).toFixed(1)} cm ${tone(p) === 'less' ? 'smaller' : 'bigger'}` : 'No clear change'),
-      h('small', {}, `${p.before.toFixed(1)} to ${p.after.toFixed(1)} cm`))));
+      h('span', {}, p.name), ...(single ? [h('span', {}, `${p.size.toFixed(1)} cm`)] : [
+        h('span', { class: clear(p) ? tone(p) : 'b3-soft' }, clear(p) ? `${Math.abs(p.after - p.before).toFixed(1)} cm ${tone(p) === 'less' ? 'smaller' : 'bigger'}` : 'No clear change'),
+        h('small', {}, `${p.before.toFixed(1)} to ${p.after.toFixed(1)} cm`)]))));
     this.#draw();
     this.#pick(parts.some(p => p.key === this.part) ? this.part : parts[0]?.key);
   }
@@ -476,7 +492,7 @@ class Panel {
     this.part = key;
     for (const b of this.list.children) b.setAttribute('aria-pressed', String(b.dataset.k === key));
     this.title.textContent = `${p.name}, cut through`;
-    this.about.textContent = clear(p) ? `Seen from above, at true scale, with the front at the bottom. White is earlier, ${tone(p) === 'less' ? 'blue' : 'orange'} is later.`
+    this.about.textContent = this.single ? `${p.size.toFixed(1)} cm round. Seen from above, with the front at the bottom.` : clear(p) ? `Seen from above, at true scale, with the front at the bottom. White is earlier, ${tone(p) === 'less' ? 'blue' : 'orange'} is later.`
       : `The photos read ${Math.abs(p.after - p.before).toFixed(1)} cm ${tone(p) === 'less' ? 'less' : 'more'}, but it takes ${p.needed.toFixed(1)} cm to be sure, so both are drawn the same.`;
     this.#slice();
   }
@@ -493,8 +509,8 @@ class Panel {
     x.scale(d, d); x.lineJoin = 'round';
     path(rings[1]); x.fillStyle = '#2b332f'; x.fill();
     if (clear(p)) line(rings[0], '#fff', 2);
-    line(rings[1], !clear(p) ? '#a3afa9' : tone(p) === 'less' ? '#3cc4ee' : '#ffa04d', 3);
-    c.setAttribute('aria-label', `${p.name}: ${p.before.toFixed(1)} cm earlier, ${p.after.toFixed(1)} cm later`);
+    line(rings[1], this.single ? '#35c46f' : !clear(p) ? '#a3afa9' : tone(p) === 'less' ? '#3cc4ee' : '#ffa04d', 3);
+    c.setAttribute('aria-label', this.single ? `${p.name}: ${p.size.toFixed(1)} cm` : `${p.name}: ${p.before.toFixed(1)} cm earlier, ${p.after.toFixed(1)} cm later`);
   }
 }
 const clear = p => Math.abs(p.after - p.before) >= p.needed;

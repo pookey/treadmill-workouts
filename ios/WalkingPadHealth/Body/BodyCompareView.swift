@@ -181,6 +181,12 @@ struct BodyDetailView: View {
                 if let c = store.checkIns.first(where: { $0.id == id }) {
                     VStack(alignment: .leading, spacing: 16) {
                         sizes(c.result?.isComparable ?? true ? store.trend.checkIn(id) ?? c : c)
+                        if let scene = Body3DScene(c, trend: store.trend) {
+                            NavigationLink { Body3DPage(scene: scene) } label: {
+                                Label("See It in 3D", systemImage: "rotate.3d").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered).controlSize(.large)
+                        }
                         if c.result != nil {
                             Card {
                                 Text("Photos").font(.headline)
