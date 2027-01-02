@@ -55,6 +55,7 @@ label.side input, label.side select { text-align: right; }
 body.shooting main { max-width: none; height: 100dvh; padding: calc(8px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); grid-template-rows: auto minmax(0, 1fr) auto; gap: 8px; }
 .stage { position: relative; display: grid; place-items: center; min-height: 0; border: 4px solid #6b7570; border-radius: 18px; overflow: hidden; background: #000; }
 .stage.good { border-color: var(--green); }
+.stage.filming { border-color: #ff453a; }
 .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .stage .mirror { transform: scaleX(-1); }
 .count { position: relative; font-size: 9rem; font-weight: 800; text-shadow: 0 0 24px #000; }
@@ -63,3 +64,7 @@ body.shooting main { max-width: none; height: 100dvh; padding: calc(8px + env(sa
 .say strong { font-size: 1.5rem; line-height: 1.2; }
 .dots { letter-spacing: 6px; color: var(--green); }
 .overlay { display: block; width: 100%; }
+.turns { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.turns th, .turns td { padding: 6px 0 6px 8px; text-align: right; font-weight: 400; }
+.turns th:first-child { text-align: left; padding-left: 0; }
+#films:empty { display: none; }

@@ -41,9 +41,10 @@ public enum BodyTurn {
     // MARK: How far round
 
     /// How far apart the shoulders look, as a share of the height. Left and right don't matter: seen from behind,
-    /// they're easily mixed up.
+    /// they're easily mixed up. Sideways, one hides the other and often isn't found at all: that counts as none.
     static func across(_ f: BodyFrame) -> Double? {
-        guard let l = f.joints[.leftShoulder], let r = f.joints[.rightShoulder] else { return nil }
+        guard f.joints.count >= 5 else { return nil }
+        guard let l = f.joints[.leftShoulder], let r = f.joints[.rightShoulder] else { return 0 }
         let ys = f.joints.values.map(\.y)
         guard let top = ys.min(), let bottom = ys.max(), bottom > top else { return nil }
         return abs(l.x - r.x) / (bottom - top)
@@ -64,27 +65,32 @@ public enum BodyTurn {
         return out
     }
 
-    /// The shoulders' width as a share of their widest, without single jumps.
-    private static func widths(_ a: [Double]) -> [Double] {
-        let smooth = a.indices.map { i in let w = a[max(0, i - 2)...min(a.count - 1, i + 2)].sorted(); return w[w.count / 2] }
+    /// The shoulders' width as a share of their widest, without jumps shorter than half a second or so.
+    private static func widths(_ a: [Double], _ t: [Double]) -> [Double] {
+        let smooth = a.indices.map { i in
+            var from = i, to = i
+            while from > 0, t[i] - t[from - 1] < 0.65 { from -= 1 }
+            while to < a.count - 1, t[to + 1] - t[i] < 0.65 { to += 1 }
+            let w = a[from...to].sorted()
+            return w[w.count / 2]
+        }
         let widest = smooth.sorted()[min(smooth.count - 1, Int(Double(smooth.count) * 0.9))]
         return widest > 0 ? smooth.map { min($0 / widest, 1) } : smooth
     }
 
     /// Quarters of the turn done so far, 0 to 4. Starts from facing the camera.
     public static func quarters(_ samples: [Sample]) -> Int {
-        let a = samples.compactMap { across($0.frame) }
-        return a.count < 5 ? 0 : min(max(phases(widths(a)).count - 1, 0), 4)
+        let seen = samples.compactMap { s in across(s.frame).map { (t: s.time, a: $0) } }
+        return seen.count < 5 ? 0 : min(max(phases(widths(seen.map(\.a), seen.map(\.t))).count - 1, 0), 4)
     }
 
     /// Each sample's direction in radians: 0 facing, pi with the back to the camera, 2 pi facing again.
     static func angles(_ samples: [Sample]) -> [Double]? {
         let seen = samples.indices.compactMap { i in across(samples[i].frame).map { (i: i, a: $0) } }
         guard seen.count >= 12 else { return nil }
-        let u = widths(seen.map(\.a)), p = phases(u)
+        let t = seen.map { samples[$0.i].time }, u = widths(seen.map(\.a), t), p = phases(u)
         guard p.count >= 5 else { return nil }
         // The middle of each phase is known; between them, the shoulders' width says how far.
-        let t = seen.map { samples[$0.i].time }
         func middle(_ r: Range<Int>) -> Double { (t[r.lowerBound] + t[r.upperBound - 1]) / 2 }
         var known: [(time: Double, angle: Double)] = [(t[0], 0)]
         for quarter in 1...3 { known.append((middle(p[quarter]), Double(quarter) * Double.pi / 2)) }
@@ -129,10 +135,13 @@ public enum BodyTurn {
 
     public static func measure(_ samples: [Sample], arms: Arms = .out, profile: BodyProfile) throws -> Result {
         var seen = samples.compactMap { s in BodyShape(s.frame.mask).map { (sample: s, shape: $0) } }.filter(\.shape.isWhole)
-        // Someone who ducked or was cut off is shorter than in the other frames.
-        let tall = seen.map(\.shape.height).sorted()
-        guard tall.count >= 24 else { throw Problem.tooFew }
-        seen = seen.filter { abs(Double($0.shape.height) / Double(tall[tall.count / 2]) - 1) < 0.05 }
+        // Someone who ducked or was cut off is shorter than in the moments around it. Nobody turns quite on the spot,
+        // so the height itself drifts: on the first real turn by a fifth from start to end.
+        let heights = seen.map(\.shape.height)
+        seen = seen.indices.filter { i in
+            let near = heights[max(0, i - 6)...min(heights.count - 1, i + 6)].sorted()
+            return abs(Double(heights[i]) / Double(near[near.count / 2]) - 1) < 0.06
+        }.map { seen[$0] }
         guard seen.count >= 24 else { throw Problem.tooFew }
         guard let angle = angles(seen.map(\.sample)) else { throw Problem.notRound }
 
@@ -158,24 +167,15 @@ public enum BodyTurn {
 
         if arms == .behindHead { for p in [BodyPart.chest, .upperArm, .forearmRight, .forearmLeft] + BodyPart.upperArm.sides { out.sizes[p] = nil } }
 
-        // The toes come nearer to the camera and lower in the picture as the person turns to it, which makes them look
-        // taller than they are. With their back to it, the heels are right under them: every height is brought to that.
-        let waves = angle.map { [1, cos($0), cos(2 * $0)] }
-        guard let g = solved(waves, seen.map { Double($0.shape.height) }, Array(repeating: 1, count: seen.count)) else { return out }
-        let heights = seen.indices.map { i in
-            Double(seen[i].shape.height) * (g[0] - g[1] + g[2]) / (g[0] + g[1] * waves[i][1] + g[2] * waves[i][2])
-        }
-
         for (part, band) in bands where part != .chest || arms == .behindHead {
             let w = seen.indices.compactMap { i -> (angle: Double, width: Double)? in
                 let s = seen[i].shape, c = s.centre, above = part == .hips ? s.waistWidth(centre: c) : nil
-                // Counted down from the crown, which stays put.
-                let from = Int(band.0 / 100 * heights[i]), to = min(Int(band.1 / 100 * heights[i]), s.height)
+                let h = Double(s.height), from = Int(band.0 / 100 * h), to = Int(band.1 / 100 * h)
                 let rows = (from..<max(from, to)).compactMap { y -> Double? in
                     if let above { return s.acrossHips(y, centre: c, usual: above) }
                     return s.rows[y].first { Double($0.from) <= c && c < Double($0.to) }.map { Double($0.width) }
                 }
-                return rows.isEmpty ? nil : (angle[i], rows.reduce(0, +) / Double(rows.count) / heights[i])
+                return rows.isEmpty ? nil : (angle[i], rows.reduce(0, +) / Double(rows.count) / h)
             }
             out.sizes[part] = meanWidth(w).map { .pi * $0 * profile.heightCm }
         }
@@ -194,7 +194,7 @@ public enum BodyTurn {
 
     /// The width averaged over every direction. A body's width changes smoothly as it turns, and is the same from
     /// opposite sides, so a few waves describe it. An arm in front of or behind the body can only add to the width:
-    /// what sticks out above the curve hardly counts, and what sticks out far not at all.
+    /// what sticks out above the curve counts half, and what sticks out far not at all.
     static func meanWidth(_ w: [(angle: Double, width: Double)]) -> Double? {
         guard w.count >= 24 else { return nil }
         let rows = w.map { [1, cos(2 * $0.angle), sin(2 * $0.angle), cos(4 * $0.angle)] }
@@ -209,7 +209,7 @@ public enum BodyTurn {
             let below = off.filter { $0 < 0 }.map { -$0 }.sorted()
             guard !below.isEmpty else { break }
             let far = max(6 * below[below.count / 2], 0.02 * mean)
-            say = off.map { o in let v = o / far; return abs(v) < 1 ? (1 - v * v) * (1 - v * v) * (o > 0 ? 0.3 : 1) : o > 0 ? 0 : 0.05 }
+            say = off.map { o in let v = o / far; return abs(v) < 1 ? (1 - v * v) * (1 - v * v) * (o > 0 ? 0.5 : 1) : o > 0 ? 0 : 0.05 }
         }
         return mean
     }

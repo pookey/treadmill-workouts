@@ -38,8 +38,25 @@ const items = () => on('items', 'readonly', s => s.getAll());
 const putItem = i => on('items', 'readwrite', s => s.put(i));
 const dropItem = k => on('items', 'readwrite', s => s.delete(k));
 
+// Films go in a database of their own, in pieces: {key, bytes}. Each piece goes once it's on the server.
+let films;
+async function onFilms(mode, work) {
+  const t = (await (films ||= (() => {
+    const r = indexedDB.open('body-scan-films', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('pieces');
+    return wait(r);
+  })())).transaction('pieces', mode), done = new Promise((ok, no) => { t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error); });
+  const out = await wait(work(t.objectStore('pieces')));
+  await done;
+  return out;
+}
+const pieces = () => onFilms('readonly', s => s.getAllKeys());
+const PIECE = 2_500_000;
+const filmKey = (id, arms, n) => `v_${id}_${arms}${String(n).padStart(2, '0')}`;
+
 /// Everything on this phone.
 export async function forget() {
+  await onFilms('readwrite', s => s.clear()).catch(() => {});
   await on('items', 'readwrite', s => s.clear());
   await on('settings', 'readwrite', s => s.clear());
 }
@@ -64,7 +81,46 @@ export class Store {
 
   async remove(checkIn) {
     const photos = Object.entries(checkIn.photos || {}).flatMap(([view, n]) => Array.from({ length: n }, (_, i) => photoKey(checkIn.id, view, i)));
-    for (const key of [...photos, `c_${checkIn.id}`]) await putItem({ key, bytes: null, change: crypto.randomUUID(), gone: true });
+    const turns = (checkIn.turns || []).flatMap(t => Array.from({ length: t.pieces }, (_, i) => filmKey(checkIn.id, t.arms, i)));
+    for (const key of turns) await onFilms('readwrite', s => s.delete(key));
+    for (const key of [...photos, ...turns, `c_${checkIn.id}`]) await putItem({ key, bytes: null, change: crypto.randomUUID(), gone: true });
+  }
+
+  /// Keeps a film on the phone until it's sent. Gives how many pieces it's in.
+  async keepFilm(id, arms, blob, before = 0) {
+    const n = Math.ceil(blob.size / PIECE);
+    if (n > 99) throw new Error('The video is too long to keep.');
+    try {
+      for (let i = 0; i < n; i++) {
+        const bytes = new Uint8Array(await blob.slice(i * PIECE, (i + 1) * PIECE).arrayBuffer());
+        await onFilms('readwrite', s => s.put(bytes, filmKey(id, arms, i)));
+      }
+    } catch {
+      for (let i = 0; i < n; i++) await onFilms('readwrite', s => s.delete(filmKey(id, arms, i))).catch(() => {});
+      throw new Error('There’s no room for the video on this phone.');
+    }
+    // What's left of a longer film that this one replaces.
+    for (let i = n; i < before; i++) await putItem({ key: filmKey(id, arms, i), bytes: null, change: crypto.randomUUID(), gone: true });
+    return n;
+  }
+
+  /// Sends films, apart from everything else, which mustn't wait for them. `left` hears how many pieces are still to go.
+  sendFilms(left) { return this.sending ||= this.#sendFilms(left).finally(() => { this.sending = null; }); }
+
+  async #sendFilms(left) {
+    const { token } = this.account;
+    for (let keys = await pieces(); keys.length; keys = await pieces()) {
+      const key = keys[0];
+      left(keys.length);
+      const bytes = await onFilms('readonly', s => s.get(key));
+      if (!bytes) continue;
+      await call('PUT', `items/${key}`, { token, body: bytes });
+      // Filmed again or deleted meanwhile?
+      const now = await onFilms('readonly', s => s.get(key));
+      if (!now) await call('DELETE', `items/${key}`, { token });
+      else if (now.length === bytes.length && now.every((b, i) => b === bytes[i])) await onFilms('readwrite', s => s.delete(key));
+    }
+    left(0);
   }
 
   async photo(key) {
@@ -98,5 +154,5 @@ export class Store {
   }
 
   /// How many things haven't been sent.
-  async waiting() { return (await items()).filter(i => i.change).length; }
+  async waiting() { return (await items()).filter(i => i.change).length + (await pieces()).length; }
 }

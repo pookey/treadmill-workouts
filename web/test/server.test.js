@@ -30,6 +30,12 @@ test('check-ins and photos come back, and nothing else gets in', async () => {
   assert.equal((await call('GET', 'items', { token: a.token })).items.length, 2);
   await assert.rejects(call('PUT', `items/p_${id}_side0`, { token: a.token, body: '<script>' }), { status: 415 });
   await assert.rejects(call('PUT', `items/${key}`, { token: a.token, body: 'x' }), { status: 415 });
+  const mp4 = new Uint8Array([0, 0, 0, 24, ...Buffer.from('ftypmp42'), 1, 2, 3]), film = `v_${id}_out`;
+  await call('PUT', `items/${film}00`, { token: a.token, body: mp4 });
+  await call('PUT', `items/${film}01`, { token: a.token, body: new Uint8Array([7, 8]) });
+  await assert.rejects(call('PUT', `items/v_${id}_up00`, { token: a.token, body: photo }), { status: 415 });
+  await assert.rejects(call('PUT', `items/v_${id}_side00`, { token: a.token, body: mp4 }), { status: 400 });
+  for (const n of ['00', '01']) await call('DELETE', `items/${film}${n}`, { token: a.token });
   const kept = JSON.stringify([...m.items.values()]);
   for (const s of ['long password', a.token]) assert.ok(!kept.includes(s), s);
 });

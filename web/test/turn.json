@@ -1,0 +1,31 @@
+{
+  "out" : {
+    "calf" : 37.684,
+    "calfLeft" : 38.013,
+    "calfRight" : 38.286,
+    "chest" : 100.034,
+    "forearmLeft" : 25.797,
+    "forearmRight" : 26.245,
+    "highHips" : 94.376,
+    "hips" : 95.261,
+    "thigh" : 52.997,
+    "thighLeft" : 52.803,
+    "thighRight" : 53.191,
+    "upperArm" : 30.552,
+    "upperArmLeft" : 29.864,
+    "upperArmRight" : 31.179,
+    "waist" : 87.052
+  },
+  "up" : {
+    "calf" : 37.684,
+    "calfLeft" : 38.013,
+    "calfRight" : 38.286,
+    "chest" : 108.271,
+    "highHips" : 94.376,
+    "hips" : 95.261,
+    "thigh" : 52.997,
+    "thighLeft" : 52.803,
+    "thighRight" : 53.191,
+    "waist" : 87.052
+  }
+}

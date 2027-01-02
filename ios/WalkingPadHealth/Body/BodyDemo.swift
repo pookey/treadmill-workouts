@@ -22,12 +22,12 @@ enum BodyDemo {
 
     /// Five rounds of the video test on one day, and the photo check-ins that go with them.
     static func rounds(_ checkIns: [BodyCheckIn], profile: BodyProfile) -> [BodyTurnRound] {
-        checkIns.enumerated().compactMap { i, c -> BodyTurnRound? in
-            guard let r = c.result else { return nil }
+        checkIns.enumerated().flatMap { i, c -> [BodyTurnRound] in
+            guard let r = c.result else { return [] }
             let sizes = r.sizes.mapValues { $0.cm + [0.4, -0.3, 0.1, -0.5, 0.3, 0][i % 6] }
-            return BodyTurnRound(date: Date().addingTimeInterval(-Double(i) * 300), arms: .out, profile: profile, checkIn: c.id,
+            return BodyTurn.Arms.allCases.map { arms in BodyTurnRound(date: Date().addingTimeInterval(-Double(i) * 300 + (arms == .out ? 0 : 60)), arms: arms, profile: profile, checkIn: c.id,
                                  result: i == 3 ? nil : .init(sizes: sizes, asPhotos: sizes, frames: 88),
-                                 problem: i == 3 ? "It didn't see you turn all the way round." : nil)
+                                 problem: i == 3 ? "It didn't see you turn all the way round." : nil) }
         }
     }
 }

@@ -8,7 +8,7 @@ struct BodyTurnTestView: View {
     @ObservedObject var store: BodyStore
     let profile: BodyProfile
     @StateObject private var turns: BodyTurnStore
-    @State private var arms = BodyTurn.Arms.out
+    @State private var arms = BodyTurn.Arms.allCases
     @State private var cover: Cover?
     /// The photos are done and the turn is next, once the photos' page has gone.
     @State private var next: Cover?
@@ -72,7 +72,7 @@ struct BodyTurnTestView: View {
     private var about: some View {
         Card {
             Label("Does video read better than photos?", systemImage: "arrow.triangle.2.circlepath.camera").font(.headline)
-            Text("Each round is a normal photo check-in and then one slow turn in front of the phone. Do \(BodyTurnTest.roundsAdvised) rounds on one day, in the same clothes. Whichever varies less from round to round reads better.")
+            Text("Each round is a normal photo check-in and then two slow turns in front of the phone: one with your arms away from your sides, one with your hands behind your head. Do \(BodyTurnTest.roundsAdvised) rounds on one day, in the same clothes. Whichever varies less from round to round reads better.")
             Text("The photos count as ordinary check-ins. The videos have no sound and stay on this iPhone, out of your backups.")
         }
         .font(.callout)
@@ -81,14 +81,14 @@ struct BodyTurnTestView: View {
 
     private var start: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button { arms = .out; cover = .photos } label: { Label("Start a Round", systemImage: "camera.fill") }
+            Button { arms = BodyTurn.Arms.allCases; cover = .photos } label: { Label("Start a Round", systemImage: "camera.fill") }
                 .buttonStyle(PillButtonStyle(colour: PillButtonStyle.green))
             Menu {
-                Button("Arms away from your sides") { arms = .out; cover = .turn(nil) }
-                Button("Hands behind your head") { arms = .behindHead; cover = .turn(nil) }
+                Button("Arms away from your sides") { arms = [.out]; cover = .turn(nil) }
+                Button("Hands behind your head") { arms = [.behindHead]; cover = .turn(nil) }
             } label: { Label("Just Film a Turn", systemImage: "video").frame(maxWidth: .infinity) }
                 .buttonStyle(.bordered).controlSize(.large)
-            Text("Arms at your sides hide the chest for most of a turn. Two turns with your hands behind your head show it.")
+            Text("Stand far enough back to turn without your head leaving the picture, and stay on the same spot.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -96,15 +96,17 @@ struct BodyTurnTestView: View {
     private func results(_ t: BodyTurnTest) -> some View {
         Card {
             Text("Photos against video").font(.headline)
-            if let p = t.photoScatter, let v = t.videoScatter {
-                Text(String(format: "Typical scatter: photos ±%.1f cm, video ±%.1f cm", p, v)).font(.callout)
+            if let p = t.photoScatter, t.videoScatter != nil || t.handsUpScatter != nil {
+                Text("Typical scatter of chest, waist and hips").font(.callout)
+                Text(["Photos \(plusMinus(p))", t.videoScatter.map { "arms out \(plusMinus($0))" }, t.handsUpScatter.map { "hands up \(plusMinus($0))" }].compactMap { $0 }.joined(separator: ", "))
+                    .font(.callout.bold())
             } else {
                 Text("The scatter shows after three rounds on one day.").font(.callout).foregroundStyle(.secondary)
             }
             Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 8) {
                 GridRow {
                     Text("cm").gridColumnAlignment(.leading)
-                    Text("Photos"); Text("Video"); Text("Tape")
+                    Text("Photos"); Text("Arms out"); Text("Hands up"); Text("Tape")
                 }
                 .font(.caption).foregroundStyle(.secondary)
                 ForEach(t.rows) { r in
@@ -113,18 +115,17 @@ struct BodyTurnTestView: View {
                         Text(r.part.name).font(.subheadline)
                         figure(r.photos)
                         figure(r.video)
+                        figure(r.handsUp)
                         Text(r.tape.map { String(format: "%.1f", $0) } ?? "–").monospacedDigit()
                     }
                 }
-                if let c = t.chestBehindHead {
-                    Divider()
-                    GridRow { Text("Chest, hands behind head").font(.subheadline); Text("–"); figure(c); Text("") }
-                }
             }
-            Text("As measured, before the tape sets the level. Few rounds give only a rough idea of the scatter. The chest, arms and legs in the video use the photos' sums over many more moments; the waist and hips use every direction.")
+            Text("As measured, before the tape sets the level. Few rounds give only a rough idea of the scatter. With your arms out, the chest, arms and legs use the photos' sums over many more moments.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
+
+    private func plusMinus(_ v: Double) -> String { String(format: "±%.1f cm", v) }
 
     private func figure(_ f: BodyTurnTest.Figure?) -> some View {
         VStack(alignment: .trailing, spacing: 0) {

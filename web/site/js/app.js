@@ -1,9 +1,11 @@
 // The pages. Nothing here knows how measuring works (body.js) or how things are kept (store.js).
 import { measure, METHOD } from './body.js';
 import './body3d.js';
+import { canFilm, every, Film } from './film.js';
 import { askForMotion, Capture, load, Stopped, unload, Voice } from './capture.js';
 import { call, forget, photoKey, setSetting, setting, Store } from './store.js';
 import { PARTS, Trend } from './trend.js';
+import { measureTurn } from './turn.js';
 
 const app = document.getElementById('app');
 let store, profile, checkIns = [], trend = new Trend([]), note = '';
@@ -83,12 +85,20 @@ async function sync() {
     note = '';
     if (changed) await refresh();
     if (atHome && (changed || was)) home();
+    sendFilms();
   } catch (e) {
     if (e.status === 401) { await forgetSession(); signIn('Sign in again to carry on. What you saved on this phone is still here.'); return; }
     const n = await store.waiting();
     note = n ? `${e.message} ${n === 1 ? 'One thing is' : `${n} things are`} saved on this phone and will be sent later.` : e.status ? e.message : '';
     if (atHome && note) home();
   }
+}
+/// Films are big, so they go last, and home says how far it is.
+let filmsLeft = '';
+function sendFilms() {
+  const say = text => { filmsLeft = text; const p = document.getElementById('films'); if (p) p.textContent = text; };
+  store.sendFilms(n => say(n ? `Sending your videos: ${n === 1 ? 'one piece' : `${n} pieces`} to go. Keep this page open for it.` : ''))
+    .catch(() => say('Your videos are saved on this phone. They’ll be sent when you open this page again.'));
 }
 window.addEventListener('online', () => store && sync());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && store && atHome) sync(); });
@@ -101,9 +111,9 @@ function installCard() {
 }
 
 const consent = () => h('.card', {}, h('h2', {}, 'Who can see your photos'),
-  h('p', {}, 'Your photos and sizes are stored encrypted in the private cloud account of the person who sent you this link.'),
-  h('p', {}, 'They can open your photos, so that old ones can be measured again when the measuring gets better. Nobody else who uses this page can.'),
-  h('p.quiet', {}, 'You can delete a check-in, or everything, at any time. Deleted photos are gone for good within 30 days.'));
+  h('p', {}, 'Your photos, sizes and any videos are stored encrypted in the private cloud account of the person who sent you this link.'),
+  h('p', {}, 'They can open your photos and videos, so that old ones can be measured again when the measuring gets better. Nobody else who uses this page can.'),
+  h('p.quiet', {}, 'You can delete a check-in, or everything, at any time. Deleted photos and videos are gone for good within 30 days.'));
 
 function join(invite) {
   atHome = false;
@@ -145,7 +155,7 @@ function home() {
   const fat = trend.fat(), weight = trend.weight();
   page(
     h('.row', {}, h('h1', {}, 'Body Scan'), h('button.plain', { type: 'button', onclick: settings }, 'Settings')),
-    note && h('p', { role: 'status' }, note), installCard(),
+    note && h('p', { role: 'status' }, note), h('p.quiet', { id: 'films', role: 'status' }, filmsLeft), installCard(),
     first ? h('.card', {}, h('h2', {}, 'See where your body is changing'),
       h('p.quiet', {}, 'Take front and side photos every two to four weeks. Small changes get lost in the scatter between photos, and shape can’t tell muscle from fat. It isn’t medical advice.'),
       h('p.quiet', {}, 'Start with a tape measure and a set of photos on the same day or the day after. The tape sets the level, the photos show the change.'))
@@ -361,9 +371,106 @@ function review(who, result, photos, seen) {
     !Object.values(t.factors).some(f => f?.usable) && h('p.quiet', {}, 'These are typical for your outline. Add your tape figures within three days and they’ll be set to your own level.'),
     form('Save', async () => {
       await saveCheckIn(c, Object.fromEntries(['front', 'side'].flatMap(v => photos[v].map((b, i) => [photoKey(c.id, v, i), b]))));
-      home();
+      if (canFilm()) beforeTurns(c, true); else home();
     }),
     h('button', { type: 'button', onclick: before }, 'Take them again'), h('button.plain.danger', { type: 'button', onclick: home }, 'Throw away'));
+}
+
+// MARK: Turns on video
+
+/// Right after the photos, or later from the check-in. The photos are safe by now, whatever happens here.
+function beforeTurns(c, fresh) {
+  atHome = false;
+  let front = true;
+  const pick = ['Front', 'Back'].map((name, i) => h('button', { type: 'button', 'aria-pressed': String(!i), onclick: () => { front = !i; pick.forEach((b, j) => b.setAttribute('aria-pressed', String(i === j))); } }, name));
+  const tips = [
+    ['Same clothes, phone in the same place', 'Stand a little further back than for the photos, so there’s room to turn.'],
+    ['Turn slowly, on one spot', 'Once all the way round, in about thirty seconds. Small steps, without coming nearer.'],
+    ['Then once more, hands behind your head', 'Arms hide the chest and hips for much of a turn. The voice says when.'],
+  ];
+  load().catch(() => {});
+  page(!fresh && back(() => detail(c)), h('h1', {}, fresh ? 'Saved. Two slow turns as well?' : 'Two slow turns'),
+    h('p.quiet', {}, 'This is a test, to find out whether video reads better than photos. It takes about two minutes and changes nothing in your check-in.'),
+    h('.card', {}, h('ul.tips', {}, tips.map(([a, b]) => h('li', {}, h('strong', {}, a), h('span', {}, b))))),
+    h('.card', {}, h('h2', {}, 'The videos are kept'),
+      h('p.quiet', {}, 'Without sound, encrypted, in the same private cloud account as your photos. The person who sent you your link can open them, to measure them again. Deleting the check-in deletes them too, for good within 30 days.')),
+    h('div', { role: 'group', 'aria-label': 'Camera' }, h('.choice', {}, pick)),
+    h('button.main', { type: 'button', onclick: () => filmTurns(c, front, new Voice()) }, 'Film two turns'),
+    h('button.plain', { type: 'button', onclick: () => { unload(); home(); } }, 'Not now'));
+}
+
+async function filmTurns(c, front, voice) {
+  const video = h('video', { playsinline: true, muted: true, class: front ? 'mirror' : '' }), stage = h('.stage', {}, video);
+  const words = h('strong', { 'aria-live': 'polite' }, 'Getting ready'), dots = h('span');
+  const mute = h('button', { type: 'button', onclick: () => { voice.muted = !voice.muted; if (voice.muted) speechSynthesis?.cancel(); mute.textContent = voice.muted ? 'Voice on' : 'Voice off'; } }, 'Voice off');
+  const save = async turn => {
+    // The check-in as it is now: it may have changed since.
+    c = checkIns.find(x => x.id === c.id) ?? c;
+    c = { ...c, turns: [...(c.turns || []).filter(t => t.arms !== turn.arms), turn] };
+    await store.save(c);
+    await refresh();
+  };
+  const film = new Film({ video, voice, front, arms: ['out', 'up'], show: s => {
+    stage.className = `stage${s.good ? ' good' : ''}${s.filming ? ' filming' : ''}`;
+    words.textContent = s.message;
+    dots.replaceChildren(s.filming ? 'Filming ' : '', h('span.dots', { 'aria-label': `${s.quarters} of 4 quarters turned` }, '●'.repeat(s.quarters) + '○'.repeat(4 - s.quarters)));
+  }, kept: async ({ arms, blob, seconds }) => {
+    const pieces = await store.keepFilm(c.id, arms, blob, c.turns?.find(t => t.arms === arms)?.pieces);
+    await save({ arms, pieces, type: blob.type, seconds, date: Date.now() });
+  } });
+  const leave = () => { film.stop(); voice.close(); unload(); home(); sync(); }, hidden = () => { if (document.hidden) leave(); };
+  document.addEventListener('visibilitychange', hidden);
+  page(h('.buttons', {}, h('button', { type: 'button', onclick: leave }, 'Cancel'), mute), stage, h('.say', {}, words, dots));
+  document.body.className = 'shooting';
+  atHome = false;
+  let films;
+  try {
+    await load();
+    films = await film.run();
+    words.textContent = 'All done';
+    await voice.say('All done. You can come back to the phone.');
+  } catch (e) {
+    film.stop();
+    if (e instanceof Stopped) return;
+    page(back(home), h('h1', {}, 'No video this time'), h('p', {}, e.message), h('p', {}, 'Your photos and sizes are saved.'), h('button.main', { type: 'button', onclick: () => beforeTurns(c) }, 'Try again'));
+    return;
+    unload();
+    return;
+  } finally { document.removeEventListener('visibilitychange', hidden); voice.close(); }
+
+  // The films are safe. Measuring them is a bonus, and can be left.
+  sync();
+  let left = false;
+  const say = h('p', { role: 'status' }), title = films.length > 1 ? 'Both turns are saved' : 'One turn is saved';
+  page(h('h1', {}, title), say, h('button.main', { type: 'button', onclick: () => { left = true; unload(); home(); } }, 'Skip this'));
+  const lock = await navigator.wakeLock?.request('screen').catch(() => null);
+  for (const [i, f] of films.entries()) {
+    let r;
+    try {
+      const all = await every(f, part => { say.textContent = `Measuring them: ${Math.round((i + part) / films.length * 100)}%. This can take a few minutes. You can skip it: the videos are kept.`; return !left; });
+      if (left || !all) break;
+      r = { seen: all.length, ...measureTurn(all, f.arms, c.profile) };
+    } catch { r = { problem: 'It couldn’t be measured.' }; }
+    if (left) break;
+    const round = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 100) / 100]));
+    await save({ ...c.turns.find(t => t.arms === f.arms), ...r, sizes: round(r.sizes), asPhotos: round(r.asPhotos) });
+  }
+  lock?.release().catch(() => {});
+  if (left) return;
+  unload();
+  sync();
+  page(h('h1', {}, title), turnTable(c), h('button.main', { type: 'button', onclick: home }, 'Done'));
+}
+
+/// Photos beside the turns, both as measured: before the tape sets the level.
+function turnTable(c) {
+  const by = arms => c.turns?.find(t => t.arms === arms), cell = v => h('td', {}, v ? v.toFixed(1) : '–');
+  const rows = Object.entries(PARTS).filter(([p]) => c.turns?.some(t => t.sizes?.[p]));
+  return h('.card', {}, rows.length > 0 && h('table.turns', {}, h('tr', {}, ['cm', 'Photos', 'Arms out', 'Hands up'].map(t => h('th', { scope: 'col' }, t))),
+    rows.map(([p, v]) => h('tr', {}, h('th', { scope: 'row' }, v.name), cell(c.result?.sizes[p]?.cm), cell(by('out')?.sizes?.[p]), cell(p === 'chest' || p === 'waist' || p === 'hips' || p === 'highHips' ? by('up')?.sizes?.[p] : null)))),
+    c.turns?.filter(t => t.problem).map(t => h('p', {}, `${t.arms === 'out' ? 'Arms out' : 'Hands up'}: ${t.problem} The video is kept, so it can still be looked into.`)),
+    c.turns?.some(t => !t.problem && !t.sizes) && h('p', {}, 'Not everything was measured. The videos are kept.'),
+    h('small', {}, 'A test: video isn’t used in your sizes or trends yet. These are as measured, before the tape sets the level.'));
 }
 
 function sizeTable(t, c) {
@@ -386,13 +493,15 @@ function detail(c) {
   page(back(home), h('h1', {}, day(c.date)),
     c.profile.weightKg && table([['Weight', `${c.profile.weightKg.toFixed(1)} kg`]]),
     c.result && (c.result.method === METHOD ? sizeTable(trend, c) : h('p.quiet', {}, 'Measured an older way, so it isn’t compared.')),
+    c.turns && h('h2', {}, 'From the videos'), c.turns && turnTable(c),
     tape.length > 0 && h('h2', {}, 'By tape'), tape.length > 0 && table(tape),
     c.photos && h('button', { type: 'button', onclick: async e => {
       e.target.disabled = true;
       try { shown.replaceChildren(h('.pair', {}, await Promise.all(['front', 'side'].map(v => picture(c, v))))); e.target.remove(); } catch (x) { shown.replaceChildren(h('p.bad', {}, x.message)); e.target.disabled = false; }
     } }, 'Show photos'), shown,
+    c.photos && canFilm() && h('button', { type: 'button', onclick: () => beforeTurns(c) }, c.turns ? 'Film the turns again' : 'Film two turns'),
     h('button', { type: 'button', onclick: () => tapeForm(c) }, tape.length ? 'Change tape figures or weight' : 'Add tape figures or weight'),
-    h('button.plain.danger', { type: 'button', onclick: () => sure('Delete this check-in?', 'Its sizes and photos go from every phone now, and from the cloud for good within 30 days.', 'Delete', async () => { await store.remove(c); await refresh(); home(); sync(); }, () => detail(c)) }, 'Delete this check-in'));
+    h('button.plain.danger', { type: 'button', onclick: () => sure('Delete this check-in?', 'Its sizes, photos and videos go from every phone now, and from the cloud for good within 30 days.', 'Delete', async () => { await store.remove(c); await refresh(); home(); sync(); }, () => detail(c)) }, 'Delete this check-in'));
 }
 
 function sure(title, text, yes, act, no) {
@@ -465,7 +574,7 @@ async function settings() {
   page(back(home), h('h1', {}, 'Settings'), h('p.quiet', {}, `Signed in as ${name}.`),
     h('button', { type: 'button', onclick: () => about(settings) }, 'Height, sex and age'), consent(),
     h('button', { type: 'button', onclick: out }, 'Sign out'),
-    h('button.plain.danger', { type: 'button', onclick: () => sure('Delete everything?', 'Your account, every check-in and every photo go for good, at once. This can’t be undone.', 'Delete everything', async () => {
+    h('button.plain.danger', { type: 'button', onclick: () => sure('Delete everything?', 'Your account, every check-in, photo and video go for good, at once. This can’t be undone.', 'Delete everything', async () => {
       await call('DELETE', 'account', { token: store.account.token });
       await forget();
       store = null; checkIns = []; profile = null; note = '';

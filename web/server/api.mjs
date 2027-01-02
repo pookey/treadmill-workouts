@@ -4,12 +4,14 @@ import { promisify } from 'node:util';
 
 const DAY = 86400, SESSION = 180 * DAY, TRIES = 10, TRIES_FOR = 15 * 60, BIGGEST = 4_000_000, MOST = 20000;
 const NAME = /^[a-z0-9][a-z0-9._-]{1,39}$/;
-/// A check-in, or one of its photos.
-const KEY = /^(c_[0-9a-f-]{36}|p_[0-9a-f-]{36}_(front|side)[0-9])$/;
+/// A check-in, one of its photos, or a piece of one of its films: those are too big to come in one go.
+const KEY = /^(c_[0-9a-f-]{36}|p_[0-9a-f-]{36}_(front|side)[0-9]|v_[0-9a-f-]{36}_(out|up)[0-9]{2})$/;
 
 const hash = s => createHash('sha256').update(s).digest('base64url');
 const stretch = (password, salt) => promisify(scrypt)(password.normalize('NFC'), Buffer.from(salt, 'base64url'), 32, { N: 2 ** 16, r: 8, p: 1, maxmem: 2 ** 27 }).then(b => b.toString('base64url'));
 const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
+/// Starts like an MP4 or a WebM. Only a film's first piece shows it.
+const film = b => b?.length > 12 && (b.toString('latin1', 4, 8) === 'ftyp' || b.readUInt32BE(0) === 0x1a45dfa3);
 const json = b => { try { return typeof JSON.parse(b.toString()) === 'object'; } catch { return false; } };
 class Refused extends Error { constructor(status, text) { super(text); this.status = status; } }
 const need = (ok, status, text) => { if (!ok) throw new Refused(status, text); };
@@ -90,7 +92,8 @@ export function api({ db, files, now = () => Math.floor(Date.now() / 1000) }) {
     async 'PUT items'({ headers, key, bytes }) {
       const user = await who(headers);
       text(key, KEY);
-      need(key[0] === 'c' ? json(bytes) : bytes?.[0] === 0xff && bytes[1] === 0xd8, 415, 'Not a check-in or a photo.');
+      const right = { c: () => json(bytes), p: () => bytes?.[0] === 0xff && bytes[1] === 0xd8, v: () => !key.endsWith('00') || film(bytes) };
+      need(right[key[0]](), 415, 'Not a check-in, a photo or a film.');
       need(bytes?.length > 0 && bytes.length <= BIGGEST, 413, 'Too big.');
       need((await files.list(`${user.uid}/`)).length < MOST, 507, 'Full.');
       return { tag: await files.put(`${user.uid}/${key}`, bytes) };
