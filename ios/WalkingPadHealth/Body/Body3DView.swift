@@ -7,13 +7,15 @@ import WebKit
 struct Body3DPage: View {
     let scene: Body3DScene
     @State private var failure: String?
+    @State private var drawn = false
 
     var body: some View {
         Group {
             if let failure {
                 ContentUnavailableView("No 3D View", systemImage: "cube.transparent", description: Text(failure))
             } else {
-                Body3DWeb(scene: scene, failure: $failure).ignoresSafeArea(edges: .bottom)
+                Body3DWeb(scene: scene, failure: $failure, drawn: $drawn).ignoresSafeArea(edges: .bottom)
+                    .overlay { if !drawn { ProgressView("Drawing…") } }
             }
         }
         .navigationTitle(scene.single ? "Your Body in 3D" : "3D Comparison")
@@ -65,6 +67,7 @@ struct Body3DScene: Encodable, Equatable {
 private struct Body3DWeb: UIViewRepresentable {
     let scene: Body3DScene
     @Binding var failure: String?
+    @Binding var drawn: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -113,13 +116,15 @@ private struct Body3DWeb: UIViewRepresentable {
                 do {
                     let json = String(decoding: try JSONEncoder().encode(parent.scene), as: UTF8.self)
                     _ = try await web.callAsyncJavaScript("panel.show(JSON.parse(json)); return true;", arguments: ["json": json], contentWorld: .page)
-                } catch { parent.failure = "The 3D view couldn't be drawn. The sizes are in the comparison." }
+                    parent.drawn = true
+                } catch { parent.failure = "The 3D view couldn't be drawn. The sizes are on the page before." }
             }
         }
 
         func webViewWebContentProcessDidTerminate(_ web: WKWebView) {
             crashes += 1
-            if crashes < 3 { load(web) } else { parent.failure = "The 3D view keeps stopping. The sizes are in the comparison." }
+            parent.drawn = false
+            if crashes < 3 { load(web) } else { parent.failure = "The 3D view keeps stopping. The sizes are on the page before." }
         }
     }
 }
