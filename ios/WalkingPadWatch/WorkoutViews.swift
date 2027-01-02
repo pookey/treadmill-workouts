@@ -113,7 +113,7 @@ struct PadWorkoutView: View {
         switch status.workout.free {
         case let .seconds(s)?: formatDuration(Double(s) - status.clock)
         case .some: formatDuration(status.clock)
-        case nil: formatDuration(step.map { Double($0.duration) - located.into } ?? 0)
+        case nil: formatDuration(status.stepLeft)
         }
     }
 
@@ -133,6 +133,7 @@ struct PadWorkoutView: View {
         case nil: break
         }
         guard let step else { return ("Finished", .green) }
+        if let g = status.goalNow { return status.waitingForZone ? ("Outside zone \(g.zone)", .secondary) : ("Left in zone \(g.zone)", zoneColour) }
         let name = step.label.isEmpty ? status.workout.zoneName(at: status.clock, kmh: target) : step.label
         return ("\(located.index + 1)/\(steps.count) \(name)", zoneColour)
     }
@@ -215,7 +216,11 @@ struct PadWorkoutView: View {
                     } else {
                         Text("Last step").foregroundStyle(.primary)
                     }
-                    Text("\(formatDuration(status.clock)) of \(formatDuration(Double(status.workout.duration)))").monospacedDigit()
+                    if let g = status.zoneGoal {
+                        Text("\(formatDuration(g.inZone)) of \(formatDuration(Double(g.seconds))) in zone \(g.zone)").monospacedDigit()
+                    } else {
+                        Text("\(formatDuration(status.clock)) of \(formatDuration(Double(status.workout.duration)))").monospacedDigit()
+                    }
                 }
                 Text("Running on \(status.device)")
             }

@@ -198,4 +198,24 @@ final class HeartRateControlTests: XCTestCase {
         for s in 600..<1200 { c.update(t: Double(s), hr: min(134, 112 + (s - 600) / 20)) }
         XCTAssertEqual(c.speed, 9, "you sped up and are in the zone, so it stays")
     }
+
+    /// With the matcher, a slow heart gets its 25 minutes in zone 2 well before the limit ends the step.
+    func testMatcherReachesATimeInZoneGoal() {
+        var goal = ZoneGoal(zone: 2, low: 125, high: 139, step: 0, plannedSeconds: 1500)
+        XCTAssertEqual(goal.maxSeconds, 2400)
+        let cfg = easy()
+        var c = HeartRateControl(config: cfg, startKmh: HeartRateControl.matchingStart(cfg, hr: 90))
+        var fast = 90.0, slow = 0.0, s = 0
+        while goal.left > 0, s < 3000 {
+            s += 1
+            fast += (28 + 11 * c.speed - fast) / 50
+            slow += (17 - slow) / 500
+            let hr = Int((fast + slow + 1.5 * sin(Double(s) / 7)).rounded())
+            c.update(t: Double(s), hr: hr)
+            goal.advance(1, into: Double(s), hr: hr)
+        }
+        XCTAssertEqual(goal.inZone, 1500, accuracy: 1)
+        XCTAssertGreaterThan(s, 1500 + 60)
+        XCTAssertLessThan(s, 2100)
+    }
 }

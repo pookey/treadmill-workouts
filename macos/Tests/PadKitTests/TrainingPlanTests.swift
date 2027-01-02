@@ -194,4 +194,44 @@ final class TrainingPlanTests: XCTestCase {
         }
         XCTAssertNil(p.matcher(for: p.sessions[1], zones: [], maxHR: nil), "no zones to go by")
     }
+
+    func testZoneGoalIsOnlyForZone2SessionsAndOffAtFirst() throws {
+        var p = try plan(weeks: 6, perWeek: 4)
+        let zones = FitnessTest.heartRateZones(maxHR: 180, restingHR: nil)
+        XCTAssertFalse(TrainingPlan.Kind.allCases.contains(where: p.usesZoneGoal))
+        for s in p.sessions {
+            let g = p.zoneGoal(for: s, zones: zones)
+            XCTAssertEqual(g != nil, [.easy, .long].contains(s.kind), s.id)
+            guard let g else { continue }
+            XCTAssertEqual(g.low, zones[1].low)
+            XCTAssertEqual(g.plannedSeconds, s.workout.steps[g.step].duration)
+            XCTAssertEqual(g.seconds % 300, 0)
+            XCTAssertLessThanOrEqual(abs(g.seconds - g.plannedSeconds), 150, s.id)
+        }
+        p.setZoneGoal(.easy, true)
+        p.setZoneGoal(.threshold, true)  // doesn't suit one
+        let back = try TrainingPlan.decoder.decode(TrainingPlan.self, from: TrainingPlan.encoder.encode(p))
+        XCTAssertEqual(TrainingPlan.Kind.allCases.filter(back.usesZoneGoal), [.easy])
+        p.setZoneGoal(.easy, false)
+        XCTAssertNil(p.zoneGoals)
+    }
+
+    func testZoneGoalReachedIsDone() throws {
+        var p = try plan()
+        let s = try XCTUnwrap(p.sessions.first { $0.kind == .easy })
+        // 10 minutes in zone asked for and had: shorter than planned, but what you set out to do.
+        var h = session(s.workout.name, seconds: 900, end: start)
+        var g = ZoneGoal(zone: 2, low: 110, high: 130, step: 1, plannedSeconds: 1500, seconds: 600)
+        for i in 1...300 { g.advance(1, into: Double(i), hr: 120) }
+        h.zoneGoal = g
+        p.record(h)
+        XCTAssertEqual(p.completion(s.id)?.outcome, .partial)
+        for i in 301...600 { g.advance(1, into: Double(i), hr: 120) }
+        h.zoneGoal = g
+        h.activeSeconds += 1
+        let sent = try HealthSession.decoder.decode(HealthSession.self, from: HealthSession.encoder.encode(h))
+        p.record(sent)
+        XCTAssertEqual(p.completion(s.id)?.outcome, .done)
+        XCTAssertEqual(p.completion(s.id)?.zoneSeconds, 600)
+    }
 }

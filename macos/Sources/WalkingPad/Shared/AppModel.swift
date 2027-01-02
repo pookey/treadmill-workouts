@@ -363,6 +363,8 @@ final class AppModel: ObservableObject {
         if let p = plan, let s = p.session(named: w.name), let zones = hrZones {
             r.zoneMatcher = p.matcher(for: s, zones: zones, maxHR: maxHR)
             r.setZoneMatching(p.usesZoneMatcher(s.kind))
+            r.zoneGoalOption = p.zoneGoal(for: s, zones: zones)
+            r.setZoneGoal(p.usesZoneGoal(s.kind))
         }
         runner = r
     }
@@ -790,6 +792,13 @@ final class AppModel: ObservableObject {
     func setPlanMatcher(_ k: TrainingPlan.Kind, _ on: Bool) {
         guard var p = plan else { return }
         p.setZoneMatcher(k, on)
+        savePlan(p)
+    }
+
+    /// Whether this type of session starts as time in zone.
+    func setPlanZoneGoal(_ k: TrainingPlan.Kind, _ on: Bool) {
+        guard var p = plan else { return }
+        p.setZoneGoal(k, on)
         savePlan(p)
     }
 

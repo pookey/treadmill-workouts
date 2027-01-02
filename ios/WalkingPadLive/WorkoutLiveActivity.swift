@@ -193,7 +193,7 @@ private struct StepClock: View {
     var body: some View {
         if s.running, let since = s.since {
             Text(since, style: .timer)  // a free walk counts up
-        } else if s.running, s.stepRemaining > 0 {
+        } else if s.running, s.held != true, s.stepRemaining > 0 {
             Text(timerInterval: s.stepEnds.addingTimeInterval(-s.stepRemaining)...s.stepEnds, countsDown: true)
         } else {
             Text(clock(s.stepRemaining))
@@ -207,7 +207,7 @@ private struct WorkoutClock: View {
     var body: some View {
         if s.since != nil {
             Text(String(format: "%.2f km", Double(s.distanceM) / 1000))
-        } else if s.running, s.workoutRemaining > 0 {
+        } else if s.running, s.held != true, s.workoutRemaining > 0 {
             HStack(spacing: 2) {
                 Text(timerInterval: s.workoutEnds.addingTimeInterval(-s.workoutRemaining)...s.workoutEnds, countsDown: true)
                 Text("left")

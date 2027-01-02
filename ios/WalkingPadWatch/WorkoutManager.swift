@@ -391,7 +391,7 @@ final class WorkoutManager: NSObject, ObservableObject {
                 if session != nil { endLocal() } else { macSessionID = nil; workoutName = nil }  // we never joined it
             case let .status(st):
                 if let prev = status, prev.sessionID == st.sessionID, st.state == "running" {
-                    var cues = CuePlanner.cues(for: st.workout, from: prev.clock, to: st.clock)
+                    var cues = CuePlanner.cues(from: prev, to: st)
                     if let h = st.paceHint, h != prev.paceHint, h != .onPace { cues.append(.nudge(h)) }
                     // About once a second, so within a second or so of the iPhone's beeps.
                     WristTaps.play(cues)
