@@ -124,6 +124,18 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
     right(f, v, want, 172, what);
     assert.ok(worst(v, plain) < 18, `${what}: ${worst(v, plain)} cm off`);
   }
+  // A tape round the very top of the leg isn't the middle of the thigh. The figure goes only part of the way there, and no other size suffers.
+  const thigh = by => ({ ...want, thighRight: 59 * by, thighLeft: 57 * by });
+  for (const looks of [[look], []]) {
+    const f = fit(looks, [thigh(1.35)]), v = f.shape(thigh(1.35), 172), { thighRight, thighLeft, ...rest } = want, drawn = f.size(v, 'thighRight', 172);
+    right(f, v, rest, 172, 'thigh taped too high');
+    assert.ok(drawn > 59 && drawn < 59 * 1.27, `drawn as ${drawn}`);
+    // One that's only on the big side is believed.
+    right(fit(looks, [thigh(1.08)]), fit(looks, [thigh(1.08)]).shape(thigh(1.08), 172), thigh(1.08), 172, 'big thighs');
+  }
+  // Feet near the camera look bigger and lower: that's not another body.
+  const near = g => g.map(([x, y]) => [y < 0.08 ? x * 1.05 : x, ((y < 0.08 ? 0.08 - (0.08 - y) * 1.05 : y) + 0.004) / 1.004]);
+  assert.ok(worst(fit([{ front: r.front.map(near), side: r.side.map(near) }]).shape(want, 172), body) < 1.5);
   // One bad check-in of three has little say.
   assert.ok(worst(fit([look, look, bad['twice as wide']]).shape(want, 172), body) < 1);
   const { before, after } = believable([{ key: 'waist', before: 90, after: 88, needed: 3.8 }, { key: 'hips', before: 105, after: 100, needed: 2.9 }]);

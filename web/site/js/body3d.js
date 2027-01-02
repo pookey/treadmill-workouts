@@ -183,7 +183,10 @@ function together(reads) {
   return r.length ? Object.fromEntries(Object.keys(r[0]).map(k => [k, Array.isArray(r[0][k]) ? r[0][k].map((_, i) => usual(r.map(x => x[k][i]))) : usual(r.map(x => x[k]))])) : null;
 }
 
-const NAMES = Object.keys(PLACES);
+const NAMES = Object.keys(PLACES), spot = k => k.replace(/Right|Left/, '');
+/// How far a size can be from what everything else says before it's doubted, and how much further the figure still goes.
+/// Chests, arms and calves differ most between people who are otherwise alike, and without outlines there's less to go by.
+const far = (k, seen) => (!seen || /chest|arm|calf/i.test(k) ? 0.18 : 0.12), MORE = 0.04;
 const LIMBS = [['r', 'shoulder', 'elbow', 'hand'], ['l', 'shoulder', 'elbow', 'hand'], ['r', 'upper-leg', 'knee', 'ankle'], ['l', 'upper-leg', 'knee', 'ankle']];
 
 const MESHES = new WeakMap();
@@ -379,17 +382,17 @@ class Figure {
     const n = this.ways.many;
     // How much everything that can be read changes with each way. The same for everyone, so it's worked out once.
     const mine = this.reads ??= this.#simple(), each = this.changes ??= Array.from({ length: n }, (_, w) => { const r = this.#mixed(Array.from({ length: n }, (_, i) => +(i === w))).#simple(); return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((x, i) => x - mine[k][i])])); });
-    let much = Array(n).fill(0), f = this;
+    let much = Array(n).fill(0), f = this, likely = null;
     for (let round = 0; round < 2; round++) {
       const now = f.#simple(), look = front && readFront(f.#rows(0));
       // The last unknown: clothes make an outline bigger all over.
       const a = Array.from({ length: n + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => (i === j ? (i < n ? 1 : 625) : 0))), b = [...much.map(v => -v), 0];
+      const A0 = a.map(r => [...r]), B0 = [...b];
       const add = (off, off1, usual, clothes = 0) => {  // off: how far off, in the same unit as `usual`, how far off is normal
         if (!Number.isFinite(off)) return;
         const w = 1 / (usual * usual * (1 + (off / usual / 2.5) ** 2)), j = [...each.map(off1), clothes];  // what's far off counts less: it's probably wrong
         for (let i = 0; i <= n; i++) { b[i] += w * j[i] * off; for (let k = 0; k <= n; k++) a[i][k] += w * j[i] * j[k]; }
       };
-      NAMES.forEach((k, i) => { if (known[k]) add(known[k] / heightCm - now.size[i], e => e.size[i], 0.015 * now.size[i]); });
       if (side) STEPS.forEach((y, i) => { if ((y > 0.19 && y < 0.41) || (y > 0.56 && y < 0.86)) add(side.ahead[i] - side.back[i] - now.depth[i], e => e.depth[i], y < 0.63 ? 0.02 : 0.012, now.depth[i]); });
       if (front) {
         STEPS.forEach((y, i) => add(front.width[i] - look.width[i], e => e.width[i], 0.012, now.width[i]));
@@ -397,11 +400,53 @@ class Figure {
         add(front.crotch - look.crotch, e => e.high[0], Math.hypot(0.012, 0.025 / Math.sqrt(photos)));
         add(front.shoulders - look.shoulders, e => e.high[1], 0.01);
       }
+      // Sizes last: each is first compared with what all but that one say (left and right together, as they're taped the same way).
+      const size = (k, i, cm) => add(cm / heightCm - now.size[i], e => e.size[i], 0.015 * now.size[i]);
+      const A = a.map(r => [...r]), B = [...b], sure = new Set(NAMES.filter(k => known[k]).map(spot));
+      const back = (A, B) => A.forEach((r, i) => { a[i] = [...r]; b[i] = B[i]; });
+      // What the other sizes say `one` is, together with what's in A and B, and how far off it is (1: as far as is believed).
+      const said = (one, A, B) => {
+        back(A, B);
+        NAMES.forEach((k, i) => { if (known[k] && sure.has(spot(k)) && spot(k) !== one) size(k, i, known[k]); });
+        const by = solved(a, b), is = {};
+        NAMES.forEach((k, i) => { if (known[k] && spot(k) === one) is[k] = [(now.size[i] + each.reduce((t, e, w) => t + e.size[i] * by[w], 0)) * heightCm, far(k, front)]; });
+        return { one, is, off: Math.max(...Object.entries(is).map(([k, [cm, far]]) => Math.abs(known[k] / cm - 1) / far)) };
+      };
+      likely = {};
+      // The worst first, and then the others without it: one wrong size mustn't throw doubt on the right ones. Either the outlines and the
+      // other sizes, or the other sizes alone, are enough to believe a size: a bad outline mustn't throw doubt on it either. Without
+      // outlines only limbs are doubted, as nothing else tells how big a stomach is.
+      while (sure.size > 3) {
+        let worst = { off: 1 };
+        for (const one of sure) {
+          if (!front && PLACES[one]) continue;
+          let s = said(one, A, B);
+          if (front && s.off > worst.off) { const alone = said(one, A0, B0); if (alone.off < s.off) s = alone; }
+          if (s.off > worst.off) worst = s;
+        }
+        if (!worst.one) break;
+        Object.assign(likely, worst.is);
+        sure.delete(worst.one);
+      }
+      back(A, B);
+      const drawn = f.#drawn(known, heightCm, likely);
+      NAMES.forEach((k, i) => { if (known[k]) size(k, i, drawn[k]); });
       const by = solved(a, b);
       much = much.map((v, i) => limit(v + by[i], 3.2));
       f = this.#mixed(much);
     }
+    f.likely = likely;
     return f;
+  }
+
+  /// The sizes to draw. One that's far from what the outlines and all the other sizes say was most likely taped somewhere else, such as
+  /// at the very top of the leg: the figure goes on towards it ever more slowly, and never further than MORE beyond what's doubted.
+  #drawn(sizes, heightCm, likely = this.likely) {
+    if (!likely) return sizes;
+    return Object.fromEntries(Object.entries(sizes).map(([k, cm]) => {
+      const [usual, far] = likely[k] ?? [cm, 1], off = cm / usual - 1, over = Math.abs(off) - far;
+      return [k, over > 0 ? usual * (1 + Math.sign(off) * (far + MORE * over / (over + MORE))) : cm];
+    }));
   }
 
   /// What's quick to measure on the figure itself, without the arms.
@@ -562,7 +607,7 @@ class Figure {
 
   /// How much wider each place has to be for these sizes.
   #scales(known, heightCm, close = 0.0005) {
-    const sizes = filled(known), scale = { ...(this.start || Object.fromEntries(NAMES.map(k => [k, 1]))) };
+    const sizes = this.#drawn(filled(known), heightCm), scale = { ...(this.start || Object.fromEntries(NAMES.map(k => [k, 1]))) };
     const { some } = this.cuts ??= this.#edges(0.04), v = new Float32Array(this.count * 3);
     // Parts next to each other share a little, so it takes a few rounds, with only the points round the cuts.
     for (let n = 0; n < 7; n++) {
@@ -581,13 +626,14 @@ class Figure {
 
   #build(out, s, heightCm, some = null) {
     // From one place to the next, without steps. Above the chest it goes back to the figure's own.
-    const torso = flowing([[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.6], [0.87, 1]]);
+    const torso = flowing([[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.6], [0.87, 1]]), shoulder = 1 + (s.chest - 1) * 0.6;
     // A limb is mostly muscle and fat in its thick parts, and bone at the joints: those change less.
-    const part = (up, low, top = up) => flowing([[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.3], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.3]], 2);
-    const limbs = [part(s.upperArmRight, s.forearmRight), part(s.upperArmLeft, s.forearmLeft), part(s.thighRight, s.calfRight, s.hips), part(s.thighLeft, s.calfLeft, s.hips)];
+    // The top goes along with the trunk, so that one that grew next to one that shrank has no edge between them.
+    const part = (up, low, top) => flowing([[0, top], [0.43, up], [0.57, up], [1, 1 + (up + low - 2) * 0.3], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.3]], 2);
+    const limbs = [part(s.upperArmRight, s.forearmRight, shoulder), part(s.upperArmLeft, s.forearmLeft, shoulder), part(s.thighRight, s.calfRight, s.hips), part(s.thighLeft, s.calfLeft, s.hips)];
     // Hands and feet are a little bigger on a bigger body, all over.
     const ends = [s.forearmRight, s.forearmLeft, s.calfRight, s.calfLeft].map(k => (k - 1) * 0.15);
-    const { arm, hip } = this.carry || this.#carried(s), ankle = this.bones[2][2][1], top = this.bones[2][0][1];
+    const own = this.#carried(s), { arm, hip } = this.carry || own, armTop = own.arm - arm, hipTop = own.hip - hip, ankle = this.bones[2][2][1], top = this.bones[2][0][1];
     const { base, weights: W, fields } = this, along = this.#alongs, n = some ? some.length : this.count, mid = fields && this.#middle;
     for (let c = 0; c < n; c++) {
       const i = some ? some[c] : c, a = i * 4, x = base[i * 3], y = base[i * 3 + 1], z = base[i * 3 + 2];
@@ -599,7 +645,9 @@ class Figure {
         const k = w * (limbs[l](t) - 1), u = Math.min(Math.max((t - 1.9) / 0.25, 0), 1), end = u * u * (3 - 2 * u), e = this.bones[l][2], g = end * w * ends[l], r = (1 - end) * k;
         // From the wrist or ankle on, evenly round that joint, with the soles on the floor.
         X += r * (x - m[a + 1]) + g * (x - e[0]); Y += r * (y - m[a + 2]) + (l < 2 ? g * (y - e[1]) : 0); Z += r * (z - m[a + 3]) + g * (z - e[2]);
-        if (l < 2) { arms += w; X += side * w * arm; } else X += side * w * (hip * Math.min(Math.max((y - ankle) / (top - ankle), 0), 1) + (fields ? fields.apart(y) : 0));
+        // What one of two bodies has more or less of that fades out along the limb.
+        const f = t < 0.5 ? (1 - t * 2) * (1 - t * 2) * (1 + 4 * t) : 0;
+        if (l < 2) { arms += w; X += side * w * (arm + f * armTop); } else X += side * w * (f * hipTop + hip * Math.min(Math.max((y - ankle) / (top - ankle), 0), 1) + (fields ? fields.apart(y) : 0));
       }
       if (rest < 0) rest = 0;
       const k = rest * (torso(y) - 1);
