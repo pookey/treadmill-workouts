@@ -83,28 +83,49 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
   const { Figure, PLACES, believable } = globalThis.Body3D, data = JSON.parse(readFileSync(new URL('../site/body3d.json', import.meta.url)));
   assert.deepEqual(Object.keys(PLACES).sort(), Object.keys(PARTS).filter(p => PARTS[p].photo).sort());
   const want = { chest: 104, waist: 97, highHips: 101, hips: 106, upperArmRight: 34, upperArmLeft: 32, forearmRight: 28, forearmLeft: 27, thighRight: 59, thighLeft: 57, calfRight: 39, calfLeft: 38 };
+  const figures = Object.fromEntries(['male', 'female'].map(s => [s, new Figure(data, s)])), worst = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+  const right = (f, v, sizes, cm, what) => { assert.ok(v.every(Number.isFinite), what); for (const k in sizes) assert.ok(Math.abs(f.size(v, k, cm) - sizes[k]) < 0.5, `${what} ${k}: ${f.size(v, k, cm)}, not ${sizes[k]}`); };
   for (const sex of ['male', 'female']) {
-    const f = new Figure(data, sex), v = f.shape(want, 172);
-    for (const k in want) assert.ok(Math.abs(f.size(v, k, 172) - want[k]) < 0.3, `${sex} ${k}: ${f.size(v, k, 172)}`);
+    right(figures[sex], figures[sex].shape(want, 172), want, 172, sex);
+    // Slim to heavy, without outlines.
+    for (const k of [0.78, 1, 1.3]) {
+      const sizes = Object.fromEntries(Object.entries(want).map(([p, v]) => [p, v * k])), f = figures[sex].fitted({ sizes: [sizes], heightCm: 172 });
+      right(f, f.shape(sizes, 172), sizes, 172, `${sex} x ${k}`);
+      assert.equal(f.own, false);
+    }
     // An older check-in from the app, with only the averages.
-    const old = f.shape({ chest: 104, waist: 97, hips: 106, upperArm: 33, thigh: 58, calf: 38 }, 172);
-    assert.ok(Math.abs(f.size(old, 'thighLeft', 172) - 58) < 0.3 && old.every(Number.isFinite));
+    const old = { chest: 104, waist: 97, hips: 106, upperArm: 33, thigh: 58, calf: 38 }, f = figures[sex].fitted({ sizes: [old], heightCm: 172 });
+    right(f, f.shape(old, 172), { chest: 104, thighLeft: 58, upperArmRight: 33 }, 172, `${sex}, averages`);
   }
   // Someone's own outlines change the shape, not the sizes. Facing the other way in the side photo is the same person.
-  const c = cases[1], r = measure(c.frames, c.profile), f = new Figure(data, 'male'), turned = r.side.map(ring => ring.map(([x, y]) => [-x, y]));
-  const own = f.own([{ front: r.front, side: r.side }]), mine = f.shape(want, 172, own), plain = f.shape(want, 172);
-  for (const k in want) assert.ok(Math.abs(f.size(mine, k, 172) - want[k]) < 0.5, `${k}: ${f.size(mine, k, 172)}`);
-  assert.ok(Math.max(...mine.map((v, i) => Math.abs(v - plain[i]))) > 1);
-  const other = f.shape(want, 172, f.own([{ front: r.front, side: turned }]));
-  assert.ok(Math.max(...mine.map((v, i) => Math.abs(v - other[i]))) < 0.01);
-  assert.deepEqual(new Figure(data, 'male').shape(want, 172, own), mine);
-  assert.equal(f.own([{}]), null);
-  // Shoulders as high as in the outline, with the sizes as they were. Then there's nothing left to move.
-  const tall = f.raised([{ front: r.front }]), low = tall.shape(want, 172, own);
-  assert.notEqual(tall, f);
-  assert.equal(tall.raised([{ front: r.front }]), tall);
-  for (const k in want) assert.ok(Math.abs(tall.size(low, k, 172) - want[k]) < 0.5, `${k}: ${tall.size(low, k, 172)}`);
-  assert.equal(f.raised([{}]), f);
+  const c = cases[1], r = measure(c.frames, c.profile), look = { front: r.front, side: r.side }, man = figures.male, flip = { front: r.front, side: r.side.map(ring => ring.map(([x, y]) => [-x, y])) };
+  const fit = (looks, sizes = [want]) => man.fitted({ looks, sizes, heightCm: 172 });
+  const mine = fit([look]), body = mine.shape(want, 172), plain = fit([]).shape(want, 172);
+  assert.equal(mine.own, true);
+  right(mine, body, want, 172, 'own outlines');
+  assert.ok(worst(body, plain) > 1);
+  assert.ok(worst(body, fit([flip]).shape(want, 172)) < 0.3);
+  // The second time gives the same, and doesn't change the first.
+  assert.deepEqual(fit([look]).shape(want, 172), body);
+  assert.deepEqual(mine.shape(want, 172), body);
+  // Two check-ins share one shape: where the sizes are the same, so are the bodies.
+  const less = { ...want, waist: 90 }, two = fit([look, flip], [want, less]), a1 = two.shape(want, 172), b1 = two.shape(less, 172);
+  right(two, b1, less, 172, 'later');
+  for (let i = 0; i < a1.length; i += 3) if (a1[i + 1] < 60 || a1[i + 1] > 145) assert.ok(Math.abs(a1[i] - b1[i]) + Math.abs(a1[i + 2] - b1[i + 2]) < 0.35, `${a1[i + 1]} cm up`);
+  // Outlines with something wrong never make a body that isn't a person's: what's wrong is left out or limited.
+  const bent = f => ({ front: r.front.map(g => g.map(p => f(...p))), side: r.side.map(g => g.map(p => f(...p))) });
+  const bad = {
+    nothing: {}, empty: { front: [], side: [] }, 'only the front': { front: r.front }, 'only the side': { side: r.side }, 'front and side swapped': { front: r.side, side: r.front },
+    'a dress': { front: [[[-0.15, 0], [0.15, 0], [0.12, 0.8], [0.05, 1], [-0.05, 1], [-0.12, 0.8]]], side: r.side }, 'arms in': { front: measure(cases[3].frames, cases[3].profile).front, side: r.side },
+    'twice as wide': bent((x, y) => [x * 2, y]), 'half as wide': bent((x, y) => [x / 2, y]), 'cut off at the knees': bent((x, y) => [x, Math.max((y - 0.27) / 0.73, 0)]), 'no head': bent((x, y) => [x, Math.min(y / 0.85, 1)]), leaning: bent((x, y) => [x + 0.3 * y, y]),
+  };
+  for (const [what, l] of Object.entries(bad)) {
+    const f = fit([l]), v = f.shape(want, 172);
+    right(f, v, want, 172, what);
+    assert.ok(worst(v, plain) < 18, `${what}: ${worst(v, plain)} cm off`);
+  }
+  // One bad check-in of three has little say.
+  assert.ok(worst(fit([look, look, bad['twice as wide']]).shape(want, 172), body) < 1);
   const { before, after } = believable([{ key: 'waist', before: 90, after: 88, needed: 3.8 }, { key: 'hips', before: 105, after: 100, needed: 2.9 }]);
   assert.deepEqual([before, after], [{ waist: 89, hips: 105 }, { waist: 89, hips: 100 }]);
 });

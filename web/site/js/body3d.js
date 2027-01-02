@@ -28,6 +28,15 @@ function between(stops, v) {
   }
   return stops[stops.length - 1][1];
 }
+/// The same without levelling off at each stop: that would show as rings round a body that's much bigger than the figure.
+function flowing(stops, v) {
+  const n = stops.length - 1, rise = i => (stops[i + 1][1] - stops[i][1]) / (stops[i + 1][0] - stops[i][0]);
+  if (v <= stops[0][0]) return stops[0][1];
+  if (v >= stops[n][0]) return stops[n][1];
+  const i = stops.findIndex(s => v <= s[0]) - 1, way = k => { if (!k || k === n) return 0; const a = rise(k - 1), b = rise(k); return a * b > 0 ? 2 * a * b / (a + b) : 0; };
+  const [a, x] = stops[i], [b, y] = stops[i + 1], h = b - a, t = (v - a) / h, u = 1 - t;
+  return u * u * ((1 + 2 * t) * x + t * h * way(i)) + t * t * ((3 - 2 * t) * y - u * h * way(i + 1));
+}
 /// The same as a table, for using at every point of the figure: goes from 0 to `end`.
 function table(f, end = 1) {
   const n = 256, t = Float32Array.from({ length: n + 2 }, (_, i) => f(i / n * end));
@@ -312,7 +321,7 @@ class Figure {
     // How much everything that can be read changes with each way. The same for everyone, so it's worked out once.
     const mine = this.reads ??= this.#simple(), each = this.changes ??= this.ways.map((_, w) => { const r = this.#mixed(this.ways.map((_, i) => +(i === w))).#simple(); return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((x, i) => x - mine[k][i])])); });
     let much = Array(n).fill(0), f = this;
-    for (let round = 0; round < 3; round++) {
+    for (let round = 0; round < 2; round++) {
       const now = f.#simple(), look = front || side ? f.#looks() : null;
       // The last unknown: clothes make an outline bigger all over.
       const a = Array.from({ length: n + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => (i === j ? (i < n ? 1 : 625) : 0))), b = [...much.map(v => -v), 0];
@@ -492,18 +501,20 @@ class Figure {
     // Parts next to each other share a little, so it takes a few rounds, with only the points round the cuts.
     for (let n = 0; n < 7; n++) {
       this.#build(v, scale, heightCm, some);
-      for (const k of NAMES) if (sizes[k]) scale[k] *= sizes[k] / this.size(v, k, heightCm);
+      let off = 0;
+      for (const k of NAMES) if (sizes[k]) { const by = sizes[k] / this.size(v, k, heightCm); scale[k] *= by; off = Math.max(off, Math.abs(by - 1)); }
       if (!sizes.highHips) scale.highHips = (scale.waist + scale.hips) / 2;
       for (const side of ['Right', 'Left']) if (!sizes[`forearm${side}`]) scale[`forearm${side}`] = scale[`upperArm${side}`];
+      if (off < 0.0005) break;
     }
     return this.#build(v, scale, heightCm);
   }
 
   #build(out, s, heightCm, some = null) {
     // From one place to the next, without steps. Above the chest it goes back to the figure's own.
-    const torso = table(y => between([[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.6], [0.87, 1]], y));
+    const torso = table(y => flowing([[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.6], [0.87, 1]], y));
     // A limb is mostly muscle and fat in its thick parts, and bone at the joints: those change less.
-    const part = (up, low, top = up) => table(k => between([[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.3], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.3]], k), 2);
+    const part = (up, low, top = up) => table(k => flowing([[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.3], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.3]], k), 2);
     const limbs = [part(s.upperArmRight, s.forearmRight), part(s.upperArmLeft, s.forearmLeft), part(s.thighRight, s.calfRight, s.hips), part(s.thighLeft, s.calfLeft, s.hips)];
     // Hands and feet are a little bigger on a bigger body, all over.
     const ends = [s.forearmRight, s.forearmLeft, s.calfRight, s.calfLeft].map(k => (k - 1) * 0.15);
