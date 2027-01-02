@@ -50,13 +50,118 @@ def smooth(x,k,w):
             d=(a/deg[:,None]-x)*lam
             x=x+(d if w is None else d*w[:,None])
     return x
-drop=None
+# --- The pose: arms hanging a little away from the body, palms to the thighs, loose fingers, feet under the hips. ---
+# MakeHuman stands with its arms out, elbows bent and fingers spread. Its own skeleton and skin weights move it.
+RIG=json.load(open(R+'rigs/standard/rig.default.json')); RIG=RIG.get('bones',RIG)
+def unit(a): return a/np.linalg.norm(a)
+def spin(axis,deg):
+    """Turning about an axis, as a matrix."""
+    x,y,z=unit(np.array(axis,float)); a=np.radians(deg); K=np.array([[0,-z,y],[z,0,-x],[-y,x,0]])
+    return np.eye(3)+np.sin(a)*K+(1-np.cos(a))*K@K
+def aim(a,b):
+    """The shortest turn from one direction to another."""
+    a,b=unit(a),unit(b); c=np.cross(a,b); s=np.linalg.norm(c)
+    return np.eye(3) if s<1e-9 else spin(c,np.degrees(np.arctan2(s,a@b)))
+def frame(along,side):
+    a=unit(along); s=unit(side-a*(side@a)); return np.stack([a,s,np.cross(a,s)],1)
+def quat(m):
+    """A turn as a quaternion (w, x, y, z), w not negative."""
+    w=np.sqrt(max(1+np.trace(m),1e-12))/2
+    return np.array([w,(m[2,1]-m[1,2])/4/w,(m[0,2]-m[2,0])/4/w,(m[1,0]-m[0,1])/4/w])
+def times(a,b):
+    w,x=a[...,:1],a[...,1:]; v,y=b[...,:1],b[...,1:]
+    return np.concatenate([w*v-(x*y).sum(-1,keepdims=True),w*y+v*x+np.cross(x,y)],-1)
+def turns(v,J,s):
+    """Each moving bone of one side: {name: (turn, where its start was, where it goes)}."""
+    o=1 if s=='L' else -1; j=lambda n:J[s.lower()+'-'+n]; out=(lambda x,y,z:np.array([o*x,y,z],float)); B={}
+    def put(name,G,a,parent=None):
+        P=B.get(parent); B[name]=(G,a,a if P is None else P[0]@(a-P[1])+P[2]); return G
+    tip=lambda n:v[RIG[n+'.'+s]['tail']['vertex_indices']].mean(0)
+    # Arms. The collarbone drops a little with the arm.
+    G=put('clavicle',spin([0,0,1],-o*3),j('clavicle')); put('shoulder01',G,j('scapula'),'clavicle')
+    G=aim(G@(j('elbow')-j('shoulder')),out(np.tan(np.radians(17)),-1,-.05))@G
+    put('upperarm01',G,j('shoulder'),'shoulder01'); put('upperarm02',G,tip('upperarm01'),'upperarm01')
+    low=unit(out(np.tan(np.radians(14)),-1,.12)); G=aim(G@(j('hand')-j('elbow')),low)@G
+    knuckle=j('finger-3-1')-j('hand'); rest=frame(knuckle,j('finger-2-1')-j('finger-5-1'))
+    hand=frame(out(np.tan(np.radians(9)),-1,.13),out(-np.tan(np.radians(18)),0,1))
+    H=hand@rest.T; D=H@G.T; twist=np.degrees(2*np.arctan2(quat(D)[1:]@low,quat(D)[0]))
+    put('lowerarm01',spin(low,twist*.35)@G,j('elbow'),'upperarm02'); put('lowerarm02',spin(low,twist*.75)@G,tip('lowerarm01'),'lowerarm01')
+    put('wrist',H,j('hand'),'lowerarm02')
+    for k in range(1,5): put(f'metacarpal{k}',H,j('hand-3' if k<3 else 'hand-2'),'wrist')
+    L,A=hand[:,0],hand[:,1]; palm=np.cross(L,A)*(1 if (np.cross(L,A)@out(-1,0,0))>0 else -1)
+    for f,(fan,*bend) in {2:(2,14,36,48),3:(0,18,42,54),4:(-2,22,46,58),5:(-5,26,48,60)}.items():
+        G=H; up=f'metacarpal{f-1}'
+        for k,b in enumerate(bend,1):
+            b=np.radians(b); to=np.cos(b)*(L+np.tan(np.radians(fan))*A)+np.sin(b)*palm
+            G=put(f'finger{f}-{k}',aim(G@(j(f'finger-{f}-{k+1}')-j(f'finger-{f}-{k}')),to)@G,j(f'finger-{f}-{k}'),up); up=f'finger{f}-{k}'
+    G=H; up='wrist'
+    for k,(l,p,a) in enumerate(((.80,.42,.42),(.90,.36,.12),(.92,.38,.0)),1):
+        G=put(f'finger1-{k}',aim(G@(j(f'finger-1-{k+1}')-j(f'finger-1-{k}')),l*L+p*palm+a*A)@G,j(f'finger-1-{k}'),up); up=f'finger1-{k}'
+    # Legs: turned in at the hip, knees nearly straight.
+    hip,knee,ankle=j('upper-leg'),j('knee'),j('ankle'); wide=.084*(v[used,1].max()-v[used,1].min())
+    inward=np.degrees(np.arctan2(o*ankle[0]-o*hip[0],hip[1]-ankle[1])-np.arcsin((wide-o*hip[0])/(hip[1]-ankle[1])))
+    G=spin([0,0,1],-o*inward)
+    put('upperleg01',spin([1,0,0],1)@G,hip); put('upperleg02',B['upperleg01'][0],tip('upperleg01'),'upperleg01')
+    put('lowerleg01',spin([1,0,0],-2.5)@G,knee,'upperleg02'); put('lowerleg02',B['lowerleg01'][0],tip('lowerleg01'),'lowerleg01')
+    put('foot',spin([0,1,0],o*8),ankle,'lowerleg02')
+    for b in W:
+        if b.startswith('toe') and b.endswith(s): n='toe-'+b[3:6]; put(b[:-2],B['foot'][0],j(n),'foot' if b[5]=='1' else 'foot')
+    return {k+'.'+s:b for k,b in B.items()}
+def posed(v,x,J):
+    """The skin (x, at the points in `used`) and the joints in the new pose: dual quaternions, so nothing collapses where it twists."""
+    B={**turns(v,J,'L'),**turns(v,J,'R')}; q=np.zeros((len(V),4)); d=np.zeros((len(V),4)); left=tot.copy()
+    for b,(G,a,to) in B.items():
+        r=quat(G); t=to-G@a; e=times(np.array([0,*t]),r)/2
+        for i,w in W[b]: q[i]+=w*r; d[i]+=w*e; left[i]-=w
+    q[:,0]+=np.maximum(left,0); q,d=q[used],d[used]
+    l=np.linalg.norm(q,axis=1,keepdims=True); q/=l; d/=l; c=q*[1,-1,-1,-1]
+    y=times(times(q,np.concatenate([np.zeros((n,1)),x],1)),c)[:,1:]+2*times(d,c)[:,1:]
+    J=dict(J)
+    for s in 'LR':
+        for k,b in {'shoulder':'upperarm01','elbow':'lowerarm01','hand':'wrist','upper-leg':'upperleg01','knee':'lowerleg01','ankle':'foot'}.items(): J[s.lower()+'-'+k]=B[b+'.'+s][2]
+    return y,J
+
+# --- Finer skin: the trunk, arms and legs are coarse in MakeHuman (hands and feet aren't), so each of their faces becomes four. ---
+def finer(tris,count):
+    """Catmull-Clark for those faces, given the final triangles and the number of points: the new triangles, and how to
+    get the new points from the old. Points that were there keep their numbers; new ones come after them."""
+    close=weight(lambda b:b.startswith(('wrist','finger','metacarpal','foot','toe','head','jaw','neck','eye','levator','oculi','orbic','oris','risor','special','tempor','tongue')))[used]
+    Q=np.array([[new[i] for i in f] for f in F]); Q=Q[close[Q].max(1)<.5]; key=lambda a:[tuple(r) for r in np.sort(a,1).tolist()]
+    mine=set(key(Q[:,[0,1,2]]))|set(key(Q[:,[0,2,3]])); keep=[t for t,k in zip(tris.tolist(),key(tris)) if k not in mine]
+    edge={}; faces=[]; near={}
+    for i,q in enumerate(Q.tolist()):
+        for k in range(4): edge.setdefault((min(q[k],q[k-1]),max(q[k],q[k-1])),[]).append(i)
+    number={e:count+i for i,e in enumerate(edge)}; middle=count+len(edge)
+    for i,q in enumerate(Q.tolist()):
+        m=[number[min(q[k],q[(k+1)%4]),max(q[k],q[(k+1)%4])] for k in range(4)]
+        for k in range(4): faces.append([q[k],m[k],middle+i,m[k-1]])
+    for e,f in edge.items():
+        for p in e: near.setdefault(p,[]).append(e)
+    still={p for e,f in edge.items() if len(f)==1 for p in e}  # where it meets what isn't refined
+    def points(x):
+        """Any values at the points (places, weights), made finer."""
+        mid=x[Q].mean(1); e=np.array(list(edge)); half=x[e].mean(1); a=half.copy()
+        two=np.array([len(f)==2 for f in edge.values()]); a[two]=(half[two]+mid[np.array([f for f in edge.values() if len(f)==2])].mean(1))/2
+        y=x.copy(); place=dict(zip(edge,range(len(edge))))
+        for p,es in near.items():
+            if p in still: continue
+            k=len(es); fs=sorted({f for q in es for f in edge[q]})
+            y[p]=(mid[fs].mean(0)+2*half[[place[q] for q in es]].mean(0)+(k-3)*x[p])/k
+        return np.concatenate([y,a,mid])
+    for a,b,c in keep:  # a neighbour that isn't refined is split where a shared edge got a new point
+        r=[]
+        for p,q in((a,b),(b,c),(c,a)): r.append(p); r+=[number[k] for k in[(min(p,q),max(p,q))] if k in number]
+        o=next((i for i in range(len(r)) if r[i]>=count),0); r=r[o:]+r[:o]
+        faces+=[[r[0],r[i],r[i+1]] for i in range(1,len(r)-1)]
+    return np.array([[f[0],f[i],f[i+1]] for f in faces for i in range(1,len(f)-1)]),points
+
+made={}; drop=None
 out={'tris':None,'people':{}}
 for sex in('male','female'):
     v=V+sum(target(f'{r}-{sex}-young') for r in('african','asian','caucasian'))/3+target(f'universal-{sex}-young-averagemuscle-averageweight')
     J={k:v[sorted(i)].mean(0) for k,i in joints.items()}
     x=v[used]
-    x=smooth(x,6,None)
+    #x=smooth(x,6,None)
     # Chest: no detail. Smoothed by distance, not by mesh, which is very dense there.
     area=np.linalg.norm(np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]),axis=1); aw=np.zeros(n)
     for k in range(3): np.add.at(aw,T[:,k],area)
@@ -77,20 +182,15 @@ for sex in('male','female'):
     x=c+u*(r+(B@q-r)*t)[:,None]
     m=np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]); inside=(t[T].min(1)>.5)&((m*(x[T].mean(1)-c)).sum(1)<=0)
     drop=inside if drop is None else drop|inside
-    # Arms lowered a little, as in the check-in photos.
-    for k,side in ((0,'r'),(1,'l')):
-        c=J[side+'-shoulder'].copy(); a=np.radians(17)*(1 if side=='r' else -1); w=S[k][used]
-        def turn(q,w):
-            b=a*w; d=q-c; o=q.copy()
-            o[...,0]=c[0]+d[...,0]*np.cos(b)-d[...,1]*np.sin(b); o[...,1]=c[1]+d[...,0]*np.sin(b)+d[...,1]*np.cos(b); return o
-        x=turn(x,w)
-        for j in J:
-            if j.startswith(side+'-') and ('elbow' in j or 'hand' in j): J[j]=turn(J[j],1.)
-    lo=x[:,1].min(); h=x[:,1].max()-lo
+    x,J=posed(v,x,J)
+    made[sex]=(x,J)
+tris,points=finer(T[~drop],n)
+for sex,(x,J) in made.items():
+    x=points(x); lo=x[:,1].min(); h=x[:,1].max()-lo
     N=lambda p:((np.array(p)-[0,lo,0])/h)
     x=N(x)
     jj={k:N(J[k]).round(5).tolist() for k in J if any(s in k for s in('shoulder','elbow','hand','upper-leg','knee','ankle'))}
     out['people'][sex]={'xyz':base64.b64encode((x*30000).round().astype('<i2').tobytes()).decode(),'joints':jj}
-out['tris']=base64.b64encode(T[~drop].astype('<u2').tobytes()).decode()
-out['weights']=base64.b64encode((np.stack([s[used] for s in S],1)*255).round().astype('u1').tobytes()).decode()
+out['tris']=base64.b64encode(tris.astype('<u2').tobytes()).decode()
+out['weights']=base64.b64encode((points(np.stack([s[used] for s in S],1))*255).round().astype('u1').tobytes()).decode()
 json.dump(out,open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'site/body3d.json'),'w'),separators=(',',':'))
