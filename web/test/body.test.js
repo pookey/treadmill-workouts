@@ -127,7 +127,8 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
   for (const [what, l] of Object.entries(bad)) {
     const f = fit([l]), v = f.shape(want, 172);
     right(f, v, want, 172, what);
-    assert.ok(worst(v, plain) < 18, `${what}: ${worst(v, plain)} cm off`);
+    const body = v => v.filter((_, i) => f.weights[Math.floor(i / 3) * 4] + f.weights[Math.floor(i / 3) * 4 + 1] < 90);
+    assert.ok(worst(body(v), body(plain)) < 18 && worst(v, plain) < 30, `${what}: ${worst(v, plain)} cm off`);  // the hands go along with the shoulders and the elbows
   }
   // A tape round the very top of the leg isn't the middle of the thigh. The figure goes only part of the way there, and no other size suffers.
   const thigh = by => ({ ...want, thighRight: 59 * by, thighLeft: 57 * by });
@@ -141,8 +142,36 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
   // Feet near the camera look bigger and lower: that's not another body.
   const near = g => g.map(([x, y]) => [y < 0.08 ? x * 1.05 : x, ((y < 0.08 ? 0.08 - (0.08 - y) * 1.05 : y) + 0.004) / 1.004]);
   assert.ok(worst(fit([{ front: r.front.map(near), side: r.side.map(near) }]).shape(want, 172), body) < 1.5);
+  // A made-up man with a known body, as a photo's outline: arms close beside him, elbows bent, legs parting lower, something beside his legs.
+  const plainMan = fit([]), known = plainMan.shape(want, 172), W = plainMan.weights, tips = v => Math.min(...Array.from({ length: v.length / 3 }, (_, i) => (W[i * 4] + W[i * 4 + 1] > 200 ? v[i * 3 + 1] : 999)));
+  for (let i = 0; i < known.length; i += 3) for (const l of [0, 1]) {
+    const w = W[i / 3 * 4 + l] / 255, [s, e] = plainMan.bones[l].map(q => q.map(x => x * 172)); if (!w) continue;
+    const turn = (o, k, a) => { const d = [known[i + k] - o[k], known[i + 1] - o[1]], c = Math.cos(a), n = Math.sin(a); known[i + k] = o[k] + d[0] * c - d[1] * n; known[i + 1] = o[1] + d[0] * n + d[1] * c; };
+    turn(e, 2, 0.5 * w * Math.min(Math.max((e[1] - known[i + 1]) / 8 + 0.5, 0), 1));
+    turn(s, 0, (l ? -1 : 1) * 0.12 * w);
+  }
+  const photo = (v, axis, more = [], way = 1) => {
+    const N = 620, wide = 520, high = N + 40, pixels = new Uint8Array(wide * high), T = plainMan.tris, top = Math.max(...Array.from({ length: v.length / 3 }, (_, i) => v[i * 3 + 1]));
+    for (let t = 0; t < T.length; t += 3) {
+      const q = [0, 1, 2].map(k => [way * v[T[t + k] * 3 + axis] / top * N + wide / 2, (1 - v[T[t + k] * 3 + 1] / top) * N + 20]), ys = q.map(p => p[1]);
+      for (let y = Math.ceil(Math.min(...ys) - 0.5); y + 0.5 <= Math.max(...ys); y++) {
+        const x = q.flatMap(([a, b], k) => { const [c, d] = q[(k + 1) % 3]; return (b > y + 0.5) !== (d > y + 0.5) ? [a + (c - a) * (y + 0.5 - b) / (d - b)] : []; }).sort((a, b) => a - b);
+        for (let k = Math.ceil(x[0] - 0.5); k + 0.5 <= x[1]; k++) pixels[y * wide + k] = 1;
+      }
+    }
+    for (const [x0, x1, y0, y1] of more) for (let y = Math.round((1 - y1) * N) + 20; y < (1 - y0) * N + 20; y++) for (let x = Math.round(x0 * N) + wide / 2; x < x1 * N + wide / 2; x++) pixels[y * wide + x] = 1;
+    return outline(Shape.from({ width: wide, height: high, pixels }, !axis));
+  };
+  const front = photo(known, 0), close = fit([{ front, side: photo(known, 2) }]), drawn = close.shape(want, 172);
+  const across = (v, y) => { const x = []; for (let i = 0; i < v.length; i += 3) if (W[i / 3 * 4] + W[i / 3 * 4 + 1] < 90 && Math.abs(v[i + 1] - y * 172) < 1) x.push(v[i]); return Math.max(...x) - Math.min(...x); };
+  for (const y of [0.56, 0.6, 0.64, 0.68]) assert.ok(Math.abs(across(drawn, y) - across(known, y)) < 1.5, `arms close by: ${across(drawn, y)} cm wide at ${y}, not ${across(known, y)}`);
+  assert.ok(tips(known) - tips(plainMan.shape(want, 172)) > 3);
+  assert.ok(Math.abs(tips(drawn) - tips(known)) < 1.5, `fingertips at ${tips(drawn)}, not ${tips(known)}`);
+  // Whichever way he faces, and with a box or a post beside his legs, or a bag behind his head.
+  for (const way of [1, -1]) for (const more of [[], [[0.13, 0.2, 0, 0.3]], [[-0.2, -0.1, 0, 0.3]], [[-0.13, -0.09, 0.1, 0.22]], [[-0.2, -0.13, 0.5, 0.8]]])
+    assert.ok(worst(fit([{ front, side: photo(known, 2, more, way) }]).shape(want, 172), drawn) < 1.2, `facing ${way}, with ${JSON.stringify(more)}`);
   // One bad check-in of three has little say.
-  assert.ok(worst(fit([look, look, bad['twice as wide']]).shape(want, 172), body) < 1);
+  assert.ok(worst(fit([look, look, bad['twice as wide']]).shape(want, 172), fit([look, look, look]).shape(want, 172)) < 1);
   const { before, after } = believable([{ key: 'waist', before: 90, after: 88, needed: 3.8 }, { key: 'hips', before: 105, after: 100, needed: 2.9 }]);
   assert.deepEqual([before, after], [{ waist: 89, hips: 105 }, { waist: 89, hips: 100 }]);
 });
