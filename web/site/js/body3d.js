@@ -153,19 +153,72 @@ function together(reads) {
 const NAMES = Object.keys(PLACES);
 const LIMBS = [['r', 'shoulder', 'elbow', 'hand'], ['l', 'shoulder', 'elbow', 'hand'], ['r', 'upper-leg', 'knee', 'ankle'], ['l', 'upper-leg', 'knee', 'ankle']];
 
+const MESHES = new WeakMap();
+
+/// The mesh in the file, and the one that's drawn: each of the first `split` faces becomes four (Catmull-Clark), so that it's round
+/// close up without being big to download. {coarse: triangles, given: limb weights; tris, weights: the same for all the points; points: base => all the points}.
+function refined(data) {
+  const faces = new Uint16Array(bytes(data.faces)), given = new Uint8Array(bytes(data.weights)), n = given.length / 4, { split } = data, edges = new Map(), ends = [], by = [];
+  const key = (a, b) => (a < b ? a * 65536 + b : b * 65536 + a), corners = f => { const c = [...faces.subarray(f * 4, f * 4 + 4)]; return c[3] === 65535 ? c.slice(0, 3) : c; };
+  const fan = (c, to) => { for (let i = 1; i < c.length - 1; i++) to.push(c[0], c[i], c[i + 1]); };
+  const all = Array.from({ length: faces.length / 4 }, (_, f) => corners(f)), coarse = [], tris = [];
+  for (const c of all) fan(c, coarse);
+  for (let f = 0; f < split; f++) all[f].forEach((p, i, c) => {
+    const q = c[(i + 1) % c.length], k = key(p, q), e = edges.get(k);
+    if (e === undefined) { edges.set(k, ends.length / 2); ends.push(p, q); by.push(f, f); } else by[e * 2 + 1] = f;
+  });
+  const many = ends.length / 2, middle = n + many, count = middle + split, fresh = (p, q) => { const e = edges.get(key(p, q)); return e === undefined ? -1 : n + e; };
+  all.forEach((c, f) => {
+    const m = c.map((p, i) => fresh(p, c[(i + 1) % c.length]));
+    if (f < split) { c.forEach((p, i) => fan([p, m[i], middle + f, m.at(i - 1)], tris)); return; }
+    // One that stays, next to one that doesn't: it gets the edge's new point too, so there's no gap.
+    const r = c.flatMap((p, i) => (m[i] < 0 ? [p] : [p, m[i]])), o = Math.max(r.findIndex(p => p >= n), 0);
+    fan([...r.slice(o), ...r.slice(0, o)], tris);
+  });
+  const faced = new Float32Array(n), rim = new Uint8Array(n);
+  for (let f = 0; f < split; f++) for (const p of all[f]) faced[p]++;
+  for (let e = 0; e < many; e++) if (by[e * 2] === by[e * 2 + 1]) rim[ends[e * 2]] = rim[ends[e * 2 + 1]] = 1;
+  const points = x => {
+    const size = x.length / n, out = new Float32Array(count * size), sum = new Float32Array(n);
+    out.set(x);
+    for (let d = 0; d < size; d++) {
+      const at = (i, v) => { out[i * size + d] = v; };
+      sum.fill(0);
+      for (let f = 0; f < split; f++) { const c = all[f]; let m = 0; for (const p of c) m += x[p * size + d]; m /= c.length; at(middle + f, m); for (const p of c) sum[p] += m; }
+      for (let e = 0; e < many; e++) {
+        const p = ends[e * 2], q = ends[e * 2 + 1], f = by[e * 2], g = by[e * 2 + 1], half = (x[p * size + d] + x[q * size + d]) / 2;
+        sum[p] += 2 * half; sum[q] += 2 * half;
+        at(n + e, f === g ? half : (half + (out[(middle + f) * size + d] + out[(middle + g) * size + d]) / 2) / 2);
+      }
+      for (let p = 0; p < n; p++) if (faced[p] && !rim[p]) at(p, (sum[p] / faced[p] + (faced[p] - 3) * x[p * size + d]) / faced[p]);
+    }
+    return out;
+  };
+  // A new point belongs to a limb as much as the ones round it.
+  const weights = new Uint8Array(count * 4);
+  weights.set(given);
+  for (let e = 0; e < many; e++) for (let l = 0; l < 4; l++) weights[(n + e) * 4 + l] = (given[ends[e * 2] * 4 + l] + given[ends[e * 2 + 1] * 4 + l]) / 2;
+  for (let f = 0; f < split; f++) for (let l = 0; l < 4; l++) weights[(middle + f) * 4 + l] = all[f].reduce((t, p) => t + given[p * 4 + l], 0) / all[f].length;
+  return { coarse: Uint16Array.from(coarse), given, tris: Uint16Array.from(tris), weights, points };
+}
+
 class Figure {
-  /// The standard figure. `from` is for the ones fitted() makes: what's different about them.
+  /// The standard figure. `from` is for the ones made from it: what's different about them.
   constructor(data, sex, from = null) {
     if (from) { Object.assign(this, from); return; }
-    const { xyz, joints: j, ways } = data.people[sex];
-    this.tris = new Uint16Array(bytes(data.tris));
-    this.weights = new Uint8Array(bytes(data.weights));
-    this.base = Float32Array.from(new Int16Array(bytes(xyz)), v => v / 30000);
-    this.count = this.base.length / 3;
-    this.bones = LIMBS.map(([s, ...n]) => n.map(k => j[`${s}-${k}`]));
-    this.ways = ways ? this.#waysOf(ways) : [];
-    this.fields = null;
-    this.own = false;
+    const { xyz, joints: j, ways } = data.people[sex], base = Float32Array.from(new Int16Array(bytes(xyz)), v => v / 30000);
+    // Everything is worked out on the mesh as it is in the file, `coarse`, and only what's drawn has all the points.
+    let mesh = MESHES.get(data);
+    if (!mesh) MESHES.set(data, mesh = refined(data));
+    const coarse = new Figure(null, null, { tris: mesh.coarse, weights: mesh.given, base, count: base.length / 3, bones: LIMBS.map(([s, ...n]) => n.map(k => j[`${s}-${k}`])), mesh, ways: [], fields: null, own: false, cuts: {}, fineCuts: {} });
+    if (ways) coarse.ways = coarse.#waysOf(ways);
+    Object.assign(this, coarse.#finer());
+  }
+
+  /// This (coarse) figure with all its points.
+  #finer() {
+    const { tris, weights, points } = this.mesh, base = points(this.base);
+    return new Figure(null, null, { ...this, coarse: this, tris, weights, base, count: base.length / 3, cuts: this.fineCuts, along: null, middles: null });
   }
 
   /// How people differ (see ways() in make-figure.py): for each way, how far every point and joint moves. They're kept at some
@@ -244,11 +297,11 @@ class Figure {
     const front = together(looks.map(l => (l?.front?.length ? readFront(rowsOf(l.front)) : null)));
     const side = together(looks.map(l => (l?.side?.length ? readSide(rowsOf(l.side)) : null)));
     const all = sizes.map(filled), known = Object.fromEntries(NAMES.flatMap(k => { const v = all.map(s => s[k]).filter(Boolean); return v.length ? [[k, mean(v)]] : []; }));
-    let f = this.#alike(known, heightCm, front, side, looks.length);
+    let f = this.coarse.#alike(known, heightCm, front, side, looks.length);
     if (front) f = f.#standing(front, side);
     if (front && side) f = f.#curved(known, heightCm, front, side);
     f.own = !!(front && side);
-    return f;
+    return f.#finer();
   }
 
   /// First the ways people differ: as much of each as explains the sizes and the outlines best, without going further from
@@ -492,7 +545,6 @@ class Figure {
 
   /// The triangles that can come near a place's cut: where each starts in `tris`. Worked out once, generously.
   #near(part) {
-    this.cuts ??= {};
     return this.cuts[part] ??= (() => {
       const { limb } = PLACES[part], W = this.weights, T = this.tris, v = this.base, out = [], { o, n } = this.#plane(part);
       const mine = i => (limb === undefined ? W[i * 4] + W[i * 4 + 1] < 90 : W[i * 4 + limb] > 128);

@@ -1,4 +1,4 @@
-"""Makes site/body3d.json: a plain, faceless figure for a man and a woman, from MakeHuman's base mesh and shapes (CC0).
+"""Makes site/body3d.json: a plain figure for a man and a woman, standing relaxed, from MakeHuman's base mesh and shapes (CC0).
 
 They're taken from the copy inside the `anny` package (its anny/data/mpfb2 folder is CC0):
   pip download anny==0.6.2 --no-deps -d /tmp/anny && unzip -d /tmp/anny/files /tmp/anny/*.whl 'anny/data/mpfb2/*'
@@ -17,12 +17,125 @@ for l in open(R+'3dobjs/base.obj'):
         if g=='body': F.append(f)
         elif g.startswith('joint-'): joints.setdefault(g[6:],set()).update(f)
 V=np.array(V)
-def target(n):
+def target(n,folder='macrodetails'):
     d=np.zeros_like(V)
-    for l in gzip.open(R+'targets/macrodetails/'+n+'.target.gz','rt'):
+    for l in gzip.open(R+f'targets/{folder}/{n}.target.gz','rt'):
         p=l.split()
         if len(p)==4 and p[0]!='#': d[int(p[0])]=[float(x) for x in p[1:]]
     return d
+# --- The head: lids and lips closed for good, nothing behind them, and its true size against the body. ---
+def ring(F,a,b):
+    """The closed line of edges that goes straight on from a to b."""
+    turn={}
+    for f in F:
+        for i,p in enumerate(f): turn.setdefault(p,{})[f[i-1]]=f[(i+1)%len(f)]
+    o=[a,b]
+    while True:
+        p,q=o[-2:]; r=turn[q][turn[q][p]]
+        if r==a: return o
+        o.append(r)
+def seams():
+    """Pairs of points that meet when the mouth and the eyes are shut: [[keep, join], ...]."""
+    m=ring(F,494,7243); out=[[m[k],m[19-k]] for k in range(-9,10)]   # from the middle of the lower lip, 19 on is the upper
+    lid=np.array(ring(F,13353,13352)); other=np.array([mirror(i) for i in lid])
+    for l in (lid,other):
+        k=int(np.argmin(abs(V[l,0]))); l=np.roll(l,-k); out+=[[l[i],l[-i]] for i in range(1,14)]   # from the corner by the nose
+    return np.array(out),[m,list(lid),list(other)]
+def head_closed(F):
+    """Sews the lips and the lids together, and leaves out the mouth and the eye sockets behind them."""
+    cut={frozenset((r[i-1],r[i])) for r in RINGS for i in range(len(r))}; at={}
+    for k,f in enumerate(F):
+        for i in range(len(f)): at.setdefault(frozenset((f[i-1],f[i])),[]).append(k)
+    skin,todo={OUTSIDE},[OUTSIDE]
+    while todo:
+        f=F[todo.pop()]
+        for i in range(len(f)):
+            e=frozenset((f[i-1],f[i]))
+            if e not in cut:
+                for k in at[e]:
+                    if k not in skin: skin.add(k); todo.append(k)
+    to={int(b):int(a) for a,b in SEAMS}; out=[]
+    for k in sorted(skin):
+        f=[to.get(p,p) for p in F[k]]; f=[p for i,p in enumerate(f) if p!=f[i-1]]
+        if len(f)>2: out.append(f)
+    return out
+BODY=np.unique(np.concatenate(F)); EARS=BODY[np.argsort(-target('l-ear-wing-incr','ears')[BODY,0])[:50]]
+mirror=lambda i:int(np.argmin(((V-V[i]*[-1,1,1])**2).sum(1)))
+def nostrils():
+    """What's inside each nostril's edge, with its neighbours. Without shadows a real hole would shine inside."""
+    near={}
+    for f in F:
+        for i in range(len(f)): near.setdefault(f[i],set()).add(f[i-1]); near.setdefault(f[i-1],set()).add(f[i])
+    out={}
+    for m in (int,mirror):
+        edge={m(i) for i in ring(F,7044,7065)}; todo=[m(7149)]
+        while todo:
+            p=todo.pop(); out[p]=sorted(near[p]); todo+=[q for q in near[p] if q not in edge and q not in out and q not in todo]
+    return out
+SEAMS,RINGS=seams(); NOSTRILS=nostrils(); OUTSIDE=int(np.argmax([abs(V[f,0]).max() for f in F]))   # a fingertip is surely outside
+SHUT=sum(target(f'{r}/eye-{e}-closure','expression/units') for r in('african','asian','caucasian') for e in('left','right'))/3
+ramp=lambda x,a,b:(lambda t:t*t*(3-2*t))(np.clip((x-a)/(b-a),0,1))
+# Small changes to the average faces, from MakeHuman's own: {folder/shape: how much}.
+FACE={'ears/ear-wing-decr':.4,'ears/ear-lobe-decr':.5,'ears/ear-shape-round':.5,'mouth/mouth-angles-up':.5,'mouth/mouth-scale-horiz-incr':.25,'chin/chin-prominent-incr':.3,'nose/nose-base-down':.5}
+OWN={'male':{'ears/ear-scale-incr':.35},'female':{'cheek/cheek-volume-incr':.3,'chin/chin-width-decr':.35}}
+def head_shape(v,sex):
+    """A calm face with its eyes and mouth shut, and the head as big as people's are: the chin stays on the neck, and the whole height stays."""
+    v=v+SHUT
+    for f,k in {**FACE,**OWN[sex]}.items():
+        folder,name=f.split('/')
+        for side in (('l-','r-') if folder in('ears','cheek') else ('',)): v=v+k*target(side+name,folder)
+    for a,b in SEAMS: v[a]=v[b]=(v[a]+v[b])/2
+    v[SEAMS[:19,0],2]-=.012   # a line between the lips
+    for _ in range(60):
+        for p,q in NOSTRILS.items(): v[p]=v[q].mean(0)+[0,.0005,0]
+    for l in RINGS[1:]:   # shut eyes show less of the ball
+        c=v[l].mean(0); v[:,2]-=.022*np.exp(-(((v[:,:2]-c[:2])/[.16,.12])**2).sum(1))*ramp(v[:,2],0,.5)
+    # Against its height a man's head is 1/7.55 and a woman's 1/7.45 (ANSUR), and both are wider above the ears than the averages.
+    wide,tall,deep={'male':(1.065,1.02,.975),'female':(1.055,1.05,1.01)}[sex]
+    top=v[BODY,1].max(); y=top-v[:,1]; head=1-ramp(y,2.1,3.1); upper=1-ramp(y,.6,1.9)
+    mid=v[EARS,2].mean()
+    v[:,0]*=1+(wide-1)*head*(.35+.65*upper*ramp(y,-.2,.7))
+    v[:,0]*=1-.03*np.exp(-(y/.4)**2)   # a rounder crown
+    v[:,2]=mid+(v[:,2]-mid)*(1+(deep-1)*head)
+    v[:,1]=top-(y+(tall-1)*np.minimum(y,2.2)*head)
+    return v
+def head_neck():
+    """1 on the neck, which gets smoothed. The face, the ears and the body keep their detail."""
+    y=V[used,1].max()-V[used,1]; return ramp(y,2.7,3.4)*(1-ramp(y,3.9,4.6))
+def head_nape(x):
+    """The back of the neck runs on into the skull and the back, without a ledge."""
+    y=V[used,1].max()-V[used,1]; back=1-ramp(V[used,2],-.35,.15)
+    return smooth(x,25,back*ramp(y,1.2,1.9)*(1-ramp(y,2.5,3.5))*.8)
+def head_fine(G):
+    """The faces that get four times as many points: everything above the collarbones."""
+    y=V[used,1]; return [y[f].mean()>y.max()-3.9 for f in G]
+def halved(faces,which):
+    """Each of these faces in four (Catmull-Clark), and the ones next to them joined on without gaps."""
+    n=max(max(f) for f in faces)+1; edge={}; mid=[]; mine=[f for f,w in zip(faces,which) if w]; rest=[f for f,w in zip(faces,which) if not w]
+    for k,f in enumerate(mine):
+        for i in range(len(f)): edge.setdefault(frozenset((f[i-1],f[i])),[]).append(k)
+    E=list(edge); at={e:n+i for i,e in enumerate(E)}; F0=n+len(E); out=[]
+    for k,f in enumerate(mine):
+        for i,p in enumerate(f): out.append([p,at[frozenset((p,f[(i+1)%len(f)]))],F0+k,at[frozenset((p,f[i-1]))]])
+    for f in rest:
+        g=[]
+        for i,p in enumerate(f):
+            g.append(p); e=at.get(frozenset((p,f[(i+1)%len(f)])))
+            if e is not None: g.append(e)
+        k=next((i for i,p in enumerate(g) if p>=n),0); out.append(g[k:]+g[:k])   # the fan starts at a new point, so no flat triangle
+    return dict(given=faces,faces=out,n=n,mine=mine,edges=[tuple(e) for e in E],by=list(edge.values()))
+def finer(x,G,plain=False):
+    """The points for halved(): x with the new ones after it. `plain`: only in between, for weights."""
+    n=G['n']; mid=np.array([x[f].mean(0) for f in G['mine']]); e=np.array(G['edges']); half=(x[e[:,0]]+x[e[:,1]])/2
+    both=np.array([len(b)==2 for b in G['by']]); b=np.array([b if len(b)==2 else [b[0],b[0]] for b in G['by']])
+    if plain: return np.concatenate([x,half,mid])
+    edge=np.where(both[:,None],(half+(mid[b[:,0]]+mid[b[:,1]])/2)/2,half)
+    y=x.copy(); deg=np.zeros(n); mf=np.zeros((n,3)); me=np.zeros((n,3)); rim=np.zeros(n,bool); rim[e[~both].ravel()]=True
+    for f,m in zip(G['mine'],mid): deg[f]+=1; mf[f]+=m
+    for k in (0,1): np.add.at(me,e[:,k],half)
+    i=(deg>0)&~rim; d=deg[i,None]; y[i]=(mf[i]/d+2*me[i]/d+(d-3)*x[i])/d
+    return np.concatenate([y,edge,mid])
+F=head_closed(F)
 W=json.load(open(R+'rigs/standard/weights.default.json'))['weights']
 def weight(pred):
     w=np.zeros(len(V))
@@ -100,57 +213,150 @@ def spread(x,w,d,many=1500):
     return at,np.array(o)
 tips={}
 b64=lambda a,t:base64.b64encode(np.asarray(a).astype(t).tobytes()).decode()
-drop=None
-out={'tris':None,'people':{}}
+def body(sex):
+    """Average weight, with a little more muscle than average below the neck: knees, calves and shoulders get their form from it."""
+    a,b=(target(f'universal-{sex}-young-{m}muscle-averageweight') for m in('average','max'))
+    return a+(b-a)*(MUSCLE[sex]*(1-head))[:,None]
+MUSCLE={'male':.35,'female':.25}
+
+# --- The pose: arms hanging a little away from the body, palms to the thighs, loose fingers, feet under the hips. ---
+# MakeHuman stands with its arms out, elbows bent and fingers spread. Its own skeleton and skin weights move it.
+RIG=json.load(open(R+'rigs/standard/rig.default.json')); RIG=RIG.get('bones',RIG)
+def unit(a): return a/np.linalg.norm(a)
+def spin(axis,deg):
+    """Turning about an axis, as a matrix."""
+    x,y,z=unit(np.array(axis,float)); a=np.radians(deg); K=np.array([[0,-z,y],[z,0,-x],[-y,x,0]])
+    return np.eye(3)+np.sin(a)*K+(1-np.cos(a))*K@K
+def aim(a,b):
+    """The shortest turn from one direction to another."""
+    a,b=unit(a),unit(b); c=np.cross(a,b); s=np.linalg.norm(c)
+    return np.eye(3) if s<1e-9 else spin(c,np.degrees(np.arctan2(s,a@b)))
+def frame(along,side):
+    a=unit(along); s=unit(side-a*(side@a)); return np.stack([a,s,np.cross(a,s)],1)
+def quat(m):
+    """A turn as a quaternion (w, x, y, z), w not negative."""
+    w=np.sqrt(max(1+np.trace(m),1e-12))/2
+    return np.array([w,(m[2,1]-m[1,2])/4/w,(m[0,2]-m[2,0])/4/w,(m[1,0]-m[0,1])/4/w])
+def times(a,b):
+    w,x=a[...,:1],a[...,1:]; v,y=b[...,:1],b[...,1:]
+    return np.concatenate([w*v-(x*y).sum(-1,keepdims=True),w*y+v*x+np.cross(x,y)],-1)
+# Lengths as shares of the height, where MakeHuman's are short (most of all the woman's arms and feet): shoulder joint to
+# elbow to wrist as in de Leva 1996, the straight hand and the foot as in the ANSUR II survey.
+LENGTHS={'male':dict(upperarm=.158,lowerarm=.154,hand=.110,foot=.154,shoulders=.004),'female':dict(upperarm=.157,lowerarm=.149,hand=.110,foot=.150,shoulders=.006)}
+def sized(v,J,sex):
+    """The body before posing, with arms, hands and feet of those lengths."""
+    h=np.ptp(v[used,1]); L=LENGTHS[sex]; v=v.copy(); J=dict(J); move=np.zeros_like(v)
+    for s in 'LR':
+        o=1 if s=='L' else -1; j=lambda n:J[s.lower()+'-'+n]; far=lambda a,b:np.linalg.norm(a-b)
+        def along(a,b,want): u=unit(b-a); return np.eye(3)+(want*h/far(a,b)-1)*np.outer(u,u)
+        sh,el,wr,an=j('shoulder'),j('elbow'),j('hand'),j('ankle')
+        out=np.array([o*L['shoulders']*h,0,0]); up=along(sh,el,L['upperarm']); low=along(el,wr,L['lowerarm'])
+        el2=sh+out+up@(el-sh); wr2=el2+low@(wr-el)
+        line=[wr]+[j(f'finger-3-{k}') for k in(1,2,3,4)]; hand=np.eye(3)*L['hand']*h/(sum(far(a,b) for a,b in zip(line,line[1:]))+TIP*h)
+        mine=weight(lambda b:b.endswith('.'+s) and b.startswith(('foot','toe')))>.5
+        # Feet get longer and a little wider, not higher.
+        k=L['foot']*h/np.ptp(v[used][mine[used],2]); foot=np.diag([1+(k-1)*.5,1,k])
+        for bones,(M,a,b) in {('clavicle',):(np.eye(3),sh,sh+out*.3),('shoulder01',):(np.eye(3),sh,sh+out*.7),('upperarm',):(up,sh,sh+out),('lowerarm',):(low,el,el2),
+                 ('wrist','metacarpal','finger'):(hand,wr,wr2),('foot','toe'):(foot,an,an)}.items():
+            move+=weight(lambda n:n.endswith('.'+s) and n.startswith(bones))[:,None]*((v-a)@M.T+b-v)
+            for n in list(J):
+                if n.startswith(s.lower()+'-') and any(n[2:].startswith(p) for p in {'clavicle':(),'shoulder01':('scapula',),'upperarm':('shoulder',),'lowerarm':('elbow',),'wrist':('hand','finger'),'foot':('toe','foot')}[bones[0]]): J[n]=M@(J[n]-a)+b
+    return v+move,J
+TIP=.004  # how far the skin goes past the last joint of the middle finger
+def turns(v,J,s):
+    """Each moving bone of one side: {name: (turn, where its start was, where it goes)}."""
+    o=1 if s=='L' else -1; j=lambda n:J[s.lower()+'-'+n]; out=(lambda x,y,z:np.array([o*x,y,z],float)); B={}
+    def put(name,G,a,parent=None):
+        P=B.get(parent); B[name]=(G,a,a if P is None else P[0]@(a-P[1])+P[2]); return G
+    tip=lambda n:v[RIG[n+'.'+s]['tail']['vertex_indices']].mean(0)
+    # Arms. The collarbone drops a little with the arm.
+    G=put('clavicle',spin([0,0,1],-o*3),j('clavicle')); put('shoulder01',G,j('scapula'),'clavicle')
+    G=aim(G@(j('elbow')-j('shoulder')),out(np.tan(np.radians(17)),-1,-.05))@G
+    put('upperarm01',G,j('shoulder'),'shoulder01'); put('upperarm02',G,tip('upperarm01'),'upperarm01')
+    low=unit(out(np.tan(np.radians(14)),-1,.12)); G=aim(G@(j('hand')-j('elbow')),low)@G
+    knuckle=j('finger-3-1')-j('hand'); rest=frame(knuckle,j('finger-2-1')-j('finger-5-1'))
+    hand=frame(out(np.tan(np.radians(9)),-1,.13),out(-np.tan(np.radians(18)),0,1))
+    H=hand@rest.T; D=H@G.T; twist=np.degrees(2*np.arctan2(quat(D)[1:]@low,quat(D)[0]))
+    put('lowerarm01',spin(low,twist*.35)@G,j('elbow'),'upperarm02'); put('lowerarm02',spin(low,twist*.75)@G,tip('lowerarm01'),'lowerarm01')
+    put('wrist',H,j('hand'),'lowerarm02')
+    for k in range(1,5): put(f'metacarpal{k}',H,j('hand-3' if k<3 else 'hand-2'),'wrist')
+    L,A=hand[:,0],hand[:,1]; palm=np.cross(L,A)*(1 if (np.cross(L,A)@out(-1,0,0))>0 else -1)
+    for f,(fan,*bend) in {2:(1,13,28,39),3:(0,17,34,45),4:(-1,21,39,50),5:(-2,25,43,53)}.items():
+        G=H; up=f'metacarpal{f-1}'
+        for k,b in enumerate(bend,1):
+            b=np.radians(b); to=np.cos(b)*(L+np.tan(np.radians(fan))*A)+np.sin(b)*palm
+            G=put(f'finger{f}-{k}',aim(G@(j(f'finger-{f}-{k+1}')-j(f'finger-{f}-{k}')),to)@G,j(f'finger-{f}-{k}'),up); up=f'finger{f}-{k}'
+    G=H; up='wrist'
+    for k,(l,p,a) in enumerate(((.76,.44,.52),(.88,.40,.22),(.92,.40,.08)),1):
+        G=put(f'finger1-{k}',aim(G@(j(f'finger-1-{k+1}')-j(f'finger-1-{k}')),l*L+p*palm+a*A)@G,j(f'finger-1-{k}'),up); up=f'finger1-{k}'
+    # Legs: turned in at the hip, knees nearly straight.
+    hip,knee,ankle=j('upper-leg'),j('knee'),j('ankle'); wide=.077*(v[used,1].max()-v[used,1].min())
+    inward=np.degrees(np.arctan2(o*ankle[0]-o*hip[0],hip[1]-ankle[1])-np.arcsin((wide-o*hip[0])/(hip[1]-ankle[1])))
+    G=spin([0,0,1],-o*inward)
+    put('upperleg01',spin([1,0,0],1)@G,hip); put('upperleg02',B['upperleg01'][0],tip('upperleg01'),'upperleg01')
+    put('lowerleg01',spin([1,0,0],-2.5)@G,knee,'upperleg02'); put('lowerleg02',B['lowerleg01'][0],tip('lowerleg01'),'lowerleg01')
+    put('foot',spin([0,1,0],o*8),ankle,'lowerleg02')
+    for b in W:
+        if b.startswith('toe') and b.endswith(s): n='toe-'+b[3:6]; put(b[:-2],B['foot'][0],j(n),'foot' if b[5]=='1' else 'foot')
+    return {k+'.'+s:b for k,b in B.items()}
+def plain(x,J):
+    """Soft and neutral between the legs, for both."""
+    at=(J['l-upper-leg']+J['r-upper-leg'])/2; d=(x-at-[0,-.48,1.2])/[.55,.75,.8]; w=np.clip(1.25-(d**2).sum(1),0,1)
+    return smooth(x,14,w)
+fingers=weight(lambda b:b.startswith(('finger','metacarpal')))[used]
+def posed(v,x,J):
+    """The skin (x, at the points in `used`) and the joints in the new pose: dual quaternions, so nothing collapses where it twists."""
+    B={**turns(v,J,'L'),**turns(v,J,'R')}; q=np.zeros((len(V),4)); d=np.zeros((len(V),4)); left=tot.copy()
+    for b,(G,a,to) in B.items():
+        r=quat(G); t=to-G@a; e=times(np.array([0,*t]),r)/2
+        for i,w in W[b]: q[i]+=w*r; d[i]+=w*e; left[i]-=w
+    q[:,0]+=np.maximum(left,0); q,d=q[used],d[used]
+    l=np.linalg.norm(q,axis=1,keepdims=True); q/=l; d/=l; c=q*[1,-1,-1,-1]
+    y=times(times(q,np.concatenate([np.zeros((n,1)),x],1)),c)[:,1:]+2*times(d,c)[:,1:]
+    # Bent knuckles, a little rounder: there and back, so that fingers don't get thinner.
+    for k in range(6): y=smooth(y,1,fingers*(.9 if k%2==0 else -.94))
+    J=dict(J)
+    for s in 'LR':
+        for k,b in {'shoulder':'upperarm01','elbow':'lowerarm01','hand':'wrist','upper-leg':'upperleg01','knee':'lowerleg01','ankle':'foot'}.items(): J[s.lower()+'-'+k]=B[b+'.'+s][2]
+    return y,J
+
+# --- Finer skin: everything but the fingers is coarse in MakeHuman. Those faces become four each (Catmull-Clark) when the
+# figure is loaded, in body3d.js: that's half the size to download. Here it's only done to know how tall the result is.
+tips_=weight(lambda b:b.startswith('finger'))[used]
+G=[[new[i] for i in f] for f in F]; split=[h or tips_[f].max()<.5 for f,h in zip(G,head_fine(G))]
+G=[f for f,w in zip(G,split) if w]+[f for f,w in zip(G,split) if not w]; many=sum(split); G=halved(G,[True]*many+[False]*(len(G)-many)); coarse=G['given']
+
+out={'faces':b64([f+[65535]*(4-len(f)) for f in coarse],'<u2'),'split':int(many),'weights':b64((np.stack([s[used] for s in S],1)*255).round(),'u1'),'people':{}}
 # Each person is made once as the standard, and then once with each way added, all in the same steps.
 for sex,way,more in [(s,i,m) for s in('male','female') for i,m in enumerate([0,*ways(s)])]:
-    v=V+more+sum(target(f'{r}-{sex}-young') for r in('african','asian','caucasian'))/3+target(f'universal-{sex}-young-averagemuscle-averageweight')
+    v=V+more+sum(target(f'{r}-{sex}-young') for r in('african','asian','caucasian'))/3+body(sex)
+    v=head_shape(v,sex)
     J={k:v[sorted(i)].mean(0) for k,i in joints.items()}
+    v,J=sized(v,J,sex)
     x=v[used]
-    x=smooth(x,6,None)
+    x=x+(smooth(x,6,None)-x)*head_neck()[:,None]; x=head_nape(x)
     # Chest: no detail. Smoothed by distance, not by mesh, which is very dense there.
-    area=np.linalg.norm(np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]),axis=1); aw=np.zeros(n)
-    for k in range(3): np.add.at(aw,T[:,k],area)
+    big_=np.linalg.norm(np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]),axis=1); aw=np.zeros(n)
+    for k in range(3): np.add.at(aw,T[:,k],big_)
     for side in (-1,1):
-        ids=np.where((breast[used]>.3)&(x[:,0]*side>0))[0]; 
+        ids=np.where((breast[used]>.3)&(x[:,0]*side>0))[0]
         if not way: tips[side]=ids[np.argmax(x[ids,2])]  # the same point for every way, or it jumps
         tip=x[tips[side]]
         for _ in range(3):
             d=np.linalg.norm(x-tip,axis=1); I=np.where(d<1)[0]; w=np.exp(-(d[I]/.5)**4)
             D=((x[I][:,None]-x[None])**2).sum(2); K=np.exp(-D/(2*.17**2))*aw
             y=x.copy(); y[I]+=(K@x/K.sum(1,keepdims=True)-x[I])*w[:,None]; x=y
-    # Head: a plain egg with no face, a low-order surface through the outside of the head.
-    hw=head[used]; H=hw>.9
-    c=(x[H].max(0)+x[H].min(0))/2; d=x-c; r=np.linalg.norm(d,axis=1); u=d/r[:,None]
-    B=np.stack([u[:,0]**i*u[:,1]**j*u[:,2]**k for i in(0,2) for j in range(4) for k in range(4) if i+j+k<=3],1)
-    ok=H.copy()
-    for _ in range(8):
-        q=np.linalg.lstsq(B[ok],r[ok],rcond=None)[0]; ok=H&(r>B@q-.15)
-    t=np.clip((hw-.35)/.5,0,1); t=t*t*(3-2*t)
-    x=c+u*(r+(B@q-r)*t)[:,None]
-    m=np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]); inside=(t[T].min(1)>.5)&((m*(x[T].mean(1)-c)).sum(1)<=0)
-    if not way: drop=inside if drop is None else drop|inside
-    # Arms lowered a little, as in the check-in photos.
-    for k,side in ((0,'r'),(1,'l')):
-        c=J[side+'-shoulder'].copy(); a=np.radians(17)*(1 if side=='r' else -1); w=S[k][used]
-        def turn(q,w):
-            b=a*w; d=q-c; o=q.copy()
-            o[...,0]=c[0]+d[...,0]*np.cos(b)-d[...,1]*np.sin(b); o[...,1]=c[1]+d[...,0]*np.sin(b)+d[...,1]*np.cos(b); return o
-        x=turn(x,w)
-        for j in J:
-            if j.startswith(side+'-') and ('elbow' in j or 'hand' in j): J[j]=turn(J[j],1.)
-    lo=x[:,1].min(); h=x[:,1].max()-lo
+    x,J=posed(v,plain(x,J),J)
+    y=finer(x,G)[:,1]; lo=y.min(); h=y.max()-lo
     N=lambda p:((np.array(p)-[0,lo,0])/h)
     x=N(x)
     jj={k:N(J[k]).round(5).tolist() for k in J if any(s in k for s in('shoulder','elbow','hand','upper-leg','knee','ankle'))}
     if way:
-        moves.append(x-plain); bones.append([(np.array(jj[k])-J0[k]).round(5).tolist() for k in J0])
+        moves.append(x-standard); bones.append([(np.array(jj[k])-J0[k]).round(5).tolist() for k in J0])
         if way==WAYS:
-            at,d=spread(plain,np.stack([s[used] for s in S],1),moves); big=np.abs(d).max((1,2))
+            at,d=spread(standard,np.stack([s[used] for s in S],1),moves); big=np.abs(d).max((1,2))
             out['people'][sex]['ways']={'at':b64(at,'<u2'),'size':big.round(6).tolist(),'moves':b64((d/big[:,None,None]*32767).round(),'<i2'),'joints':{k:[b[i] for b in bones] for i,k in enumerate(J0)}}
         continue
-    plain,J0,moves,bones=x,jj,[],[]
-    out['people'][sex]={'xyz':base64.b64encode((x*30000).round().astype('<i2').tobytes()).decode(),'joints':jj}
-out['tris']=base64.b64encode(T[~drop].astype('<u2').tobytes()).decode()
-out['weights']=base64.b64encode((np.stack([s[used] for s in S],1)*255).round().astype('u1').tobytes()).decode()
+    standard,J0,moves,bones=x,jj,[],[]
+    out['people'][sex]={'xyz':b64((x*30000).round(),'<i2'),'joints':jj}
 json.dump(out,open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'site/body3d.json'),'w'),separators=(',',':'))
