@@ -17,7 +17,7 @@ const sum = v => v.reduce((a, b) => a + b, 0);
 
 /// How far apart the shoulders look, as a share of the height. Sideways, one often isn't found: that counts as none.
 export function across(j) {
-  const all = Object.values(j), l = j.leftShoulder, r = j.rightShoulder;
+  const all = Object.entries(j).filter(([k]) => !/ear|nose/i.test(k)).map(e => e[1]), l = j.leftShoulder, r = j.rightShoulder;
   if (all.length < 5) return null;
   if (!l || !r) return 0;
   const ys = all.map(p => p.y), tall = Math.max(...ys) - Math.min(...ys);
@@ -103,11 +103,10 @@ const BANDS = { chest: [25, 28], waist: [37, 41], highHips: [42, 46], hips: [48,
 export function measureTurn(samples, arms, p, usualLevels = null) {
   const few = { problem: 'Too little of it showed all of you, from head to feet.' }, round = { problem: 'It didn’t see you turn all the way round.' };
   // Which way round comes from every moment, also those with the head out of the picture.
-  const all = angles(samples), measurable = framed(samples);
-  if (measurable.length < FEWEST) return few;
+  const all = angles(samples), seen = framed(samples);
+  if (seen.length < FEWEST) return few;
   if (!all) return round;
-  const angle = measurable.map(f => all[f.index]), seen = placed(measurable.map(f => ({ ...samples[f.index], ...f })), angle);
-  if (!seen) return few;
+  const angle = seen.map(f => all[f.index]);
 
   // One set of levels for the whole turn, from the moments facing the camera.
   const near = (v, i) => Math.abs(v(angle[i])) > 0.9;
@@ -138,23 +137,38 @@ export function measureTurn(samples, arms, p, usualLevels = null) {
       return rows.length ? [[angle[i], sum(rows) / rows.length / s.height]] : [];
     });
     const m = meanWidth(w);
-    if (m === null) delete out[part]; else out[part] = Math.PI * m * p.heightCm;
+    if (m === null) delete out[part]; else out[part] = Math.PI * m * p.heightCm * EARS_TO_ANKLES * HEIGHT;
   }
   return { sizes: out, asPhotos, frames: seen.length };
 }
 
-/// The moments that can be measured: where the neck is, and how far the ankles are below it. Side-on, often only the
-/// near shoulder is found, which looks higher than the far one; so the neck comes from the moments just before and
-/// after that show both, and the ankles too. Feet out of the picture don't do, and neither does a stoop.
+// The scale comes from the ears and ankles. People come nearer as they turn, until their head leaves the picture; a
+// raised elbow can be higher than the crown, and raised arms take the shoulders with them. And from two metres, feet
+// pointing at a camera at hip height look a good 5% of the height lower than they are. Ears and ankles are in the
+// middle of the body, whichever way it faces.
+
+/// From ears to ankles, as the joints are found, as a share of the real height. Roughly: the tape sets the level.
+const EARS_TO_ANKLES = 0.86;
+/// Outline from crown to feet in a photo, in spans from ears to ankles, and how much of it is above the ears. The levels
+/// and the photos' sums go by the outline.
+const HEIGHT = 1.214, ABOVE_EARS = 0.093;
+
+/// The moments that can be measured, with crown and feet where the ears and ankles say they are. Feet out of the picture
+/// don't do, and neither does a stoop.
 function framed(samples) {
-  const mid = (a, b) => samples.flatMap(({ time, joints: j }) => (j[a] && j[b] ? [[time, (j[a].y + j[b].y) / 2]] : []));
-  const necks = mid('leftShoulder', 'rightShoulder'), ankles = mid('leftAnkle', 'rightAnkle');
-  if (necks.length < 12 || ankles.length < 12) return [];
-  const neck = steady(necks), ankle = steady(ankles);
-  return samples.flatMap(({ time: t, shape: s }, index) => {
+  const ears = samples.flatMap(({ time, joints: j }) => {
+    const y = [j.leftEar, j.rightEar].filter(Boolean).map(p => p.y);
+    return y.length ? [[time, sum(y) / y.length]] : [];
+  });
+  // The nearer one looks lower, so only both will do.
+  const ankles = samples.flatMap(({ time, joints: j }) => (j.leftAnkle && j.rightAnkle ? [[time, (j.leftAnkle.y + j.rightAnkle.y) / 2]] : []));
+  if (ears.length < 12 || ankles.length < 12) return [];
+  const ear = steady(ears), ankle = steady(ankles);
+  return samples.flatMap(({ time: t, shape: s, joints }, index) => {
     if (!s || s.height < 150 || s.top + s.height >= s.maskHeight) return [];
-    const n = at(t, neck), span = at(t, ankle) - n, here = necks.find(p => p[0] === t);
-    return span > 0.5 * s.height && span < s.height && !(here && Math.abs(here[1] - n) > 0.06 * span) ? [{ index, neck: n, span }] : [];
+    const e = at(t, ear), span = at(t, ankle) - e, here = ears.find(p => p[0] === t);
+    if (!(span > 0.6 * s.height && span < s.height) || (here && Math.abs(here[1] - e) > 0.06 * span)) return [];
+    return [{ index, joints, shape: s.reframed(Math.round(e - ABOVE_EARS * span), Math.round(HEIGHT * span)) }];
   });
 }
 
@@ -171,16 +185,6 @@ function at(t, v) {
   if (j < 0) return v[v.length - 1][1];
   if (!j || v[j][0] <= v[j - 1][0]) return v[j][1];
   return v[j - 1][1] + (v[j][1] - v[j - 1][1]) * (t - v[j - 1][0]) / (v[j][0] - v[j - 1][0]);
-}
-
-/// Crown and feet by the joints. People come nearer as they turn, until their head leaves the picture; an elbow can be
-/// higher than the crown; and toes pointing at the camera look lower than they are. So how far the crown is above the
-/// neck, and the soles below the ankles, comes from the moments facing the camera that show all of it.
-function placed(f, angle) {
-  const whole = f.filter((s, i) => Math.cos(angle[i]) > 0.9 && s.shape.isWhole);
-  if (whole.length < 3) return null;
-  const above = median(whole.map(s => (s.neck - s.shape.top) / s.span)), below = median(whole.map(s => (s.shape.top + s.shape.height - s.neck) / s.span));
-  return f.map(s => ({ ...s, shape: s.shape.reframed(Math.round(s.neck - above * s.span), Math.round((above + below) * s.span)) }));
 }
 
 /// The middle value for each key that's there in most of them.
@@ -200,23 +204,31 @@ export function meanWidth(w) {
   const rows = w.map(([a]) => [1, Math.cos(2 * a), Math.sin(2 * a), Math.cos(4 * a)]), n = w.length;
   // Someone who pauses shouldn't count for more in that direction.
   const share = w.map((_, i) => Math.min(Math.max((w[Math.min(i + 1, n - 1)][0] - w[Math.max(i - 1, 0)][0]) / 2, 0.01), 0.3));
-  let say = Array(n).fill(1), mean = 0;
-  for (let k = 0; k < 30; k++) {
-    const fit = solved(rows, w.map(x => x[1]), say.map((s, i) => s * share[i]));
-    if (!fit) return null;
-    mean = fit[0];
-    const off = w.map((x, i) => x[1] - sum(fit.map((f, j) => f * rows[i][j]))), below = off.filter(o => o < 0).map(o => -o);
-    if (!below.length) break;
-    const far = Math.max(6 * median(below), 0.02 * mean);
-    say = off.map(o => { const v = o / far; return Math.abs(v) < 1 ? (1 - v * v) ** 2 * (o > 0 ? 0.5 : 1) : o > 0 ? 0 : 0.05; });
+  const y = w.map(x => x[1]);
+  let say = Array(n).fill(1), fit;
+  const again = () => { fit = solved(rows, y, say.map((s, i) => s * share[i])); return !!fit; };
+  const off = () => y.map((v, i) => v - sum(fit.map((f, j) => f * rows[i][j])));
+  // First a curve with a fifth of the widths below it: arms can join in for nearly half of the turn.
+  for (let k = 0; k < 40; k++) {
+    if (!again()) return null;
+    say = off().map(o => (o > 0 ? 0.2 : 0.8) / Math.max(Math.abs(o), 0.002));
   }
-  return mean;
+  for (let k = 0; k < 30; k++) {
+    // How much the widths scatter without the arms: from what's below the curve.
+    const o = off(), below = o.filter(v => v < 0).map(v => -v);
+    if (!below.length) break;
+    const far = Math.max(4 * median(below), 0.03 * fit[0]);
+    say = o.map(v => { const q = v / far; return Math.abs(q) < 1 ? (1 - q * q) ** 2 * (v > 0 ? 0.5 : 1) : v > 0 ? 0 : 0.05; });
+    if (!again()) return null;
+  }
+  return fit[0];
 }
 
-/// Weighted least squares.
+/// Weighted least squares. The lopsided and the shorter wave are held back a little: they're small in a body.
 function solved(x, y, w) {
   const n = x[0].length, a = Array.from({ length: n }, () => Array(n + 1).fill(0));
   x.forEach((r, k) => { for (let i = 0; i < n; i++) { for (let j = 0; j < n; j++) a[i][j] += w[k] * r[i] * r[j]; a[i][n] += w[k] * r[i] * y[k]; } });
+  for (let i = 2; i < n; i++) a[i][i] += 0.02 * a[0][0];
   for (let i = 0; i < n; i++) {
     let p = i;
     for (let r = i + 1; r < n; r++) if (Math.abs(a[r][i]) > Math.abs(a[p][i])) p = r;

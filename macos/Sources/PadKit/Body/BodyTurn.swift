@@ -46,9 +46,10 @@ public enum BodyTurn {
     /// How far apart the shoulders look, as a share of the height. Left and right don't matter: seen from behind,
     /// they're easily mixed up. Sideways, one hides the other and often isn't found at all: that counts as none.
     static func across(_ f: BodyFrame) -> Double? {
-        guard f.joints.count >= 5 else { return nil }
-        guard let l = f.joints[.leftShoulder], let r = f.joints[.rightShoulder] else { return 0 }
-        let ys = f.joints.values.map(\.y)
+        let body = f.joints.filter { $0.key != .leftEar && $0.key != .rightEar }
+        guard body.count >= 5 else { return nil }
+        guard let l = body[.leftShoulder], let r = body[.rightShoulder] else { return 0 }
+        let ys = body.values.map(\.y)
         guard let top = ys.min(), let bottom = ys.max(), bottom > top else { return nil }
         return abs(l.x - r.x) / (bottom - top)
     }
@@ -143,7 +144,7 @@ public enum BodyTurn {
         guard framed.count >= 24 else { throw Problem.tooFew }
         guard let all else { throw Problem.notRound }
         let angle = framed.map { all[$0.index] }
-        var seen = try placed(framed.map { (sample: samples[$0.index], shape: $0.shape, neck: $0.neck, span: $0.span) }, angle)
+        var seen = framed.map { (sample: samples[$0.index], shape: $0.shape) }
 
         // One set of levels for the whole turn, from the moments facing the camera.
         let facing = seen.indices.filter { abs(cos(angle[$0])) > 0.9 }
@@ -177,30 +178,42 @@ public enum BodyTurn {
                 }
                 return rows.isEmpty ? nil : (angle[i], rows.reduce(0, +) / Double(rows.count) / h)
             }
-            out.sizes[part] = meanWidth(w).map { .pi * $0 * profile.heightCm }
+            out.sizes[part] = meanWidth(w).map { .pi * $0 * profile.heightCm * earsToAnkles * heightOfSpan }
         }
         return out
     }
 
-    /// The moments that can be measured: where the neck is, and how far the ankles are below it. Side-on, often only
-    /// the near shoulder is found, which looks higher than the far one; so the neck comes from the moments just before
-    /// and after that show both, and the ankles too. Feet out of the picture don't do, and neither does a stoop.
-    private static func framed(_ samples: [Sample]) -> [(index: Int, shape: BodyShape, neck: Double, span: Double)] {
-        func middle(_ a: BodyJoint, _ b: BodyJoint) -> [(time: Double, y: Double)] {
-            samples.compactMap { s in
-                guard let a = s.frame.joints[a], let b = s.frame.joints[b] else { return nil }
-                return (s.time, (a.y + b.y) / 2)
-            }
+    // The scale comes from the ears and ankles. People come nearer as they turn, until their head leaves the picture;
+    // a raised elbow can be higher than the crown, and raised arms take the shoulders with them. And from two metres,
+    // feet pointing at a camera at hip height look a good 5% of the height lower than they are. Ears and ankles are in
+    // the middle of the body, whichever way it faces.
+
+    /// From ears to ankles, as the joints are found, as a share of the real height. Roughly: the tape sets the level.
+    private static let earsToAnkles = 0.86
+    /// Outline from crown to feet in a photo, in spans from ears to ankles, and how much of it is above the ears. The
+    /// levels and the photos' sums go by the outline.
+    private static let heightOfSpan = 1.214, aboveEars = 0.093
+
+    /// The moments that can be measured, with crown and feet where the ears and ankles say they are. Feet out of the
+    /// picture don't do, and neither does a stoop.
+    private static func framed(_ samples: [Sample]) -> [(index: Int, shape: BodyShape)] {
+        let ears = samples.compactMap { s -> (time: Double, y: Double)? in
+            let y = [s.frame.joints[.leftEar], s.frame.joints[.rightEar]].compactMap { $0?.y }
+            return y.isEmpty ? nil : (s.time, y.reduce(0, +) / Double(y.count))
         }
-        let necks = middle(.leftShoulder, .rightShoulder), ankles = middle(.leftAnkle, .rightAnkle)
-        guard necks.count >= 12, ankles.count >= 12 else { return [] }
-        let neck = steady(necks), ankle = steady(ankles)
+        // The nearer one looks lower, so only both will do.
+        let ankles = samples.compactMap { s -> (time: Double, y: Double)? in
+            guard let l = s.frame.joints[.leftAnkle], let r = s.frame.joints[.rightAnkle] else { return nil }
+            return (s.time, (l.y + r.y) / 2)
+        }
+        guard ears.count >= 12, ankles.count >= 12 else { return [] }
+        let ear = steady(ears), ankle = steady(ankles)
         return samples.indices.compactMap { i in
             guard let s = BodyShape(samples[i].frame.mask), s.height >= 150, s.top + s.height < s.maskHeight else { return nil }
-            let t = samples[i].time, n = at(t, neck), span = at(t, ankle) - n
-            guard span > 0.5 * Double(s.height), span < Double(s.height) else { return nil }
-            if let here = necks.first(where: { $0.time == t }), abs(here.y - n) > 0.06 * span { return nil }
-            return (i, s, n, span)
+            let t = samples[i].time, e = at(t, ear), span = at(t, ankle) - e
+            guard span > 0.6 * Double(s.height), span < Double(s.height) else { return nil }
+            if let here = ears.first(where: { $0.time == t }), abs(here.y - e) > 0.06 * span { return nil }
+            return (i, s.reframed(top: Int((e - aboveEars * span).rounded()), height: Int((heightOfSpan * span).rounded())))
         }
     }
 
@@ -216,18 +229,6 @@ public enum BodyTurn {
         guard let j = v.firstIndex(where: { $0.time >= t }) else { return v[v.count - 1].y }
         guard j > 0, v[j].time > v[j - 1].time else { return v[j].y }
         return v[j - 1].y + (v[j].y - v[j - 1].y) * (t - v[j - 1].time) / (v[j].time - v[j - 1].time)
-    }
-
-    /// Crown and feet by the joints. People come nearer as they turn, until their head leaves the picture; an elbow
-    /// can be higher than the crown; and toes pointing at the camera look lower than they are. So how far the crown is
-    /// above the neck, and the soles below the ankles, comes from the moments facing the camera that show all of it.
-    private static func placed(_ f: [(sample: Sample, shape: BodyShape, neck: Double, span: Double)], _ angle: [Double]) throws -> [(sample: Sample, shape: BodyShape)] {
-        let whole = f.indices.filter { cos(angle[$0]) > 0.9 && f[$0].shape.isWhole }.map { f[$0] }
-        guard whole.count >= 3 else { throw Problem.tooFew }
-        func usual(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
-        let above = usual(whole.map { ($0.neck - Double($0.shape.top)) / $0.span })
-        let below = usual(whole.map { (Double($0.shape.top + $0.shape.height) - $0.neck) / $0.span })
-        return f.map { (sample: $0.sample, shape: $0.shape.reframed(top: Int(($0.neck - above * $0.span).rounded()), height: Int(((above + below) * $0.span).rounded()))) }
     }
 
     /// The middle value for each key that's there in most of them.
@@ -248,25 +249,33 @@ public enum BodyTurn {
         let rows = w.map { [1, cos(2 * $0.angle), sin(2 * $0.angle), cos(4 * $0.angle)] }
         // Someone who pauses shouldn't count for more in that direction.
         let share = w.indices.map { i in min(max((w[min(i + 1, w.count - 1)].angle - w[max(i - 1, 0)].angle) / 2, 0.01), 0.3) }
-        var say = [Double](repeating: 1, count: w.count), mean = 0.0
-        for _ in 0..<30 {
-            guard let fit = solved(rows, w.map(\.width), zip(say, share).map(*)) else { return nil }
-            mean = fit[0]
-            let off = w.indices.map { i in w[i].width - zip(fit, rows[i]).reduce(0) { $0 + $1.0 * $1.1 } }
-            // How much the widths scatter without the arms: from what's below the curve.
-            let below = off.filter { $0 < 0 }.map { -$0 }.sorted()
-            guard !below.isEmpty else { break }
-            let far = max(6 * below[below.count / 2], 0.02 * mean)
-            say = off.map { o in let v = o / far; return abs(v) < 1 ? (1 - v * v) * (1 - v * v) * (o > 0 ? 0.5 : 1) : o > 0 ? 0 : 0.05 }
+        let y = w.map(\.width)
+        func curve(_ say: [Double]) -> [Double]? { solved(rows, y, zip(say, share).map(*)) }
+        func off(_ fit: [Double]) -> [Double] { w.indices.map { i in y[i] - zip(fit, rows[i]).reduce(0) { $0 + $1.0 * $1.1 } } }
+        // First a curve with a fifth of the widths below it: arms can join in for nearly half of the turn.
+        guard var fit = curve([Double](repeating: 1, count: w.count)) else { return nil }
+        for _ in 0..<39 {
+            guard let f = curve(off(fit).map { ($0 > 0 ? 0.2 : 0.8) / max(abs($0), 0.002) }) else { return nil }
+            fit = f
         }
-        return mean
+        for _ in 0..<30 {
+            // How much the widths scatter without the arms: from what's below the curve.
+            let o = off(fit), below = o.filter { $0 < 0 }.map { -$0 }.sorted()
+            guard !below.isEmpty else { break }
+            let far = max(4 * below[below.count / 2], 0.03 * fit[0])
+            let say = o.map { o in let v = o / far; return abs(v) < 1 ? (1 - v * v) * (1 - v * v) * (o > 0 ? 0.5 : 1) : o > 0 ? 0 : 0.05 }
+            guard let f = curve(say) else { return nil }
+            fit = f
+        }
+        return fit[0]
     }
 
-    /// Weighted least squares.
+    /// Weighted least squares. The lopsided and the shorter wave are held back a little: they're small in a body.
     private static func solved(_ x: [[Double]], _ y: [Double], _ w: [Double]) -> [Double]? {
         let n = x[0].count
         var a = [[Double]](repeating: [Double](repeating: 0, count: n + 1), count: n)
         for (k, r) in x.enumerated() { for i in 0..<n { for j in 0..<n { a[i][j] += w[k] * r[i] * r[j] }; a[i][n] += w[k] * r[i] * y[k] } }
+        for i in 2..<n { a[i][i] += 0.02 * a[0][0] }
         for i in 0..<n {
             guard let p = (i..<n).max(by: { abs(a[$0][i]) < abs(a[$1][i]) }), abs(a[p][i]) > 1e-9 else { return nil }
             a.swapAt(i, p)

@@ -24,9 +24,8 @@ final class BodyTurnTests: XCTestCase {
     func testTorsoSizesFollowTheTape() throws {
         let r = try BodyTurn.measure(Self.samples, profile: profile)
         for (name, cm) in Self.fixture.truth where name != "chest" {
-            // A little low: near the camera, the feet make a person look taller than they are. The tape sets the level.
             let share = try XCTUnwrap(r.sizes[BodyPart(rawValue: name)!]) / cm
-            XCTAssertTrue((0.92...1.01).contains(share), "\(name) \(share)")
+            XCTAssertTrue((0.95...1.03).contains(share), "\(name) \(share)")
         }
     }
 

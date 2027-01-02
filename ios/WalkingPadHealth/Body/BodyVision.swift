@@ -37,7 +37,7 @@ final class BodyVision {
         do { try handler.perform([pose]) } catch { return nil }
         let h = Self.maskHeight
         let w = max(1, Int((Double(h) * Double(CVPixelBufferGetWidth(photo)) / Double(CVPixelBufferGetHeight(photo))).rounded()))
-        let people = (pose.results ?? []).map { Self.joints(in: $0, width: w, height: h) }.filter { $0.count >= 5 }
+        let people = (pose.results ?? []).map { Self.joints(in: $0, width: w, height: h) }.filter { $0.keys.filter { $0 != .leftEar && $0 != .rightEar }.count >= 5 }
         // The biggest person is the one being measured.
         let main = people.max { Self.span($0) < Self.span($1) } ?? [:]
         let big = people.filter { Self.span($0) > Self.span(main) * 0.4 }.count
@@ -108,6 +108,7 @@ final class BodyVision {
         .neck: .neck, .leftShoulder: .leftShoulder, .rightShoulder: .rightShoulder, .leftElbow: .leftElbow, .rightElbow: .rightElbow,
         .leftWrist: .leftWrist, .rightWrist: .rightWrist, .leftHip: .leftHip, .rightHip: .rightHip, .leftKnee: .leftKnee,
         .rightKnee: .rightKnee, .leftAnkle: .leftAnkle, .rightAnkle: .rightAnkle,
+        .leftEar: .leftEar, .rightEar: .rightEar,
     ]
 
     /// Vision counts from the bottom left, 0 to 1; outlines count pixels from the top left.
