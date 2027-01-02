@@ -28,6 +28,11 @@ function between(stops, v) {
   }
   return stops[stops.length - 1][1];
 }
+/// The same as a table, for using at every point of the figure: goes from 0 to `end`.
+function table(f, end = 1) {
+  const n = 256, t = Float32Array.from({ length: n + 2 }, (_, i) => f(i / n * end));
+  return v => { const x = Math.min(Math.max(v / end, 0), 1) * n, i = x | 0; return t[i] + (t[i + 1] - t[i]) * (x - i); };
+}
 
 /// The outline a tape would follow: the convex hull.
 function hull(p) {
@@ -46,236 +51,471 @@ function filled(known) {
   return s;
 }
 
-/// Where an outline (closed rings, the person 1 tall, feet at 0) is body at a height: [[from, to], ...].
-function spans(rings, y) {
-  const x = [];
-  for (const r of rings) for (let i = 0; i < r.length; i++) {
-    const [a, b] = r[i], [c, d] = r[(i + 1) % r.length];
-    if ((b > y) !== (d > y)) x.push(a + (c - a) * (y - b) / (d - b));
-  }
-  x.sort((a, b) => a - b);
-  return Array.from({ length: x.length >> 1 }, (_, i) => [x[i * 2], x[i * 2 + 1]]);
-}
-const STEPS = Array.from({ length: 41 }, (_, i) => 0.10 + i * 0.02);  // ankles to chin
 const limit = (v, by) => Math.min(Math.max(v, -by), by);
 const mean = v => v.reduce((a, b) => a + b, 0) / v.length;
+/// The usual one of a few readings, leaving out what couldn't be read (NaN). With three or more, one bad photo has no say.
+function usual(v) {
+  const s = v.filter(Number.isFinite).sort((a, b) => a - b), n = s.length;
+  return !n ? NaN : n < 3 ? mean(s) : (s[(n - 1) >> 1] + s[n >> 1]) / 2;
+}
 /// Without jumps from one step to the next.
 const smooth = v => v.map((x, i) => ((v[i - 1] ?? x) + 2 * x + (v[i + 1] ?? x)) / 4);
-/// Fills what isn't known (NaN) from above and below.
+/// Fills what isn't known (NaN) from above and below. All 0 when nothing is.
 function bridged(v) {
   const known = v.flatMap((x, i) => (Number.isFinite(x) ? [i] : []));
   return v.map((x, i) => {
-    if (Number.isFinite(x)) return x;
+    if (Number.isFinite(x) || !known.length) return known.length ? x : 0;
     const b = known.find(k => k > i), a = known.findLast(k => k < i);
     return a === undefined ? v[b] : b === undefined ? v[a] : v[a] + (v[b] - v[a]) * (i - a) / (b - a);
   });
 }
-
-/// How high the shoulders meet the neck, from how wide the body is from the front at a height. Null when it isn't clear.
-function slope(wide) {
-  const at = [0.20, 0.14].map(w => { for (let y = 0.88; y > 0.76; y -= 0.002) if (wide(y) > w) return y; return NaN; });
-  return wide(0.88) < 0.12 && at.every(Number.isFinite) ? mean(at) : null;
+/// Solves a * x = b for a small symmetric matrix.
+function solved(a, b) {
+  const n = b.length, m = a.map((r, i) => [...r, b[i]]);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) { const k = m[j][i] / m[i][i]; for (let c = i; c <= n; c++) m[j][c] -= k * m[i][c]; }
+  const x = Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) x[i] = (m[i][n] - m[i].reduce((t, v, j) => (j > i && j < n ? t + v * x[j] : t), 0)) / m[i][i];
+  return x;
 }
 
+// MARK: Reading an outline
+// Someone's outlines and the figure's own are read by the same rules, and only the differences count: a reading that is
+// always a little high or low does no harm.
+
+/// An outline is looked at row by row, this far apart (the person is 1 tall). Row i is at height i * ROW.
+const ROW = 0.004, ROWS = 250;
+const STEPS = Array.from({ length: 41 }, (_, i) => 0.10 + i * 0.02);  // ankles to chin
+const wide = r => r[1] - r[0], centre = r => (r[0] + r[1]) / 2;
+const steps = (from, to) => Array.from({ length: Math.round((to - from) / ROW) + 1 }, (_, i) => from + i * ROW);
+
+/// Where an outline (closed rings, feet at 0) is body in each row: [[from, to], ...].
+function rowsOf(rings) {
+  const x = Array.from({ length: ROWS }, () => []);
+  for (const r of rings) for (let i = 0; i < r.length; i++) {
+    const [a, b] = r[i], [c, d] = r[(i + 1) % r.length];
+    for (let n = Math.max(Math.floor(Math.min(b, d) / ROW), 0); n < ROWS && n * ROW < Math.max(b, d); n++) {
+      const y = n * ROW;
+      if ((b > y) !== (d > y)) x[n].push(a + (c - a) * (y - b) / (d - b));
+    }
+  }
+  return x.map(v => { v.sort((a, b) => a - b); return Array.from({ length: v.length >> 1 }, (_, i) => [v[i * 2], v[i * 2 + 1]]); });
+}
+const row = (rows, y) => rows[Math.min(Math.round(y / ROW), ROWS - 1)];
+const turned = rows => rows.map(r => r.map(([a, b]) => [-b, -a]).reverse());
+
+/// From the front: how wide the trunk is at each step, how far each leg is from the middle, and single things. NaN is not seen.
+function readFront(rows) {
+  const body = y => { const r = row(rows, y).find(([a, b]) => a <= 0.01 && b >= -0.01); return r ? wide(r) : NaN; };
+  // Hands hang further out than this.
+  const hips = y => { const r = row(rows, y).filter(s => Math.abs(centre(s)) < 0.12); return r.length ? r.at(-1)[1] - r[0][0] : NaN; };
+  const legs = y => { const r = row(rows, y).filter(s => Math.abs(centre(s)) < 0.17 && wide(s) > 0.025); return r.length === 2 && r[0][1] < 0.03 && r[1][0] > -0.03 ? r : null; };
+  // How high the shoulders meet the neck, from how wide the body is.
+  const at = [0.20, 0.14].map(w => steps(0.76, 0.88).findLast(y => body(y) > w) ?? NaN);
+  const split = steps(0.34, 0.56), crotch = legs(split[0]) ? split.find(y => !legs(y)) ?? NaN : NaN;
+  // How far the arms are held out: the line through their middle, from elbow to wrist or so.
+  const arm = [-1, 1].map(side => {
+    const p = steps(0.52, 0.70).flatMap(y => { const r = row(rows, y).filter(s => s[0] * s[1] > 0 && centre(s) * side > 0.1).at(side < 0 ? 0 : -1); return r ? [[y, centre(r) * side]] : []; });
+    if (p.length < 15) return NaN;
+    const my = mean(p.map(q => q[0])), mx = mean(p.map(q => q[1]));
+    return -Math.atan(p.reduce((t, [y, x]) => t + (x - mx) * (y - my), 0) / p.reduce((t, [y]) => t + (y - my) ** 2, 0));
+  });
+  const neck = Math.min(...steps(0.82, 0.90).map(body).filter(Number.isFinite));
+  return {
+    width: STEPS.map(y => (y > 0.47 && y < 0.69 ? hips(y) : NaN)), apart: STEPS.map(y => { const r = y < 0.43 ? legs(y) : null; return r ? (centre(r[1]) - centre(r[0])) / 2 : NaN; }),
+    shoulders: body(0.88) < 0.12 ? mean(at) : NaN, broad: Math.max(...steps(0.77, 0.82).map(body)), crotch, arm: usual(arm),
+    neckWide: neck, headWide: Math.max(...steps(0.90, 0.98).map(body)),
+  };
+}
+
+/// From the side: the back and the front of the body at each step. The front is ahead, whichever way they faced.
+function readSide(rows) {
+  const reach = y => { const r = row(rows, y); return r.length ? [r[0][0], r.at(-1)[1]] : []; };
+  // Feet point forward: the middle of the feet is ahead of the shins.
+  const feet = [0.012, 0.02, 0.028].flatMap(reach), shin = reach(0.16);
+  if (!feet.length || !shin.length) return null;
+  if (Math.min(...feet) + Math.max(...feet) < shin[0] + shin[1]) rows = turned(rows);
+  // From the back to where the body ends: what's in front of a gap is an arm.
+  const edges = STEPS.map(y => row(rows, y).find(r => wide(r) > 0.03) ?? [NaN, NaN]);
+  const head = steps(0.82, 0.98).map(y => row(rows, y).find(r => wide(r) > 0.03) ?? [NaN, NaN]), n = k => Math.round((k - 0.82) / ROW);
+  // The chin is where the front falls back the most on the way down.
+  let chin = NaN, most = 0.02;
+  for (let i = n(0.845); i <= n(0.91); i++) { const d = head[i + 2][1] - head[i - 3][1]; if (d > most) { most = d; chin = 0.82 + i * ROW; } }
+  const neck = head.slice(0, n(0.90)).map(wide).filter(Number.isFinite), deep = head.slice(n(0.90)).map(wide).filter(Number.isFinite);
+  return { back: edges.map(e => e[0]), ahead: edges.map(e => e[1]), chin, neckDeep: Math.min(...neck), headDeep: Math.max(...deep) };
+}
+
+/// The usual of several readings, thing by thing.
+function together(reads) {
+  const r = reads.filter(Boolean);
+  return r.length ? Object.fromEntries(Object.keys(r[0]).map(k => [k, Array.isArray(r[0][k]) ? r[0][k].map((_, i) => usual(r.map(x => x[k][i]))) : usual(r.map(x => x[k]))])) : null;
+}
+
+const NAMES = Object.keys(PLACES);
+const LIMBS = [['r', 'shoulder', 'elbow', 'hand'], ['l', 'shoulder', 'elbow', 'hand'], ['r', 'upper-leg', 'knee', 'ankle'], ['l', 'upper-leg', 'knee', 'ankle']];
+
 class Figure {
-  /// `raise`: how much higher the shoulders are than the standard figure's, as a share of the height.
-  constructor(data, sex, raise = 0) {
-    const { xyz, joints: j } = data.people[sex];
+  /// The standard figure. `from` is for the ones fitted() makes: what's different about them.
+  constructor(data, sex, from = null) {
+    if (from) { Object.assign(this, from); return; }
+    const { xyz, joints: j, ways } = data.people[sex];
     this.tris = new Uint16Array(bytes(data.tris));
     this.weights = new Uint8Array(bytes(data.weights));
     this.base = Float32Array.from(new Int16Array(bytes(xyz)), v => v / 30000);
     this.count = this.base.length / 3;
-    Object.assign(this, { data, sex });
-    // The chin and the waist stay where they are, and what's between moves along.
-    const up = y => y + between([[0.62, 0], [0.84, raise], [0.89, 0]], y);
-    if (raise) for (let i = 1; i < this.base.length; i += 3) this.base[i] = up(this.base[i]);
-    this.bones = [['r', 'shoulder', 'elbow', 'hand'], ['l', 'shoulder', 'elbow', 'hand'], ['r', 'upper-leg', 'knee', 'ankle'], ['l', 'upper-leg', 'knee', 'ankle']]
-      .map(([s, ...n]) => n.map(k => { const [x, y, z] = j[`${s}-${k}`]; return [x, raise ? up(y) : y, z]; }));
-    // How far along its limb each point is, and where the middle of the limb is there.
-    this.along = this.bones.map((_, l) => {
-      const out = new Float32Array(this.count * 4);
-      for (let i = 0; i < this.count; i++) if (this.weights[i * 4 + l]) out.set(this.#nearest(l, this.#p(this.base, i)), i * 4);
-      return out;
-    });
+    this.bones = LIMBS.map(([s, ...n]) => n.map(k => j[`${s}-${k}`]));
+    this.ways = ways ? this.#waysOf(ways) : [];
+    this.fields = null;
+    this.own = false;
+  }
+
+  /// How people differ (see ways() in make-figure.py): for each way, how far every point and joint moves. They're kept at some
+  /// of the points, and the rest go along with the nearest of those on the same limb.
+  #waysOf({ at, size, moves, joints }) {
+    at = new Uint16Array(bytes(at)); moves = new Int16Array(bytes(moves));
+    const n = this.count, m = at.length, W = this.weights, B = this.base, out = size.map(() => new Float32Array(n * 3));
+    const order = Array.from(at, (_, i) => i).sort((a, b) => B[at[a] * 3 + 1] - B[at[b] * 3 + 1]), level = Float32Array.from(order, i => B[at[i] * 3 + 1]);
+    const near = new Int32Array(6), far = new Float64Array(6);
+    for (let i = 0; i < n; i++) {
+      const y = B[i * 3 + 1];
+      let lo = 0, hi = m, c = 0;
+      while (lo < hi) { const k = (lo + hi) >> 1; if (level[k] < y) lo = k + 1; else hi = k; }
+      far.fill(9);
+      // Outwards from the same height, until the height alone is further than the sixth nearest.
+      for (let a = lo - 1, b = lo; a >= 0 || b < m;) {
+        const up = b < m && (a < 0 || level[b] - y < y - level[a]), k = up ? b++ : a--, gap = (level[k] - y) ** 2;
+        if (gap > far[5]) break;
+        const q = at[order[k]];
+        let d = gap + (B[q * 3] - B[i * 3]) ** 2 + (B[q * 3 + 2] - B[i * 3 + 2]) ** 2;
+        for (let l = 0; l < 4; l++) d += ((W[q * 4 + l] - W[i * 4 + l]) / 2550) ** 2;
+        if (d >= far[5]) continue;
+        for (c = 5; c > 0 && far[c - 1] > d; c--) { far[c] = far[c - 1]; near[c] = near[c - 1]; }
+        far[c] = d; near[c] = order[k];
+      }
+      const least = far[0];
+      let all = 0;
+      for (c = 0; c < 6; c++) all += far[c] = Math.exp(-(far[c] - least) / 0.000392);
+      for (let w = 0; w < size.length; w++) for (let d = 0; d < 3; d++) {
+        let v = 0;
+        for (c = 0; c < 6; c++) v += far[c] * moves[(w * m + near[c]) * 3 + d];
+        out[w][i * 3 + d] = v / all / 32767 * size[w];
+      }
+    }
+    return out.map((move, w) => ({ move, bones: LIMBS.map(([s, ...k]) => k.map(b => joints[`${s}-${b}`][w])) }));
+  }
+
+  /// This figure with its points and joints moved by `f` ([x, y, z], the four limbs' shares) => [x, y, z].
+  #moved(f) {
+    const base = new Float32Array(this.base.length), W = this.weights;
+    for (let i = 0; i < this.count; i++) base.set(f(this.#p(this.base, i), [W[i * 4] / 255, W[i * 4 + 1] / 255, W[i * 4 + 2] / 255, W[i * 4 + 3] / 255]), i * 3);
+    return new Figure(null, null, { ...this, base, bones: this.bones.map((b, l) => b.map(p => f(p, [0, 1, 2, 3].map(k => +(k === l))))), along: null, middles: null });
+  }
+
+  /// This figure with so much of each way.
+  #mixed(much) {
+    const base = this.base.slice();
+    much.forEach((k, w) => { const m = this.ways[w].move; for (let i = 0; i < base.length; i++) base[i] += k * m[i]; });
+    const bones = this.bones.map((b, l) => b.map((p, n) => p.map((v, d) => v + much.reduce((t, k, w) => t + k * this.ways[w].bones[l][n][d], 0))));
+    return new Figure(null, null, { ...this, base, bones, along: null, middles: null });
   }
 
   #p(v, i) { return [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]; }
 
-  #nearest(limb, p) {
-    const [a, b, c] = this.bones[limb], t = (o, e) => dot(sub(p, o), sub(e, o)) / dot(sub(e, o), sub(e, o));
-    const first = t(a, b), second = t(b, c), lower = first + second > 1;  // past the joint's bisector, near enough
-    const k = lower ? Math.max(second, 0) : Math.min(first, 1), o = lower ? b : a, e = lower ? c : b;
-    return [lower ? 1 + k : k, ...o.map((v, i) => v + (e[i] - v) * k)];
-  }
-
-  /// This figure with its shoulders as high as in the outlines of one or more check-ins: the average, as in own().
-  raised(looks) {
-    const middle = s => { const m = s.find(([a, b]) => a <= 0.01 && b >= -0.01); return m ? m[1] - m[0] : NaN; };
-    const theirs = looks.map(l => (l.front ? slope(y => middle(spans(l.front, y))) : null)).filter(v => v !== null);
-    const mine = this.shoulders ??= slope(y => this.#across(y));
-    // Much further off than people differ, it's a raised arm or a bad outline.
-    const by = theirs.length && mine ? mean(theirs) - mine : 0;
-    return Math.abs(by) < 0.003 ? this : new Figure(this.data, this.sex, Math.min(Math.max(by, -0.045), 0.02));
-  }
-
-  /// How wide the body is from the front, arms included, without gaps from the middle.
-  #across(y) {
-    const s = [], T = this.tris, v = this.base;
-    for (let t = 0; t < T.length; t += 3) {
-      const x = [];
-      for (let e = 0; e < 3; e++) {
-        const a = T[t + e] * 3, b = T[t + (e + 1) % 3] * 3, p = v[a + 1], q = v[b + 1];
-        if ((p > y) !== (q > y)) x.push(v[a] + (v[b] - v[a]) * (y - p) / (q - p));
+  /// How far along its limb each point is, and where the middle of the limb is there.
+  get #alongs() {
+    return this.along ??= this.bones.map((bone, l) => {
+      const out = new Float32Array(this.count * 4), [a, b, c] = bone, u = sub(b, a), v = sub(c, b), uu = dot(u, u), vv = dot(v, v);
+      for (let i = 0; i < this.count; i++) {
+        if (!this.weights[i * 4 + l]) continue;
+        const p = this.#p(this.base, i), first = dot(sub(p, a), u) / uu, second = dot(sub(p, b), v) / vv;
+        const lower = first + second > 1, k = lower ? Math.max(second, 0) : Math.min(first, 1), o = lower ? b : a, d = lower ? v : u;  // past the joint's bisector, near enough
+        out[i * 4] = lower ? 1 + k : k;
+        for (let e = 0; e < 3; e++) out[i * 4 + 1 + e] = o[e] + d[e] * k;
       }
-      if (x.length) s.push([Math.min(...x), Math.max(...x)]);
+      return out;
+    });
+  }
+
+  // MARK: Fitting
+
+  /// This figure shaped like one person, for shape(). `sizes`: one check-in's sizes in cm, or those of two being compared:
+  /// they get one shape between them, as how someone stands isn't a change in size. `looks`: [{front, side}], the outlines of one or more
+  /// check-ins. What isn't known, or looks wrong, stays as it is in the standard figure.
+  fitted({ looks = [], sizes = [], heightCm }) {
+    const front = together(looks.map(l => (l?.front?.length ? readFront(rowsOf(l.front)) : null)));
+    const side = together(looks.map(l => (l?.side?.length ? readSide(rowsOf(l.side)) : null)));
+    const all = sizes.map(filled), known = Object.fromEntries(NAMES.flatMap(k => { const v = all.map(s => s[k]).filter(Boolean); return v.length ? [[k, mean(v)]] : []; }));
+    let f = this.#alike(known, heightCm, front, side, looks.length);
+    if (front) f = f.#standing(front, side);
+    if (front && side) f = f.#curved(known, heightCm, front, side);
+    f.own = !!(front && side);
+    return f;
+  }
+
+  /// First the ways people differ: as much of each as explains the sizes and the outlines best, without going further from
+  /// the standard than they make it.
+  #alike(known, heightCm, front, side, photos) {
+    const n = this.ways.length;
+    if (!n) return this;
+    // How much everything that can be read changes with each way. The same for everyone, so it's worked out once.
+    const mine = this.reads ??= this.#simple(), each = this.changes ??= this.ways.map((_, w) => { const r = this.#mixed(this.ways.map((_, i) => +(i === w))).#simple(); return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((x, i) => x - mine[k][i])])); });
+    let much = Array(n).fill(0), f = this;
+    for (let round = 0; round < 3; round++) {
+      const now = f.#simple(), look = front || side ? f.#looks() : null;
+      // The last unknown: clothes make an outline bigger all over.
+      const a = Array.from({ length: n + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => (i === j ? (i < n ? 1 : 625) : 0))), b = [...much.map(v => -v), 0];
+      const add = (off, off1, usual, clothes = 0) => {  // off: how far off, in the same unit as `usual`, how far off is normal
+        if (!Number.isFinite(off)) return;
+        const w = 1 / (usual * usual * (1 + (off / usual / 2.5) ** 2)), j = [...each.map(off1), clothes];  // what's far off counts less: it's probably wrong
+        for (let i = 0; i <= n; i++) { b[i] += w * j[i] * off; for (let k = 0; k <= n; k++) a[i][k] += w * j[i] * j[k]; }
+      };
+      NAMES.forEach((k, i) => { if (known[k]) add(known[k] / heightCm - now.size[i], e => e.size[i], 0.015 * now.size[i]); });
+      if (side) STEPS.forEach((y, i) => { if ((y > 0.19 && y < 0.41) || (y > 0.56 && y < 0.86)) add(side.ahead[i] - side.back[i] - now.depth[i], e => e.depth[i], 0.012, now.depth[i]); });
+      if (front) {
+        STEPS.forEach((y, i) => add(front.width[i] - look.front.width[i], e => e.width[i], 0.012, now.width[i]));
+        // Clothes and stance move the crotch by several cm from photo to photo.
+        add(front.crotch - look.front.crotch, e => e.high[0], Math.hypot(0.012, 0.025 / Math.sqrt(photos)));
+        add(front.shoulders - look.front.shoulders, e => e.high[1], 0.01);
+      }
+      const by = solved(a, b);
+      much = much.map((v, i) => limit(v + by[i], 2.5));
+      f = this.#mixed(much);
     }
-    s.sort((a, b) => a[0] - b[0]);
-    const whole = [];
-    for (const [a, b] of s) { const last = whole.at(-1); if (last && a <= last[1] + 1e-4) last[1] = Math.max(last[1], b); else whole.push([a, b]); }
-    const m = whole.find(([a, b]) => a <= 0 && b >= 0);
-    return m ? m[1] - m[0] : NaN;
+    return f;
   }
 
-  /// How a person's outlines differ from the plain figure at each height: `forward`, where the body is from front to
-  /// back (posture); `deep`, how deep it is for its width (a stomach, a flat back); `full`, how full it is between the
-  /// places with a size. `looks`: [{front, side}], the rings of one or more check-ins, averaged. Two bodies being
-  /// compared share the result: how someone stands isn't a change in size. Null when there's nothing to go by.
-  own(looks) {
-    const mine = looks.map(l => this.#outlined(l)).filter(Boolean);
-    if (!mine.length) return null;
-    return Object.fromEntries(['forward', 'deep', 'full'].map(k => [k, smooth(STEPS.map((_, i) => mean(mine.map(m => m[k][i])))).map((v, i) => [STEPS[i], v])]));
+  /// What's quick to measure on the figure itself, without the arms.
+  #simple() {
+    const e = this.#extents(this.base);
+    let low = 1;
+    for (let i = 0, T = this.tris, v = this.base; i < T.length; i += 3) {
+      const a = T[i] * 3, b = T[i + 1] * 3, c = T[i + 2] * 3;
+      if ((v[a] > 0) !== (v[b] > 0) || (v[b] > 0) !== (v[c] > 0)) { const y = Math.min(v[a + 1], v[b + 1], v[c + 1]); if (y > 0.3 && y < low) low = y; }
+    }
+    return { size: NAMES.map(k => this.size(this.base, k, 1)), depth: e.map(s => s.depth), width: e.map(s => s.width), high: [low, this.bones[0][0][1]] };
   }
 
-  #outlined({ front, side } = {}) {
-    if (!front?.length || !side?.length) return null;
-    const figure = this.#plain;
-    // Feet point forward: the middle of the feet is ahead of the shins. From here on, forward is up.
-    const feet = [0.01, 0.02, 0.03].flatMap(y => spans(side, y)).flat(), shin = spans(side, 0.16).flat();
-    if (!feet.length || !shin.length) return null;
-    const way = Math.min(...feet) + Math.max(...feet) >= Math.min(...shin) + Math.max(...shin) ? 1 : -1;
-    const edges = STEPS.map(y => {
-      // From the back to where the body ends: what's in front of a gap is an arm.
-      const s = spans(side, y).map(r => r.map(v => v * way).sort((a, b) => a - b)).filter(([a, b]) => b - a > 0.03).sort((a, b) => a[0] - b[0]);
-      return s[0] ?? [NaN, NaN];
-    });
-    // The legs stand where the figure's do.
-    const legs = STEPS.flatMap((y, i) => (y > 0.15 && y < 0.41 && Number.isFinite(edges[i][0]) ? [(edges[i][0] + edges[i][1]) / 2 - figure[i].middle] : []));
-    if (legs.length < 5) return null;
-    const home = mean(legs), from = (i, e) => edges[i][e] - home - (figure[i].middle + (e ? 1 : -1) * figure[i].depth / 2);
-    // Hands hang in front of the thighs and hips, so the front there comes from above and below. The back shows.
-    // At the ankles the far foot makes the outline wider.
-    const back = bridged(STEPS.map((y, i) => (y < 0.19 ? NaN : from(i, 0)))), ahead = bridged(STEPS.map((y, i) => (y < 0.19 || (y > 0.41 && y < 0.56) ? NaN : from(i, 1))));
-    const shape = STEPS.map((y, i) => {
-      const p = figure[i], depth = p.depth + ahead[i] - back[i];
-      const mid = y > 0.47 && y < 0.69 ? spans(front, y).find(([a, b]) => a <= 0 && b >= 0) : null, wide = mid ? mid[1] - mid[0] : NaN;
-      // Further up, the arms touch the body and count as width.
-      const good = depth > 0.3 * p.depth && wide > 0.6 * p.width && wide < 1.7 * p.width;
-      return good ? { deep: Math.log(depth / wide / (p.depth / p.width)), full: Math.log((depth + wide) / (p.depth + p.width)) } : { deep: NaN, full: NaN };
-    });
-    const torso = k => { const v = shape.map(s => s[k]); return v.some(Number.isFinite) ? bridged(v) : v.map(() => 0); };
-    const at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y), deep = torso('deep'), full = torso('full');
-    const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
-    const within = between.bind(null, [[0.45, 0], [0.50, 1], [0.84, 1], [0.88, 0]]);  // only the trunk
-    // From the chest up there's no width to go by (the arms), so only the depth changes there.
-    const high = y => between([[0.74, 0], [0.80, 1]], y), thick = i => limit(Math.log(Math.max(figure[i].depth + ahead[i] - back[i], 0.02) / figure[i].depth), 0.4);
-    const mix = (y, low, top) => within(y) * ((1 - high(y)) * low + high(y) * top);
-    return {
-      forward: STEPS.map((_, i) => limit((ahead[i] + back[i]) / 2, 0.06)),
-      deep: STEPS.map((y, i) => mix(y, limit(deep[i], 0.4), thick(i))),
-      full: STEPS.map((y, i) => mix(y, limit(full[i] - between(sizes, y), 0.12), thick(i) / 2)),
-    };
-  }
+  /// The figure's own outlines, read like someone's.
+  #looks() { return { front: readFront(this.#rows(0)), side: readSide(this.#rows(2)) }; }
 
-  get #plain() { return this.extents ??= STEPS.map(y => this.#extent(y)); }
-
-  /// The plain figure's own depth, its middle, and its width without the arms at a height.
-  #extent(y) {
-    const z = [], x = [], T = this.tris;
+  /// Where the figure is body in each row, from the front (axis 0) or from the side (axis 2, without the arms).
+  #rows(axis) {
+    const rows = Array.from({ length: ROWS }, () => []), T = this.tris, v = this.base, W = this.weights;
     for (let t = 0; t < T.length; t += 3) {
-      const id = [T[t], T[t + 1], T[t + 2]];
-      if (id.some(i => this.weights[i * 4] + this.weights[i * 4 + 1] >= 90)) continue;
-      const q = id.map(i => this.#p(this.base, i));
-      for (let e = 0; e < 3; e++) {
-        const a = q[e], b = q[(e + 1) % 3];
-        if ((a[1] > y) === (b[1] > y)) continue;
-        const k = (y - a[1]) / (b[1] - a[1]);
-        x.push(a[0] + (b[0] - a[0]) * k); z.push(a[2] + (b[2] - a[2]) * k);
+      if (axis && W[T[t] * 4] + W[T[t] * 4 + 1] >= 90) continue;
+      const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, lo = Math.min(v[a + 1], v[b + 1], v[c + 1]), hi = Math.max(v[a + 1], v[b + 1], v[c + 1]);
+      for (let n = Math.max(Math.ceil(lo / ROW), 0); n < ROWS && n * ROW <= hi; n++) {
+        const y = n * ROW;
+        let from = 9, to = -9;
+        for (let e = 0; e < 3; e++) {
+          const p = e ? (e > 1 ? c : b) : a, q = e ? (e > 1 ? a : c) : b;
+          if ((v[p + 1] > y) === (v[q + 1] > y)) continue;
+          const x = v[p + axis] + (v[q + axis] - v[p + axis]) * (y - v[p + 1]) / (v[q + 1] - v[p + 1]);
+          if (x < from) from = x;
+          if (x > to) to = x;
+        }
+        if (to >= from) rows[n].push([from, to]);
       }
     }
-    const a = Math.min(...z), b = Math.max(...z);
-    return { middle: (a + b) / 2, depth: b - a, width: Math.max(...x) - Math.min(...x) };
+    return rows.map(r => {
+      const whole = [];
+      r.sort((a, b) => a[0] - b[0]);
+      for (const s of r) { const last = whole.at(-1); if (last && s[0] <= last[1] + 1e-4) last[1] = Math.max(last[1], s[1]); else whole.push([s[0], s[1]]); }
+      return whole;
+    });
   }
 
-  /// The figure with these sizes (cm) at this height: positions in cm, feet at 0. `own`: what own() gave, if anything.
-  shape(known, heightCm, own = null) {
-    const sizes = filled(known);
-    const scale = Object.fromEntries(Object.keys(PLACES).map(k => [k, 1]));
-    let v;
-    // Parts next to each other share a little, so it takes a few rounds.
+  /// Then how they stand and what the ways leave over: shoulders, neck and head, how far the arms are out and how wide the legs stand.
+  /// Each only as far as people really differ: more than that is a bad outline.
+  #standing(front, side) {
+    let f = this;
+    const off = (theirs, mine, most, far = most * 2.5) => { const d = theirs - mine; return Number.isFinite(d) && Math.abs(d) < far ? limit(d, most) : 0; };
+    const ratio = (theirs, mine, most, far) => Math.exp(off(Math.log(theirs), Math.log(mine), most, far));
+    // Arms first: how they hang has a say in how wide the shoulders look.
+    const arm = off(front.arm, f.#looks().front.arm, 0.25, 0.5);
+    if (arm) f = f.#turnedArms(arm);
+    let now = f.#looks();
+    const raise = off(front.shoulders, now.front.shoulders, 0.02, 0.06), broad = off(front.broad, now.front.broad, 0.03, 0.08) / 2;
+    const chin = off(side?.chin, now.side?.chin, 0.015, 0.03), c = now.side?.chin || 0.875, head = (1 - c - chin) / (1 - c);
+    // Hair makes a head bigger, and never smaller.
+    const headWide = Math.min(Math.sqrt(ratio(front.headWide, now.front.headWide, 0.12, 0.3)) / Math.sqrt(head), 1.03), headDeep = Math.min(Math.sqrt(ratio(side?.headDeep, now.side?.headDeep, 0.12, 0.3)) / Math.sqrt(head), 1.03);
+    const neckWide = ratio(front.neckWide, now.front.neckWide, 0.12, 0.25), neckDeep = ratio(side?.neckDeep, now.side?.neckDeep, 0.12, 0.25);
+    const up = table(y => between([[0.62, 0], [0.80, raise], [0.84, raise], [c, chin], [1, 0]], y));
+    const out = table(y => between([[0.70, 0], [0.80, broad], [0.83, broad], [0.86, 0]], y)), skull = table(y => between([[c - 0.02, 0], [c + 0.02, 1]], y));
+    const neck = table(y => between([[0.82, 0], [0.85, 1], [c - 0.01, 1], [c + 0.02, 0]], y));
+    const where = f.#rows(2), mid = table(y => { const r = row(where, Math.max(y, 0.78)).find(s => wide(s) > 0.02); return r ? centre(r) : 0; });
+    return f.#moved(([x, y, z], w) => {
+      const a = w[0] + w[1], s = skull(y), k = neck(y), sx = 1 + s * (head * headWide - 1) + k * (neckWide - 1), sz = 1 + s * (head * headDeep - 1) + k * (neckDeep - 1);
+      if (a >= 1) return [x + Math.sign(x) * broad, y + raise, z];  // arms go with the shoulders, and keep their length
+      const o = mid(y), side = limit(x / 0.08, 1), rest = [x * sx + side * out(y), y + up(y), o + (z - o) * sz];
+      return [rest[0] + a * (x + side * broad - rest[0]), rest[1] + a * (y + raise - rest[1]), rest[2] + a * (z - rest[2])];
+    });
+  }
+
+  /// With both arms turned outwards at the shoulder by this much.
+  #turnedArms(by) {
+    const [r, l] = [this.bones[0][0], this.bones[1][0]];
+    return this.#moved((p, w) => {
+      for (const [o, k] of [[r, -by * w[0]], [l, by * w[1]]]) {
+        if (!k) continue;
+        const x = p[0] - o[0], y = p[1] - o[1], c = Math.cos(k), s = Math.sin(k);
+        p = [o[0] + x * c - y * s, o[1] + x * s + y * c, p[2]];
+      }
+      return p;
+    });
+  }
+
+  /// Last, with the sizes as they are: where the body is from front to back (`forward`: posture), how deep it is for its
+  /// width (`deep`: a stomach, a flat back), how full it is between the places with a size (`full`), and where the legs are (`apart`).
+  #curved(known, heightCm, front, side) {
+    let f = new Figure(null, null, { ...this });
+    const zero = STEPS.map(() => 0), fields = { forward: zero, deep: zero, full: zero, apart: zero };
+    const within = STEPS.map(y => between([[0.45, 0], [0.50, 1], [0.84, 1], [0.88, 0]], y));  // only the trunk
+    const high = STEPS.map(y => between([[0.72, 0], [0.78, 1]], y));  // from the chest up the arms are in the way, so there's only the depth
+    for (let round = 0; round < 2; round++) {
+      const shaped = f.shape(known, heightCm).map(v => v / heightCm), e = f.#extents(shaped), at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y);
+      // The legs stand where the figure's do.
+      const legs = STEPS.flatMap((y, i) => (y > 0.15 && y < 0.41 && Number.isFinite(side.back[i]) ? [(side.back[i] + side.ahead[i]) / 2 - e[i].middle] : []));
+      if (legs.length < 5) break;
+      const home = mean(legs), from = (v, i, k) => v[i] - home - (e[i].middle + k * e[i].depth / 2);
+      // Hands hang in front of the thighs and hips, so the front there comes from above and below. The back shows.
+      // At the ankles the far foot makes the outline wider.
+      const back = bridged(STEPS.map((y, i) => (y < 0.19 ? NaN : from(side.back, i, -1)))), ahead = bridged(STEPS.map((y, i) => (y < 0.19 || (y > 0.41 && y < 0.56) ? NaN : from(side.ahead, i, 1))));
+      const ratio = STEPS.map((_, i) => [Math.log(Math.max(e[i].depth + ahead[i] - back[i], 0.3 * e[i].depth) / e[i].depth), front.width[i] > 0.7 * e[i].width && front.width[i] < 1.4 * e[i].width ? Math.log(front.width[i] / e[i].width) : NaN]);
+      const deep = bridged(ratio.map(([d, w]) => d - w)), full = bridged(ratio.map(([d, w]) => (d + w) / 2));
+      const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
+      const mix = (i, low, top) => within[i] * ((1 - high[i]) * low + high[i] * top), add = (k, v, most) => { fields[k] = fields[k].map((x, i) => limit(x + v[i], most)); };
+      add('forward', smooth(ahead.map((a, i) => (a + back[i]) / 2)), 0.06);
+      add('deep', smooth(STEPS.map((_, i) => mix(i, deep[i], ratio[i][0]))), 0.35);
+      add('full', smooth(STEPS.map((y, i) => mix(i, full[i] - between(sizes, y), ratio[i][0] / 2))), 0.12);
+      const apart = f.#apart(shaped), legsOff = STEPS.map((y, i) => front.apart[i] - apart[i]);
+      if (legsOff.filter(Number.isFinite).length > 8) add('apart', smooth(smooth(bridged(legsOff))).map((v, i) => v * between([[0.40, 1], [0.54, 0]], STEPS[i])), 0.045);
+      f = new Figure(null, null, { ...this, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, table(y => (y > 0.9 ? v.at(-1) : between(STEPS.map((s, i) => [s, v[i]]), y)))])) });
+    }
+    return f;
+  }
+
+  /// How far the middle of a leg is from the middle of the body at each step.
+  #apart(v) {
+    const lo = STEPS.map(() => 9), hi = STEPS.map(() => -9), W = this.weights;
+    for (let i = 0; i < this.count; i++) {
+      const n = Math.round((v[i * 3 + 1] - 0.1) / 0.02);
+      if (W[i * 4 + 3] > 200 && n >= 0 && n < STEPS.length) { lo[n] = Math.min(lo[n], v[i * 3]); hi[n] = Math.max(hi[n], v[i * 3]); }
+    }
+    return lo.map((a, i) => (hi[i] > a && STEPS[i] < 0.43 ? (a + hi[i]) / 2 : NaN));
+  }
+
+  /// A figure's depth, its middle, and its width at each step, without the arms.
+  #extents(v) {
+    const T = this.tris, W = this.weights, e = STEPS.map(() => [9, -9, 9, -9]);
+    for (let t = 0; t < T.length; t += 3) {
+      const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3;
+      if (W[T[t] * 4] + W[T[t] * 4 + 1] >= 90) continue;
+      const lo = Math.min(v[a + 1], v[b + 1], v[c + 1]), hi = Math.max(v[a + 1], v[b + 1], v[c + 1]);
+      for (let n = Math.max(Math.ceil((lo - 0.1) / 0.02), 0); n < STEPS.length && STEPS[n] <= hi; n++) {
+        const y = STEPS[n], s = e[n];
+        for (let k = 0; k < 3; k++) {
+          const p = k ? (k > 1 ? c : b) : a, q = k ? (k > 1 ? a : c) : b;
+          if ((v[p + 1] > y) === (v[q + 1] > y)) continue;
+          const m = (y - v[p + 1]) / (v[q + 1] - v[p + 1]), x = v[p] + (v[q] - v[p]) * m, z = v[p + 2] + (v[q + 2] - v[p + 2]) * m;
+          s[0] = Math.min(s[0], x); s[1] = Math.max(s[1], x); s[2] = Math.min(s[2], z); s[3] = Math.max(s[3], z);
+        }
+      }
+    }
+    return e.map(([a, b, c, d]) => ({ width: b - a, depth: d - c, middle: (c + d) / 2 }));
+  }
+
+  // MARK: Sizes
+
+  /// The figure with these sizes (cm) at this height: positions in cm, feet at 0.
+  shape(known, heightCm) {
+    const sizes = filled(known), scale = Object.fromEntries(NAMES.map(k => [k, 1]));
+    const some = [...new Set(NAMES.flatMap(k => Array.from(this.#near(k), t => [this.tris[t], this.tris[t + 1], this.tris[t + 2]]).flat()))], v = new Float32Array(this.base.length);
+    // Parts next to each other share a little, so it takes a few rounds, with only the points round the cuts.
     for (let n = 0; n < 7; n++) {
-      v = this.#build(scale, heightCm, own);
-      if (n === 6) break;
-      for (const k in PLACES) if (sizes[k]) scale[k] *= sizes[k] / this.size(v, k, heightCm);
+      this.#build(v, scale, heightCm, some);
+      for (const k of NAMES) if (sizes[k]) scale[k] *= sizes[k] / this.size(v, k, heightCm);
       if (!sizes.highHips) scale.highHips = (scale.waist + scale.hips) / 2;
       for (const side of ['Right', 'Left']) if (!sizes[`forearm${side}`]) scale[`forearm${side}`] = scale[`upperArm${side}`];
     }
-    return v;
+    return this.#build(v, scale, heightCm);
   }
 
-  #build(s, heightCm, own) {
-    const torso = [[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.5], [0.86, 1]];
-    const part = (up, low, top = up) => [[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.4], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.25]];
+  #build(out, s, heightCm, some = null) {
+    // From one place to the next, without steps. Above the chest it goes back to the figure's own.
+    const torso = table(y => between([[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.6], [0.87, 1]], y));
+    // A limb is mostly muscle and fat in its thick parts, and bone at the joints: those change less.
+    const part = (up, low, top = up) => table(k => between([[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.3], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.3]], k), 2);
     const limbs = [part(s.upperArmRight, s.forearmRight), part(s.upperArmLeft, s.forearmLeft), part(s.thighRight, s.calfRight, s.hips), part(s.thighLeft, s.calfLeft, s.hips)];
-    const out = new Float32Array(this.base.length);
-    for (let i = 0; i < this.count; i++) {
-      const p = this.#p(this.base, i), q = [...p];
-      let rest = 1;
+    // Hands and feet are a little bigger on a bigger body, all over.
+    const ends = [s.forearmRight, s.forearmLeft, s.calfRight, s.calfLeft].map(k => (k - 1) * 0.15);
+    // A wider trunk carries the arms out with it, and wider hips the top of the legs.
+    const arm = (torso(0.77) - 1) * 0.085, hip = (s.hips - 1) * Math.abs(this.bones[2][0][0]), ankle = this.bones[2][2][1], top = this.bones[2][0][1];
+    const { base, weights: W, fields } = this, along = this.#alongs, n = some ? some.length : this.count, mid = fields && this.#middle;
+    for (let c = 0; c < n; c++) {
+      const i = some ? some[c] : c, a = i * 4, x = base[i * 3], y = base[i * 3 + 1], z = base[i * 3 + 2];
+      let rest = 1, X = x, Y = y, Z = z, arms = 0;
       for (let l = 0; l < 4; l++) {
-        const w = this.weights[i * 4 + l] / 255;
-        if (!w) continue;
+        if (!W[a + l]) continue;
+        const w = W[a + l] / 255, m = along[l], t = m[a], side = l & 1 ? 1 : -1;
         rest -= w;
-        const a = i * 4, m = this.along[l], k = w * (between(limbs[l], m[a]) - 1);
-        for (let d = 0; d < 3; d++) q[d] += k * (p[d] - m[a + 1 + d]);
+        const k = w * (limbs[l](t) - 1), u = Math.min(Math.max((t - 1.9) / 0.25, 0), 1), end = u * u * (3 - 2 * u), e = this.bones[l][2], g = end * w * ends[l], r = (1 - end) * k;
+        // From the wrist or ankle on, evenly round that joint, with the soles on the floor.
+        X += r * (x - m[a + 1]) + g * (x - e[0]); Y += r * (y - m[a + 2]) + (l < 2 ? g * (y - e[1]) : 0); Z += r * (z - m[a + 3]) + g * (z - e[2]);
+        if (l < 2) { arms += w; X += side * w * arm; } else X += side * w * (hip * Math.min(Math.max((y - ankle) / (top - ankle), 0), 1) + (fields ? fields.apart(y) : 0));
       }
-      const k = Math.max(rest, 0) * (between(torso, p[1]) - 1);
-      q[0] += k * p[0]; q[2] += k * p[2];
-      if (own) {
+      if (rest < 0) rest = 0;
+      const k = rest * (torso(y) - 1);
+      X += k * x; Z += k * z;
+      if (fields) {
         // Deeper and narrower by the same share, round the middle of the body: the sizes stay with `s`.
-        const w = Math.max(rest, 0), deep = w * between(own.deep, p[1]) / 2, full = w * between(own.full, p[1]), m = this.#middle(p[1]);
-        q[0] *= Math.exp(full - deep); q[2] = m + (q[2] - m) * Math.exp(full + deep);
-        const arm = (this.weights[i * 4] + this.weights[i * 4 + 1]) / 255;  // arms go with the shoulders
-        q[2] += (1 - arm) * between(own.forward, p[1]) + arm * between(own.forward, 0.8);
+        const deep = rest * fields.deep(y) / 2, full = rest * fields.full(y), m = mid(y);
+        X *= Math.exp(full - deep); Z = m + (Z - m) * Math.exp(full + deep);
+        Z += (1 - arms) * fields.forward(y) + arms * fields.forward(0.8);  // arms go with the shoulders
       }
-      for (let d = 0; d < 3; d++) out[i * 3 + d] = q[d] * heightCm;
+      out[i * 3] = X * heightCm; out[i * 3 + 1] = Y * heightCm; out[i * 3 + 2] = Z * heightCm;
     }
     return out;
   }
 
-  #middle(y) {
-    const i = Math.min(Math.max((y - STEPS[0]) / 0.02, 0), STEPS.length - 1), a = Math.floor(i), b = Math.min(a + 1, STEPS.length - 1);
-    const figure = this.#plain;
-    return figure[a].middle + (figure[b].middle - figure[a].middle) * (i - a);
+  /// The middle of the body from front to back, by height.
+  get #middle() {
+    if (this.middles) return this.middles;
+    const e = this.#extents(this.base);
+    return this.middles = table(y => between(STEPS.map((s, i) => [s, e[i].middle]), y));
+  }
+
+  /// The triangles that can come near a place's cut: where each starts in `tris`. Worked out once, generously.
+  #near(part) {
+    this.cuts ??= {};
+    return this.cuts[part] ??= (() => {
+      const { limb, at } = PLACES[part], W = this.weights, T = this.tris, out = [], { o, n } = this.#plane(part);
+      const mine = i => (limb === undefined ? W[i * 4] + W[i * 4 + 1] < 90 : W[i * 4 + limb] > 128);
+      for (let t = 0; t < T.length; t += 3) {
+        if (Math.abs(dot(sub(this.#p(this.base, T[t]), o), n)) < 0.07 && mine(T[t]) && mine(T[t + 1]) && mine(T[t + 2])) out.push(t);
+      }
+      return Uint32Array.from(out);
+    })();
+  }
+
+  /// Where a cut is, the person 1 tall: a point and the way it faces.
+  #plane(part) {
+    const { limb, at } = PLACES[part];
+    if (limb === undefined) return { o: [0, at, 0], n: [0, 1, 0] };
+    const [a, b, c] = this.bones[limb], k = at > 1 ? at - 1 : at, [s, e] = at > 1 ? [b, c] : [a, b];
+    return { o: s.map((x, i) => x + (e[i] - x) * k), n: unit(sub(e, s)) };
   }
 
   /// The cut a tape would follow: {ring: [[x, y] in cm], middle, across}.
   cut(v, part, heightCm) {
-    const { limb, at } = PLACES[part];
-    let o = [0, at * heightCm, 0], n = [0, 1, 0];
-    if (limb !== undefined) {
-      const [a, b, c] = this.bones[limb], k = at > 1 ? at - 1 : at, [s, e] = at > 1 ? [b, c] : [a, b];
-      o = s.map((x, i) => (x + (e[i] - x) * k) * heightCm);
-      n = unit(sub(e, s));
-    }
-    const x = unit(cross(n, [0, 0, 1])), y = cross(x, n), W = this.weights, pts = [];
-    const mine = i => limb === undefined ? W[i * 4] + W[i * 4 + 1] < 90 : W[i * 4 + limb] > 128;
-    for (let t = 0; t < this.tris.length; t += 3) {
-      const id = [this.tris[t], this.tris[t + 1], this.tris[t + 2]];
-      const d = id.map(i => (v[i * 3] - o[0]) * n[0] + (v[i * 3 + 1] - o[1]) * n[1] + (v[i * 3 + 2] - o[2]) * n[2]);
-      if ((d[0] > 0) === (d[1] > 0) && (d[1] > 0) === (d[2] > 0) || !id.every(mine)) continue;
+    const plane = this.#plane(part), o = plane.o.map(x => x * heightCm), n = plane.n;
+    const x = unit(cross(n, [0, 0, 1])), y = cross(x, n), pts = [], T = this.tris;
+    for (const t of this.#near(part)) {
+      const d = [0, 1, 2].map(e => { const i = T[t + e] * 3; return (v[i] - o[0]) * n[0] + (v[i + 1] - o[1]) * n[1] + (v[i + 2] - o[2]) * n[2]; });
+      if ((d[0] > 0) === (d[1] > 0) && (d[1] > 0) === (d[2] > 0)) continue;
       for (let e = 0; e < 3; e++) {
         const f = (e + 1) % 3;
         if ((d[e] > 0) === (d[f] > 0)) continue;
-        const k = d[e] / (d[e] - d[f]), p = sub(this.#p(v, id[e]), o), q = sub(this.#p(v, id[f]), o), r = p.map((a, i) => a + (q[i] - a) * k);
+        const k = d[e] / (d[e] - d[f]), p = sub(this.#p(v, T[t + e]), o), q = sub(this.#p(v, T[t + f]), o), r = p.map((a, i) => a + (q[i] - a) * k);
         pts.push([dot(r, x), dot(r, y)]);
       }
     }
@@ -494,8 +734,8 @@ class Panel {
   show({ sex, heightCm, parts, looks = [], single = false }) {
     this.root.style.visibility = '';
     if (single) parts = parts.map(p => ({ ...p, before: p.size, after: p.size, needed: 1 }));
-    const { before, after } = believable(parts), f = (this.figures[sex] ||= new Figure(this.data, sex)).raised(looks), own = f.own(looks);
-    Object.assign(this, { figure: f, heightCm, parts, single, before: f.shape(before, heightCm, own), after: single ? null : f.shape(after, heightCm, own) });
+    const { before, after } = believable(parts), f = (this.figures[sex] ||= new Figure(this.data, sex)).fitted({ looks, sizes: [before, after], heightCm }), own = f.own;
+    Object.assign(this, { figure: f, heightCm, parts, single, before: f.shape(before, heightCm), after: single ? null : f.shape(after, heightCm) });
     this.after ??= this.before;
     for (const e of [this.which, ...this.two]) e.hidden = single;
     if (single) this.times.checked = false;

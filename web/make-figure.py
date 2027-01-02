@@ -50,10 +50,61 @@ def smooth(x,k,w):
             d=(a/deg[:,None]-x)*lam
             x=x+(d if w is None else d*w[:,None])
     return x
+# How people differ. A body isn't only wider or narrower than the standard: weight goes to the stomach, hips and face before
+# the wrists. MakeHuman's own weights, muscles, ages, heights and proportions are mixed into 400 made-up adults (always
+# the same ones), all 1 tall, and the few shapes that explain most of their differences are kept: `ways`. body3d.js mixes them.
+WAYS=8
+rng=np.random.default_rng(1)
+area=np.zeros(len(V)); _x=V[used]; np.add.at(area,used[T].ravel(),np.repeat(np.linalg.norm(np.cross(_x[T[:,1]]-_x[T[:,0]],_x[T[:,2]]-_x[T[:,0]]),axis=1),3))
+area*=np.where(head>.5,.3,1)*np.where(weight(lambda b:b.startswith(hand+('toe','foot')))/tot>.5,.1,1)  # the body counts, not the face and fingers
+def ways(sex):
+    """WAYS shapes to add to the standard V, each as big as one standard deviation."""
+    age=('young','old'); cache={}
+    t=lambda n:cache[n] if n in cache else cache.setdefault(n,target(n))
+    def mix(name,a,m,w):
+        """A shape between MakeHuman's ages, muscles and weights. m and w go from -1 to 1."""
+        o=0
+        for i,ka in((0,1-a),(1,a)):
+            for k,km in(('minmuscle',max(-m,0)),('averagemuscle',1-abs(m)),('maxmuscle',max(m,0))):
+                for l,kw in(('minweight',max(-w,0)),('averageweight',1-abs(w)),('maxweight',max(w,0))):
+                    if ka*km*kw>1e-9: o=o+ka*km*kw*t(name(age[i],k,l))
+        return o
+    std=V+sum(t(f'{r}-{sex}-young') for r in('african','asian','caucasian'))/3+t(f'universal-{sex}-young-averagemuscle-averageweight')
+    def one(x):  # 1 tall, feet on the floor, the middle of the body at 0
+        y=x[used][:,1]; return (x-[0,y.min(),(x[:,2]*area).sum()/area.sum()])/(y.max()-y.min())
+    P=[]
+    for _ in range(400):
+        a,m,w=rng.uniform(0,.6),*np.clip(rng.normal(0,.55,2),-1,1); h,p=np.clip(rng.normal(0,(.35,.5)),-1,1); race=rng.dirichlet([1,1,1])
+        x=V+sum(race[i]*((1-a)*t(f'{r}-{sex}-young')+a*t(f'{r}-{sex}-old')) for i,r in enumerate(('african','asian','caucasian')))
+        x=x+mix(lambda g,k,l:f'universal-{sex}-{g}-{k}-{l}',a,m,w)
+        x=x+abs(h)*mix(lambda g,k,l:f'height/{sex}-{g}-{k}-{l}-{"max" if h>0 else "min"}height',a,m,w)
+        x=x+abs(p)*mix(lambda g,k,l:f'proportions/{sex}-{g}-{k}-{l}-{"ideal" if p>0 else "uncommon"}proportions',a,m,w)
+        P.append(one(x).ravel())
+    D=np.array(P); D-=D.mean(0); q=np.sqrt(np.repeat(area,3)); G=(D*q)@(D*q).T
+    e,U=np.linalg.eigh(G); e,U=e[::-1][:WAYS],U[:,::-1][:,:WAYS]
+    print(sex,'ways explain',(e/np.trace(G)).round(3),round(e.sum()/np.trace(G),3))
+    y=std[used][:,1]
+    return [(U[:,k]@D).reshape(-1,3)/np.sqrt(len(D))*(y.max()-y.min()) for k in range(WAYS)]
+def spread(x,w,d,many=1500):
+    """Smooth moves `d` [way][point] kept at only some of the points, `at`, for body3d.js to spread over the rest (see waysOf there)."""
+    q=np.concatenate([x,w*.1],1); near=np.full(len(q),9.); at=[int(x[:,1].argmax())]
+    while len(at)<many:
+        near=np.minimum(near,((q-q[at[-1]])**2).sum(1)); at.append(int(near.argmax()))
+    D=((q[at][:,None]-q[at][None])**2).sum(2); I=np.argsort(D,1,kind='stable')[:,:6]
+    K=np.exp(-np.take_along_axis(D,I,1)/(2*.014**2)); K/=K.sum(1,keepdims=True)
+    o=[]
+    for m in d:
+        c=m[at].copy()
+        for _ in range(3): c+=m[at]-(c[I]*K[:,:,None]).sum(1)  # what spreading takes off is put on first
+        o.append(c)
+    return at,np.array(o)
+tips={}
+b64=lambda a,t:base64.b64encode(np.asarray(a).astype(t).tobytes()).decode()
 drop=None
 out={'tris':None,'people':{}}
-for sex in('male','female'):
-    v=V+sum(target(f'{r}-{sex}-young') for r in('african','asian','caucasian'))/3+target(f'universal-{sex}-young-averagemuscle-averageweight')
+# Each person is made once as the standard, and then once with each way added, all in the same steps.
+for sex,way,more in [(s,i,m) for s in('male','female') for i,m in enumerate([0,*ways(s)])]:
+    v=V+more+sum(target(f'{r}-{sex}-young') for r in('african','asian','caucasian'))/3+target(f'universal-{sex}-young-averagemuscle-averageweight')
     J={k:v[sorted(i)].mean(0) for k,i in joints.items()}
     x=v[used]
     x=smooth(x,6,None)
@@ -61,7 +112,9 @@ for sex in('male','female'):
     area=np.linalg.norm(np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]),axis=1); aw=np.zeros(n)
     for k in range(3): np.add.at(aw,T[:,k],area)
     for side in (-1,1):
-        ids=np.where((breast[used]>.3)&(x[:,0]*side>0))[0]; tip=x[ids[np.argmax(x[ids,2])]]
+        ids=np.where((breast[used]>.3)&(x[:,0]*side>0))[0]; 
+        if not way: tips[side]=ids[np.argmax(x[ids,2])]  # the same point for every way, or it jumps
+        tip=x[tips[side]]
         for _ in range(3):
             d=np.linalg.norm(x-tip,axis=1); I=np.where(d<1)[0]; w=np.exp(-(d[I]/.5)**4)
             D=((x[I][:,None]-x[None])**2).sum(2); K=np.exp(-D/(2*.17**2))*aw
@@ -76,7 +129,7 @@ for sex in('male','female'):
     t=np.clip((hw-.35)/.5,0,1); t=t*t*(3-2*t)
     x=c+u*(r+(B@q-r)*t)[:,None]
     m=np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]); inside=(t[T].min(1)>.5)&((m*(x[T].mean(1)-c)).sum(1)<=0)
-    drop=inside if drop is None else drop|inside
+    if not way: drop=inside if drop is None else drop|inside
     # Arms lowered a little, as in the check-in photos.
     for k,side in ((0,'r'),(1,'l')):
         c=J[side+'-shoulder'].copy(); a=np.radians(17)*(1 if side=='r' else -1); w=S[k][used]
@@ -90,6 +143,13 @@ for sex in('male','female'):
     N=lambda p:((np.array(p)-[0,lo,0])/h)
     x=N(x)
     jj={k:N(J[k]).round(5).tolist() for k in J if any(s in k for s in('shoulder','elbow','hand','upper-leg','knee','ankle'))}
+    if way:
+        moves.append(x-plain); bones.append([(np.array(jj[k])-J0[k]).round(5).tolist() for k in J0])
+        if way==WAYS:
+            at,d=spread(plain,np.stack([s[used] for s in S],1),moves); big=np.abs(d).max((1,2))
+            out['people'][sex]['ways']={'at':b64(at,'<u2'),'size':big.round(6).tolist(),'moves':b64((d/big[:,None,None]*32767).round(),'<i2'),'joints':{k:[b[i] for b in bones] for i,k in enumerate(J0)}}
+        continue
+    plain,J0,moves,bones=x,jj,[],[]
     out['people'][sex]={'xyz':base64.b64encode((x*30000).round().astype('<i2').tobytes()).decode(),'joints':jj}
 out['tris']=base64.b64encode(T[~drop].astype('<u2').tobytes()).decode()
 out['weights']=base64.b64encode((np.stack([s[used] for s in S],1)*255).round().astype('u1').tobytes()).decode()
