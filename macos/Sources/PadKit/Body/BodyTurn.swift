@@ -8,6 +8,9 @@ import Foundation
 /// people. So does the chest, but only with the hands behind the head: with the arms at the sides, they join its
 /// outline for most of the turn. Arms and legs hide each other too: they get the photos' sums, over many more frames.
 public enum BodyTurn {
+    /// Goes up when a turn measures differently: turns are only compared once all are measured the same way.
+    public static let method = 2
+
     /// One moment of the turn. The frame's `view` doesn't matter.
     public struct Sample: Sendable {
         public var time: Double

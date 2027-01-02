@@ -11,11 +11,14 @@ public struct BodyTurnRound: Codable, Equatable, Identifiable, Sendable {
     /// Nil until it has been measured, or when it couldn't be: `problem` says why.
     public var result: BodyTurn.Result?
     public var problem: String?
+    /// The `BodyTurn.method` it was measured by. The first had no number.
+    public var method: Int?
+    public var isOutdated: Bool { method != BodyTurn.method }
 
     public init(id: UUID = UUID(), date: Date = Date(), arms: BodyTurn.Arms, profile: BodyProfile, checkIn: UUID? = nil,
-                result: BodyTurn.Result? = nil, problem: String? = nil) {
+                result: BodyTurn.Result? = nil, problem: String? = nil, method: Int? = BodyTurn.method) {
         self.id = id; self.date = date; self.arms = arms; self.profile = profile; self.checkIn = checkIn
-        self.result = result; self.problem = problem
+        self.result = result; self.problem = problem; self.method = method
     }
 }
 

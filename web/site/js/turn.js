@@ -5,6 +5,9 @@
 // A sample is {time: seconds, shape: Shape, joints: {name: {x, y}}}.
 import { front, levels, side, sizes } from './body.js';
 
+/// As `BodyTurn.method`: goes up when a turn measures differently.
+export const TURN_METHOD = 2;
+
 const FEWEST = 24;
 const width = r => r.to - r.from;
 const median = v => [...v].sort((a, b) => a - b)[v.length >> 1];

@@ -69,6 +69,20 @@ enum BodyTurnFilm {
         return try await Task.detached(priority: .userInitiated) { try BodyTurn.measure(samples, arms: arms, profile: profile) }.value
     }
 
+    /// The round measured anew, or why it couldn't be. Nil when stopped.
+    static func remeasured(_ r: BodyTurnRound, _ url: URL, progress: @escaping @Sendable (Double) -> Void) async -> BodyTurnRound? {
+        var r = r
+        do {
+            r.result = try await measure(url, arms: r.arms, profile: r.profile, progress: progress)
+            r.problem = nil
+        } catch {
+            r.result = nil
+            r.problem = problem(error)
+        }
+        r.method = BodyTurn.method
+        return Task.isCancelled ? nil : r
+    }
+
     private static func samples(_ url: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> [BodyTurn.Sample] {
         let asset = AVURLAsset(url: url)
         let tracks = try await asset.loadTracks(withMediaType: .video), length = try await asset.load(.duration).seconds
