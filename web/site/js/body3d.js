@@ -544,67 +544,263 @@ class Figure {
   }
 }
 
-const VERTEX = `attribute vec3 p, n; attribute float d; uniform mat4 m; uniform mat3 r; varying vec3 N; varying float D;
-void main() { N = r * n; D = d; gl_Position = m * vec4(p, 1.); }`;
-const PIXEL = `precision mediump float; varying vec3 N; varying float D; uniform float shell, tint;
+/// How open to the light each point of a body is, for soft shadows under the chin, arms and between the fingers: how much
+/// of what's above its skin it can see (the last of four numbers), and which way the open part lies (the first three).
+/// The body is seen from all round as heights on a grid, and a point is hidden from a side when something there is higher.
+/// Yields now and then, so a slow phone can draw meanwhile. Also gives the shadow on the floor, from the view from below.
+function* openness(v, normals, tris, height, views = 40) {
+  const S = 360, k = S / (1.3 * height), count = v.length / 3, sum = new Float32Array(count * 4), all = new Float32Array(count), floor = new Float32Array(S * S);
+  const top = new Float32Array(S * S), low = new Float32Array(S * S), X = new Float32Array(count), Y = new Float32Array(count), Z = new Float32Array(count);
+  const off = 0.0028 * height;  // starts a little above the skin, or the skin would shade itself
+  for (let n = 0; n < views; n++) {
+    // Evenly over half a ball: each view also serves for the opposite one. The first is straight up.
+    const up = 1 - n / views, a = n * 2.39996, flat = Math.sqrt(1 - up * up), w = [flat * Math.cos(a), up, flat * Math.sin(a)];
+    const x = unit(cross(Math.abs(w[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0], w)), y = cross(w, x), mid = y[1] * height / 2;
+    for (let i = 0, j = 0; i < count; i++, j += 3) {
+      X[i] = (v[j] * x[0] + v[j + 1] * x[1] + v[j + 2] * x[2]) * k + S / 2;
+      Y[i] = (v[j] * y[0] + v[j + 1] * y[1] + v[j + 2] * y[2] - mid) * k + S / 2;
+      Z[i] = v[j] * w[0] + v[j + 1] * w[1] + v[j + 2] * w[2];
+    }
+    top.fill(-1e9); low.fill(1e9);
+    for (let t = 0; t < tris.length; t += 3) {
+      const a = tris[t], b = tris[t + 1], c = tris[t + 2], ax = X[a], ay = Y[a], bx = X[b], by = Y[b], cx = X[c], cy = Y[c];
+      const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      if (!area) continue;
+      const y0 = Math.max(Math.ceil(Math.min(ay, by, cy)), 0), y1 = Math.min(Math.floor(Math.max(ay, by, cy)), S - 1);
+      const x0 = Math.max(Math.ceil(Math.min(ax, bx, cx)), 0), x1 = Math.min(Math.floor(Math.max(ax, bx, cx)), S - 1);
+      for (let q = y0; q <= y1; q++) for (let p = x0; p <= x1; p++) {
+        const f = ((p - ax) * (cy - ay) - (q - ay) * (cx - ax)) / area, g = ((bx - ax) * (q - ay) - (by - ay) * (p - ax)) / area;
+        if (f < 0 || g < 0 || f + g > 1) continue;
+        const z = Z[a] + (Z[b] - Z[a]) * f + (Z[c] - Z[a]) * g, i = q * S + p;
+        if (z > top[i]) top[i] = z;
+        if (z < low[i]) low[i] = z;
+      }
+    }
+    if (!n) for (let i = 0; i < floor.length; i++) floor[i] = low[i] < 1e8 ? Math.max(low[i], 0) : Infinity;
+    const soft = 1 / (0.005 * height);
+    for (let i = 0, j = 0; i < count; i++, j += 3) {
+      const nx = normals[j], ny = normals[j + 1], nz = normals[j + 2], c = nx * w[0] + ny * w[1] + nz * w[2], side = c < 0 ? -1 : 1, lit = c * side;
+      const px = X[i] + (nx * x[0] + ny * x[1] + nz * x[2]) * off * k, py = Y[i] + (nx * y[0] + ny * y[1] + nz * y[2]) * off * k;
+      const p = Math.floor(px), q = Math.floor(py), fx = px - p, fy = py - q;
+      if (p < 0 || q < 0 || p > S - 2 || q > S - 2) continue;
+      const z = (Z[i] + c * off) * side, map = c < 0 ? low : top, o = q * S + p;
+      const free = at => { const d = (map[at] * side - z) * soft; return d < 0 ? 1 : d > 1 ? 0 : 1 - d; };
+      const open = lit * ((free(o) * (1 - fx) + free(o + 1) * fx) * (1 - fy) + (free(o + S) * (1 - fx) + free(o + S + 1) * fx) * fy);
+      all[i] += lit;
+      for (let d = 0; d < 3; d++) sum[i * 4 + d] += open * w[d] * side;
+      sum[i * 4 + 3] += open;
+    }
+    yield;
+  }
+  for (let i = 0; i < count; i++) {
+    const o = i * 4, l = Math.hypot(sum[o], sum[o + 1], sum[o + 2]);
+    for (let d = 0; d < 3; d++) sum[o + d] = l > 1e-6 ? sum[o + d] / l : normals[i * 3 + d];
+    sum[o + 3] /= all[i] || 1;
+  }
+  yield;
+  // Evened out with the points next to it: there are only so many views.
+  let from = sum;
+  for (let n = 0; n < 2; n++) {
+    const to = Float32Array.from(from, x => x * 2), times = new Float32Array(count).fill(2);
+    for (let t = 0; t < tris.length; t++) {
+      const a = tris[t], b = tris[t % 3 === 2 ? t - 2 : t + 1];
+      times[a]++;
+      for (let d = 0; d < 4; d++) to[a * 4 + d] += from[b * 4 + d];
+    }
+    for (let i = 0; i < to.length; i++) to[i] /= times[i >> 2];
+    from = to;
+    yield;
+  }
+  // The floor: dark and sharp where the feet touch it, faint and wide under the rest.
+  const shade = (reach, blur, strength) => {
+    let m = floor.map(h => strength * Math.exp(-h / (reach * height)));
+    for (const [step, next] of [[1, S], [S, 1]]) for (let n = 0; n < 2; n++) {
+      const o = new Float32Array(m.length), r = Math.round(blur * S);
+      for (let line = 0; line < S; line++) for (let i = -r, run = 0; i < S; i++) {
+        if (i + r < S) run += m[line * next + (i + r) * step];
+        if (i - r > 0) run -= m[line * next + (i - r - 1) * step];
+        if (i >= 0) o[line * next + i * step] = run / (2 * r + 1);
+      }
+      m = o;
+    }
+    return m;
+  };
+  const near = shade(0.012, 0.007, 1);
+  yield;
+  const mid = shade(0.05, 0.03, 0.8);
+  yield;
+  const wide = shade(0.6, 0.085, 0.75), side = S / 2, shadow = new Uint8Array(side * side);
+  // Half the size is plenty for something this soft.
+  for (let i = 0; i < shadow.length; i++) { const j = (i / side | 0) * 2 * S + i % side * 2; shadow[i] = 255 * (1 - (1 - near[j]) * (1 - mid[j]) * (1 - wide[j])); }
+  return { open: Int8Array.from(from, x => Math.round(Math.min(Math.max(x, -1), 1) * 127)), shadow, side };
+}
+
+// The body. It turns in front of fixed lights, like on a turntable: a large soft one up on the left, a weak one from all
+// round, and two from behind that draw the edges. Light is added up in linear values and turned into screen values last.
+const LENS = 2.7;  // how far the camera is, in body heights: about an 85 mm portrait lens, so near hands don't look big
+const VERTEX = `precision highp float;
+attribute vec3 p, n; attribute vec4 o; attribute float d;
+uniform mat3 r; uniform vec3 f; uniform vec4 s; uniform float soft;
+varying vec3 N, V; varying vec4 O; varying float D;
 void main() {
-  vec3 n = normalize(N); float edge = 1. - abs(n.z);
-  if (shell > .5) { if (abs(D) < .05) discard; gl_FragColor = vec4(1., 1., 1., (.20 + .65 * edge * edge) * smoothstep(.05, .5, abs(D))); return; }
-  vec3 c = vec3(.60, .63, .61);
-  float k = tint * smoothstep(.05, .9, abs(D));
-  c = mix(c, D < 0. ? vec3(.16, .72, .90) : vec3(1., .58, .22), k);
-  float light = .30 + .62 * max(dot(n, normalize(vec3(-.45, .55, .75))), 0.) + .22 * max(dot(n, normalize(vec3(.8, .1, .3))), 0.);
-  gl_FragColor = vec4(c * light, 1.);
+  vec3 e = r * (p - f);
+  N = r * n; D = d; O = mix(vec4(N, 1.), vec4(r * o.xyz, o.w), soft); V = vec3(0., 0., s.w) - e;
+  float far = s.w - e.z;
+  gl_Position = vec4(e.xy * s.xy, far * 1.95 / s.w - 1.46, far / s.w);
 }`;
+const PIXEL = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec3 N, V; varying vec4 O; varying float D; uniform float shell, tint; uniform vec3 clay;
+const vec3 KEY = vec3(-.62, .58, .53), LEFT = vec3(-.83, .18, -.53), RIGHT = vec3(.80, .28, -.53);
+void main() {
+  vec3 n = normalize(N), v = normalize(V);
+  float face = clamp(dot(n, v), 0., 1.), edge = 1. - face, moved = abs(D);
+  if (shell > .5) {
+    if (moved < .05) discard;
+    float a = (.05 + .80 * edge * edge) * smoothstep(.05, .5, moved);
+    gl_FragColor = vec4(a); return;
+  }
+  float k = tint * .92 * (1. - exp(-max(moved - .05, 0.) * 2.6));  // stronger for more
+  vec3 c = mix(clay, D < 0. ? vec3(.018, .30, .56) : vec3(.84, .235, .030), k);
+  vec3 way = normalize(O.xyz + n * .001);
+  float open = clamp(O.w, 0., 1.);
+  // Soft shadow from the big light: how far it's inside the open part of what this point sees.
+  float rim = sqrt(1. - open), clear = smoothstep(rim - .65, rim + .30, dot(way, KEY));
+  // Light goes a little way into skin and clay, so it reaches round, red furthest.
+  vec3 wrap = vec3(.20, .15, .125);
+  vec3 big = max((dot(n, KEY) + wrap) / (1. + wrap), 0.) * mix(.12, 1., clear);
+  vec3 around = mix(vec3(.088, .078, .070), vec3(.16, .172, .188), .5 + .5 * mix(n, way, .5).y);
+  // In a fold, light comes off the skin next to it too, so it's warmer there and never black.
+  vec3 fold = open / (1. - c * .75 * (1. - open)); fold *= mix(open, 1., .35);
+  float back = max(dot(n, LEFT) + .25, 0.) * .55 + max(dot(n, RIGHT) + .25, 0.) * .85;
+  vec3 light = c * (big * vec3(1.55, 1.46, 1.35) + around * fold + back * vec3(.50, .56, .62) * open);
+  float fresnel = pow(edge, 4.), shine = pow(max(dot(n, normalize(KEY + v)), 0.), 22.);
+  light += shine * .055 * clear + (fresnel * .22 * open) * (.35 + back) * vec3(.9, .97, 1.);
+  // Bright parts ease off instead of going flat white.
+  light = light * (1. + light * .16) / (1. + light * .62);
+  gl_FragColor = vec4(pow(light, vec3(1. / 2.2)) + (fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23))) * 437.58) - .5) / 255., 1.);
+}`;
+const POOL = 0.6;  // how far the light on the floor reaches, in body heights
+// The floor: a pool of light with the body's shadow in it, fading out into the page.
+const FLOOR = `precision highp float; attribute vec2 p; uniform mat3 r; uniform vec3 f; uniform vec4 s; uniform float size; varying vec2 P;
+void main() { vec3 e = r * (vec3(p.x, 0., p.y) * size - f); float far = s.w - e.z; P = p; gl_Position = vec4(e.xy * s.xy, far * 1.95 / s.w - 1.46, far / s.w); }`;
+const SHADE = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 P; uniform sampler2D shadow; uniform float show, dark;
+void main() {
+  float far = length(P), pool = 1. - smoothstep(0., 1., far); pool *= pool;
+  float s = far < 1. ? texture2D(shadow, vec2(-P.x, P.y) * ${(POOL / 1.3).toFixed(5)} + .5).r * dark * (1. - smoothstep(.6, 1., far)) : 0.;
+  float noise = (fract(sin(dot(gl_FragCoord.xy, vec2(12.99, 78.23))) * 437.58) - .5) / 255.;
+  float a = show * max(s * .85, pool * .20 * (1. - s));
+  gl_FragColor = vec4(vec3(.80, .84, .81) * pool * .20 * (1. - s) * show + noise * step(.01, a), a);
+}`;
+// The tape round the part that was picked.
+const TAPE = `precision highp float; attribute vec3 p, n; uniform mat3 r; uniform vec3 f; uniform vec4 s; varying float L;
+void main() { vec3 e = r * (p - f); float far = s.w - e.z; L = (r * n).z; gl_Position = vec4(e.xy * s.xy, far * 1.95 / s.w - 1.46, far / s.w); }`;
+const GREEN = `precision mediump float; varying float L; void main() { gl_FragColor = vec4(vec3(.25, .86, .50) * (.55 + .45 * max(L, 0.)), 1.); }`;
+
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const HOME = { yaw: -0.5, pitch: 0.07 };  // turned a little: it shows depth, and a body seen dead on looks flat
 
 class Viewer {
   constructor(canvas) {
     this.canvas = canvas;
     const gl = this.gl = canvas.getContext('webgl', { antialias: true, alpha: true });
     if (!gl) throw new Error('This browser can’t draw in 3D.');
-    Object.assign(this, { yaw: -0.5, pitch: 0.05, zoom: 1, focus: null, show: 'both', now: null });
+    Object.assign(this, { ...HOME, zoom: 1, focus: null, show: 'both', soft: 0, spin: 0 });
     this.#start();
-    canvas.addEventListener('webglcontextlost', e => e.preventDefault());
-    canvas.addEventListener('webglcontextrestored', () => { this.#start(); if (this.bodies) this.set(...this.bodies); });
-    const held = new Map();
-    let gap = 0;
-    canvas.addEventListener('pointerdown', e => { held.set(e.pointerId, e); canvas.setPointerCapture(e.pointerId); gap = 0; });
-    for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, e => { held.delete(e.pointerId); gap = 0; });
-    canvas.addEventListener('pointermove', e => {
-      const was = held.get(e.pointerId);
-      if (!was) return;
-      held.set(e.pointerId, e);
-      if (held.size > 1) {
-        const [a, b] = [...held.values()], g = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-        if (gap) this.zoomBy(g / gap);
-        gap = g;
-        return;
-      }
-      this.yaw += (e.clientX - was.clientX) * 0.01;
-      this.pitch = Math.min(1.2, Math.max(-0.6, this.pitch + (e.clientY - was.clientY) * 0.006));
-      this.draw();
-    });
-    canvas.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); this.zoomBy(Math.exp(-e.deltaY * 0.01)); } }, { passive: false });
-    canvas.addEventListener('keydown', e => {
-      const k = { ArrowLeft: -0.2, ArrowRight: 0.2 }[e.key];
-      if (k) { e.preventDefault(); this.yaw += k; this.draw(); }
-    });
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.ready = false; });
+    canvas.addEventListener('webglcontextrestored', () => { this.#start(); if (this.bodies) this.set(...this.bodies); this.tape(this.ring); });
+    this.#hands();
     this.sizer = new ResizeObserver(() => this.draw());
     this.sizer.observe(canvas);
   }
 
+  /// Turning with a finger, the mouse or keys; zooming with two fingers, a trackpad, keys or two quick taps.
+  #hands() {
+    const c = this.canvas, held = new Map();
+    let gap = 0, middle, tap = null, down = null;
+    const pair = () => { const [a, b] = [...held.values()]; return [Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), [(a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2]]; };
+    c.addEventListener('pointerdown', e => {
+      this.move = null; this.spin = 0; this.held = true;
+      held.set(e.pointerId, e); c.setPointerCapture(e.pointerId);
+      down = held.size === 1 ? e : null;
+      if (held.size === 2) [gap, middle] = pair();
+    });
+    const up = e => {
+      if (!held.delete(e.pointerId)) return;
+      if (held.size) { gap = 0; down = null; this.spin = 0; return; }
+      this.held = false;
+      if (e.type === 'pointerup' && down && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 8 && e.timeStamp - down.timeStamp < 300) {
+        if (tap && e.timeStamp - tap.timeStamp < 350 && Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) < 30) {
+          tap = null;
+          return this.zoom > 1.1 ? this.go({ zoom: 1, focus: null }) : this.go({ zoom: 3, focus: this.#under(e.clientX, e.clientY) });
+        }
+        tap = e;
+      }
+      if (this.zoom < 1.15 && this.zoom !== 1) return this.go({ zoom: 1, focus: null });
+      // Held still before letting go: it stays there.
+      if (e.type === 'pointercancel' || calm() || e.timeStamp - this.turned > 60) this.spin = 0;
+      if (this.spin) this.#wake();
+    };
+    for (const t of ['pointerup', 'pointercancel']) c.addEventListener(t, up);
+    c.addEventListener('pointermove', e => {
+      const was = held.get(e.pointerId);
+      if (!was) return;
+      held.set(e.pointerId, e);
+      if (held.size > 1) {
+        const [g, m] = pair();
+        if (gap) this.#pinch(g / gap, middle, m);
+        [gap, middle] = [g, m];
+        return;
+      }
+      // Slower when close, so a part stays under the finger.
+      const by = (e.clientX - was.clientX) * 0.01 / Math.sqrt(this.zoom), dt = Math.max(e.timeStamp - was.timeStamp, 1);
+      this.yaw += by;
+      this.spin = this.spin * 0.4 + Math.min(Math.max(by / dt, -0.004), 0.004) * 0.6;
+      this.turned = e.timeStamp;
+      this.pitch = Math.min(1.2, Math.max(-0.35, this.pitch + (e.clientY - was.clientY) * 0.006 / Math.sqrt(this.zoom)));
+      this.#wake();
+    });
+    // One finger up or down scrolls the page. Two are for the figure, and never zoom the page.
+    c.addEventListener('touchstart', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+    c.addEventListener('gesturestart', e => e.preventDefault());
+    c.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); this.move = null; const at = [e.clientX, e.clientY]; this.#pinch(Math.exp(-e.deltaY * 0.01), at, at); } }, { passive: false });
+    c.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const turn = { ArrowLeft: -0.3, ArrowRight: 0.3 }[e.key], zoom = { '+': 1.4, '=': 1.4, '-': 1 / 1.4 }[e.key];
+      if (!turn && !zoom && e.key !== '0') return;
+      e.preventDefault();
+      if (turn) this.go({ yaw: (this.move?.end.yaw ?? this.yaw) + turn }); else if (zoom) this.zoomBy(zoom); else this.go({ ...HOME, zoom: 1, focus: null });
+    });
+  }
+
   #start() {
-    const gl = this.gl, program = gl.createProgram();
-    for (const [type, text] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, PIXEL]]) {
-      const s = gl.createShader(type);
-      gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(program, s);
-    }
-    gl.linkProgram(program); gl.useProgram(program);
-    this.at = Object.fromEntries(['p', 'n', 'd'].map(k => [k, gl.getAttribLocation(program, k)]));
-    this.to = Object.fromEntries(['m', 'r', 'shell', 'tint'].map(k => [k, gl.getUniformLocation(program, k)]));
+    const gl = this.gl, program = (vertex, pixel) => {
+      const p = gl.createProgram();
+      for (const [type, text] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, pixel]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(p, s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`The 3D view couldn’t start. ${gl.getShaderInfoLog(s)}`);
+      }
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`The 3D view couldn’t start. ${gl.getProgramInfoLog(p)}`);
+      const list = (n, count, place) => Object.fromEntries(Array.from({ length: gl.getProgramParameter(p, count) || 0 }, (_, i) => gl[n](p, i).name).map(k => [k, gl[place](p, k)]));
+      return { p, at: list('getActiveAttrib', gl.ACTIVE_ATTRIBUTES, 'getAttribLocation'), to: list('getActiveUniform', gl.ACTIVE_UNIFORMS, 'getUniformLocation') };
+    };
+    this.ready = false;
     this.buffers = {};
-    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    this.texture = null;
+    this.look = { body: program(VERTEX, PIXEL), floor: program(FLOOR, SHADE), tape: program(TAPE, GREEN) };
+    this.#fill('floor', new Float32Array([-1, -1, -1, 1, 1, -1, 1, 1]));
+    gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.depthFunc(gl.LEQUAL);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
   #fill(name, data, kind = this.gl.ARRAY_BUFFER) {
@@ -617,63 +813,185 @@ class Viewer {
   set(figure, before, after, heightCm, times = 1) {
     this.bodies = [figure, before, after, heightCm, times];
     this.height = heightCm;
+    const one = before === after;
     if (times !== 1) before = before.map((v, i) => after[i] + (v - after[i]) * times);
-    const nb = figure.normals(before), na = figure.normals(after), d = new Float32Array(after.length / 3);
+    const na = figure.normals(after), nb = one ? na : figure.normals(before), d = new Float32Array(after.length / 3);
     for (let i = 0; i < d.length; i++) for (let k = 0; k < 3; k++) d[i] += (after[i * 3 + k] - before[i * 3 + k]) * na[i * 3 + k] / times;
     for (const [n, v] of Object.entries({ bp: before, bn: nb, ap: after, an: na, d })) this.#fill(n, v);
     this.#fill('tris', figure.tris, this.gl.ELEMENT_ARRAY_BUFFER);
     this.tris = figure.tris.length;
+    this.ready = true;
+    // The soft shadows take a moment: the body is drawn at once, and they fade in. Both bodies share them.
+    if (this.shaded?.of !== after) {
+      this.shaded = { of: after, work: openness(after, na, figure.tris, heightCm) };
+      this.soft = 0;
+      this.#fill('o', new Int8Array(after.length / 3 * 4));
+    } else if (this.shaded.open) this.#shade();
     this.draw();
+    this.#next();
   }
 
-  zoomBy(k) { this.zoom = Math.min(8, Math.max(1, this.zoom * k)); this.draw(); }
+  #shade() {
+    const gl = this.gl, { open, shadow, side } = this.shaded;
+    this.#fill('o', open);
+    this.texture ||= gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, side, side, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, shadow);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  }
+
+  /// A tape round the body: {ring: [[x, y, z] in cm], out: [the way out at each], along: the way across the tape}, or null.
+  tape(ring) {
+    this.ring = ring;
+    if (ring && !this.gl.isContextLost()) {
+      const p = [], n = [], half = this.height * 0.0028, { along } = ring;
+      for (let i = 0; i <= ring.ring.length; i++) {
+        const q = ring.ring[i % ring.ring.length], o = ring.out[i % ring.ring.length];
+        for (const s of [-half, half]) { p.push(...q.map((v, k) => v + along[k] * s + o[k] * 0.35)); n.push(...o); }
+      }
+      this.#fill('tp', new Float32Array(p)); this.#fill('tn', new Float32Array(n));
+      this.links = p.length / 3;
+    }
+    this.#wake();
+  }
+
+  zoomBy(k) {
+    const zoom = Math.min(8, Math.max(1, (this.move?.end.zoom ?? this.zoom) * k));
+    this.go(zoom < 1.1 ? { zoom: 1, focus: null } : { zoom });
+  }
+
+  get #whole() { return [0, this.height * 0.487, 0]; }
+
+  /// Screen pixels for a cm.
+  get #scale() { return this.canvas.clientHeight / this.height * 0.90 * this.zoom * Math.min(1, this.canvas.clientWidth / this.canvas.clientHeight / 0.54); }
+
+  /// Moves what's looked at, by pixels right and down on the screen.
+  #shift(x, y, from = this.focus || this.#whole) {
+    const k = 1 / this.#scale, [sy, cy, sp, cp] = [Math.sin(this.yaw), Math.cos(this.yaw), Math.sin(this.pitch), Math.cos(this.pitch)];
+    const p = [from[0] + (cy * x - sy * sp * y) * k, from[1] - cp * y * k, from[2] + (sy * x + cy * sp * y) * k], r = this.height * 0.3;
+    return [Math.min(Math.max(p[0], -r), r), Math.min(Math.max(p[1], 0), this.height), Math.min(Math.max(p[2], -r), r)];
+  }
+
+  /// The place in the body under a point of the screen.
+  #under(x, y) { const b = this.canvas.getBoundingClientRect(); return this.#shift(x - b.left - b.width / 2, y - b.top - b.height / 2); }
+
+  /// Zooms by `k` with what was under `from` now under `to`.
+  #pinch(k, from, to) {
+    const b = this.canvas.getBoundingClientRect(), mid = [b.left + b.width / 2, b.top + b.height / 2];
+    const held = this.#shift(from[0] - mid[0], from[1] - mid[1]);
+    this.zoom = Math.min(8, Math.max(1, this.zoom * k));
+    this.focus = this.#shift(mid[0] - to[0], mid[1] - to[1], held);
+    if (this.zoom === 1) this.focus = null;
+    this.#wake();
+  }
+
+  /// Back to how it starts, at once: for another body.
+  home() { Object.assign(this, { ...HOME, zoom: 1, focus: null, move: null, spin: 0 }); this.tape(null); }
 
   /// Turns and moves to a view: {yaw, pitch, zoom, focus: [x, y, z] in cm or null for the whole body}.
   go(to) {
-    const end = { yaw: this.yaw, pitch: this.pitch, zoom: this.zoom, ...to }, from = { yaw: this.yaw, pitch: this.pitch, zoom: this.zoom };
-    const whole = [0, this.height / 2, 0], a = this.focus || whole, b = to.focus === undefined ? a : to.focus || whole;
+    const from = { yaw: this.yaw, pitch: this.pitch, zoom: this.zoom }, end = { ...from, ...to };
+    const a = this.focus || this.#whole, b = to.focus === undefined ? a : to.focus || this.#whole;
     end.yaw = from.yaw + Math.atan2(Math.sin(end.yaw - from.yaw), Math.cos(end.yaw - from.yaw));  // the short way round
-    cancelAnimationFrame(this.moving);
-    const t0 = performance.now(), long = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 450;
-    const step = now => {
-      const t = long ? Math.min((now - t0) / long, 1) : 1, k = t <= 0 ? 0 : 1 - (1 - t) ** 3;
-      for (const n in from) this[n] = from[n] + (end[n] - from[n]) * k;
-      this.focus = a.map((v, i) => v + (b[i] - v) * k);
-      this.draw();
-      if (t < 1) this.moving = requestAnimationFrame(step);
-    };
-    step(long ? t0 : t0 + 1);
+    this.spin = 0;
+    this.move = { from, end, a, b, whole: to.focus === null, t: 0, long: calm() ? 1 : 450 + 120 * Math.abs(end.yaw - from.yaw) };
+    this.#wake();
+  }
+
+  /// Draws at the next chance, however often it's asked before that.
+  #wake() { this.stale = true; this.#next(); }
+  #next() { this.frame ||= requestAnimationFrame(t => this.#tick(t)); }
+
+  /// One step of whatever moves. When nothing does, nothing is drawn.
+  #tick(now) {
+    this.frame = 0;
+    const dt = Math.min(now - (this.last ?? now - 16), 50), m = this.move;
+    let more = false, draw = this.stale;
+    this.stale = false;
+    if (m) {
+      draw = true;
+      m.t += dt;
+      const t = Math.min(m.t / m.long, 1), k = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+      for (const n of ['yaw', 'pitch']) this[n] = m.from[n] + (m.end[n] - m.from[n]) * k;
+      this.zoom = m.from.zoom * (m.end.zoom / m.from.zoom) ** k;  // evenly to the eye
+      this.focus = m.a.map((v, i) => v + (m.b[i] - v) * k);
+      if (t < 1) more = true; else { this.move = null; if (m.whole) this.focus = null; }
+    }
+    if (this.spin && !m && !this.held) {
+      draw = true;
+      const keep = Math.exp(-dt / 260);
+      this.yaw += this.spin * 260 * (1 - keep);
+      this.spin = Math.abs(this.spin) < 0.00006 ? 0 : this.spin * keep;
+      more ||= !!this.spin;
+    }
+    if (this.shaded?.work) {
+      const until = performance.now() + 9;
+      do {
+        const { done, value } = this.shaded.work.next();
+        if (done) { Object.assign(this.shaded, value, { work: null }); if (this.ready) this.#shade(); }
+      } while (this.shaded.work && performance.now() < until);
+      more = true;
+    } else if (this.soft < 1 && this.ready && this.shaded) { draw = true; this.soft = Math.min(this.soft + dt / 350, 1); more ||= this.soft < 1; }
+    if (draw) this.draw();
+    this.last = more ? now : undefined;
+    if (more) this.#next();
   }
 
   draw() {
-    const gl = this.gl, c = this.canvas, r = Math.min(devicePixelRatio || 1, 2);
-    const w = Math.round(c.clientWidth * r), h = Math.round(c.clientHeight * r);
-    if (!w || !h || !this.tris || gl.isContextLost()) return;
+    const gl = this.gl, c = this.canvas, wide = c.clientWidth, tall = c.clientHeight;
+    if (!wide || !tall || !this.ready || gl.isContextLost()) return;
+    const r = Math.min(devicePixelRatio || 1, 3, Math.sqrt(2.4e6 / (wide * tall))), w = Math.round(wide * r), h = Math.round(tall * r);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     gl.viewport(0, 0, w, h);
     gl.depthMask(true); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const [sy, cy, sp, cp] = [Math.sin(this.yaw), Math.cos(this.yaw), Math.sin(this.pitch), Math.cos(this.pitch)];
     const R = [cy, sy * sp, -sy * cp, 0, cp, sp, sy, -cy * sp, cy * cp];  // column by column
-    const f = this.focus || [0, this.height / 2, 0], turn = p => [0, 1, 2].map(i => R[i] * p[0] + R[3 + i] * p[1] + R[6 + i] * p[2]);
-    const o = turn(f), sY = 2 * 0.94 / this.height * this.zoom * Math.min(1, w / h / 0.5), sX = sY * h / w, sZ = -1 / (this.height * 1.2);
-    const M = [0, 1, 2].flatMap(k => [R[k * 3] * sX, R[k * 3 + 1] * sY, R[k * 3 + 2] * sZ, 0]).concat([-o[0] * sX, -o[1] * sY, -o[2] * sZ, 1]);
-    gl.uniformMatrix4fv(this.to.m, false, M); gl.uniformMatrix3fv(this.to.r, false, R);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.tris);
+    const f = this.focus || this.#whole, scale = this.#scale, lens = [2 * scale / wide, 2 * scale / tall, 0, LENS * this.height];
+    let to, used = [];
+    const use = ({ p, at, to: t }, from) => {
+      gl.useProgram(p); to = t;
+      gl.uniformMatrix3fv(to.r, false, R); gl.uniform3fv(to.f, f); gl.uniform4fv(to.s, lens);
+      for (const a of used) gl.disableVertexAttribArray(a);
+      used = Object.entries(from).map(([name, [buffer, size, kind = gl.FLOAT]]) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[buffer]); gl.enableVertexAttribArray(at[name]); gl.vertexAttribPointer(at[name], size, kind, kind !== gl.FLOAT, 0, 0);
+        return at[name];
+      });
+    };
     const body = (p, n, shell, tint) => {
-      for (const [a, b, size] of [['p', p, 3], ['n', n, 3], ['d', 'd', 1]]) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers[b]); gl.enableVertexAttribArray(this.at[a]); gl.vertexAttribPointer(this.at[a], size, gl.FLOAT, false, 0, 0);
-      }
-      gl.uniform1f(this.to.shell, shell); gl.uniform1f(this.to.tint, tint);
+      use(this.look.body, { p: [p, 3], n: [n, 3], o: ['o', 4, gl.BYTE], d: ['d', 1] });
+      gl.uniform1f(to.shell, shell); gl.uniform1f(to.tint, tint); gl.uniform1f(to.soft, this.soft);
+      gl.uniform3fv(to.clay, CLAY);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.tris);
       gl.drawElements(gl.TRIANGLES, this.tris, gl.UNSIGNED_SHORT, 0);
     };
+    // The camera's height over the floor: from below there's no floor to see.
+    const above = f[1] + sp * LENS * this.height;
+    gl.enable(gl.BLEND); gl.depthMask(false);
+    if (this.texture && above > 0) {
+      gl.disable(gl.CULL_FACE);
+      use(this.look.floor, { p: ['floor', 2] });
+      gl.uniform1f(to.size, this.height * POOL); gl.uniform1f(to.show, this.soft * Math.min(above / this.height * 4, 1)); gl.uniform1f(to.dark, 1); gl.uniform1i(to.shadow, 0);
+      gl.bindTexture(gl.TEXTURE_2D, this.texture);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.enable(gl.CULL_FACE);
+    }
     gl.disable(gl.BLEND); gl.depthMask(true);
-    if (this.show === 'before') return body('bp', 'bn', 0, 0);
-    body('ap', 'an', 0, this.show === 'both' ? 1 : 0);
+    if (this.show === 'before') body('bp', 'bn', 0, 0); else body('ap', 'an', 0, this.show === 'both' ? 1 : 0);
+    if (this.ring && this.show !== 'before') {
+      gl.disable(gl.CULL_FACE);
+      use(this.look.tape, { p: ['tp', 3], n: ['tn', 3] });
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, this.links);
+      gl.enable(gl.CULL_FACE);
+    }
     if (this.show !== 'both') return;
+    // Only the front of the shell: first where it is, then how it looks.
+    gl.colorMask(false, false, false, false); body('bp', 'bn', 1, 0); gl.colorMask(true, true, true, true);
     gl.enable(gl.BLEND); gl.depthMask(false);
     body('bp', 'bn', 1, 0);
   }
 }
+const CLAY = [0.285, 0.243, 0.210];  // a warm stone: between people's skins, and nobody's in particular
 
 /// The sizes to draw two check-ins with, from [{key, before, after, needed}]: where the change is too small to be sure of,
 /// both get the same size.
@@ -706,13 +1024,13 @@ class Panel {
     this.figures = {};
     this.part = 'waist';
     const button = (text, act, props = {}) => h('button', { type: 'button', onclick: act, ...props }, text);
-    this.canvas = h('canvas', { tabindex: 0, role: 'img', 'aria-label': '3D figure. Drag, or press the left and right arrow keys, to turn it.' });
+    this.canvas = h('canvas', { tabindex: 0, role: 'img', 'aria-label': '3D figure. Drag, or press the left and right arrow keys, to turn it. Pinch, or press plus and minus, to zoom.' });
     this.badge = h('span', { class: 'b3-badge', hidden: '' }, 'Differences drawn 3× bigger');
     this.stage = h('div', { class: 'b3-stage' }, this.canvas, this.badge, h('div', { class: 'b3-zoom' },
       button('+', () => this.view.zoomBy(1.4), { 'aria-label': 'Zoom in' }),
       button('−', () => (this.view.zoom < 1.5 ? this.view.go({ zoom: 1, focus: null }) : this.view.zoomBy(1 / 1.4)), { 'aria-label': 'Zoom out' })));
     this.which = h('div', { class: 'b3-set' }, ...[['before', 'Earlier'], ['both', 'Both'], ['after', 'Later']].map(([v, t]) => button(t, () => this.#which(v), { 'data-v': v })));
-    const turn = h('div', { class: 'b3-set' }, ...[['Front', 0], ['Side', -Math.PI / 2], ['Back', Math.PI]].map(([t, yaw]) => button(t, () => this.view.go({ yaw, pitch: 0.05, zoom: 1, focus: null }))));
+    const turn = h('div', { class: 'b3-set' }, ...[['Angle', HOME.yaw], ['Front', 0], ['Side', -Math.PI / 2], ['Back', Math.PI]].map(([t, yaw]) => button(t, () => this.view.go({ yaw, pitch: HOME.pitch, zoom: 1, focus: null }))));
     this.times = h('input', { type: 'checkbox', onchange: () => this.#draw() });
     const mark = (c, t) => h('span', {}, h('i', { class: c }), t);
     /// Only for two bodies.
@@ -761,6 +1079,7 @@ class Panel {
       h('span', {}, p.name), ...(single ? [h('span', {}, `${p.size.toFixed(1)} cm`)] : [
         h('span', { class: clear(p) ? tone(p) : 'b3-soft' }, clear(p) ? `${Math.abs(p.after - p.before).toFixed(1)} cm ${tone(p) === 'less' ? 'smaller' : 'bigger'}` : 'No clear change'),
         h('small', {}, `${p.before.toFixed(1)} to ${p.after.toFixed(1)} cm`)]))));
+    this.view.home();
     this.#draw();
     this.#pick(parts.some(p => p.key === this.part) ? this.part : parts[0]?.key);
   }
@@ -779,10 +1098,21 @@ class Panel {
 
   #closer(key) {
     this.#pick(key);
-    this.view.go({ focus: this.figure.cut(this.after, place(key), this.heightCm).middle, zoom: 2.6, pitch: 0.25 });
+    const { ring, middle } = this.figure.cut(this.after, place(key), this.heightCm);
+    this.view.tape(this.#round(ring, middle, place(key)));
+    this.view.go({ focus: middle, zoom: 2.6, pitch: 0.25 });
     // On a phone the figure is above the list.
     const { top, bottom } = this.stage.getBoundingClientRect();
     if (top < 0 || bottom > innerHeight) this.stage.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+
+  /// A cut's outline back in its place on the body, for a tape: in the same directions as Figure.cut.
+  #round(ring, middle, key) {
+    if (ring.length < 3) return null;
+    const { limb, at } = PLACES[key], [a, b, c] = this.figure.bones[limb] ?? [];
+    const along = limb === undefined ? [0, 1, 0] : unit(at > 1 ? sub(c, b) : sub(b, a)), x = unit(cross(along, [0, 0, 1])), y = cross(x, along);
+    const to = ([p, q]) => x.map((v, i) => v * p + y[i] * q), mid = [0, 1].map(i => mean(ring.map(q => q[i])));
+    return { along, ring: ring.map(q => to(q).map((v, i) => v + middle[i])), out: ring.map(q => unit(to([q[0] - mid[0], q[1] - mid[1]]))) };
   }
 
   #pick(key) {
