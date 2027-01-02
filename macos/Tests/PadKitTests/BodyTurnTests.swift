@@ -49,6 +49,17 @@ final class BodyTurnTests: XCTestCase {
         }
     }
 
+    func testStandingStillBeforeAndAfterIsNoPartOfTheTurn() throws {
+        let turn = Self.samples, first = turn[0], last = turn[turn.count - 1], step = 0.6, start = 10 * step - first.time
+        let all = (0..<10).map { BodyTurn.Sample(time: Double($0) * step, frame: first.frame) }
+            + turn.map { BodyTurn.Sample(time: $0.time + start, frame: $0.frame) }
+            + (1...12).map { BodyTurn.Sample(time: last.time + start + Double($0) * step, frame: last.frame) }
+        let angle = try XCTUnwrap(BodyTurn.angles(all))
+        XCTAssertTrue(angle.prefix(9).allSatisfy { $0 < 0.1 } && angle.suffix(7).allSatisfy { $0 > 2 * .pi - 0.1 }, "\(angle)")
+        let still = try BodyTurn.measure(all, profile: profile), alone = try BodyTurn.measure(turn, profile: profile)
+        for p in [BodyPart.waist, .highHips, .hips] { XCTAssertEqual(still.sizes[p]!, alone.sizes[p]!, accuracy: 1, p.rawValue) }
+    }
+
     /// Nobody turns quite on the spot: coming a fifth nearer on the way round mustn't change the sizes.
     func testComingNearerChangesNothing() throws {
         let n = Self.samples.count

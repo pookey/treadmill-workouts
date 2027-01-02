@@ -9,7 +9,7 @@ import Foundation
 /// outline for most of the turn. Arms and legs hide each other too: they get the photos' sums, over many more frames.
 public enum BodyTurn {
     /// Goes up when a turn measures differently: turns are only compared once all are measured the same way.
-    public static let method = 2
+    public static let method = 3
 
     /// One moment of the turn. The frame's `view` doesn't matter.
     public struct Sample: Sendable {
@@ -96,11 +96,15 @@ public enum BodyTurn {
         guard p.count >= 5 else { return nil }
         // The middle of each phase is known; between them, the shoulders' width says how far.
         func middle(_ r: Range<Int>) -> Double { (t[r.lowerBound] + t[r.upperBound - 1]) / 2 }
-        var known: [(time: Double, angle: Double)] = [(t[0], 0)]
+        // People stand still before and after. The turn begins where going on back at the speed it had from the last wide
+        // moment to sideways meets facing the camera, and ends the same way.
+        let wide = acos(0.8), part = wide / (.pi / 2 - wide), leaves = t[p[0].upperBound - 1], back = t[p[4].lowerBound]
+        let from = max(leaves - (middle(p[1]) - leaves) * part, t[0]), to = min(back + (back - middle(p[3])) * part, t[t.count - 1])
+        var known: [(time: Double, angle: Double)] = [(t[0], 0), (from, 0)]
         for quarter in 1...3 { known.append((middle(p[quarter]), Double(quarter) * Double.pi / 2)) }
-        known.append((t[t.count - 1], 2 * Double.pi))
-        let mids = known.map(\.time)
-        for k in t.indices where u[k] > 0.35 && u[k] < 0.9 {
+        let mids = known.dropFirst().map(\.time)
+        known += [(to, 2 * Double.pi), (t[t.count - 1], 2 * Double.pi)]
+        for k in t.indices where u[k] > 0.35 && u[k] < 0.9 && t[k] > from && t[k] < to {
             let off = acos(u[k])
             switch mids.lastIndex(where: { $0 <= t[k] }) ?? 0 {
             case 0: known.append((t[k], off))

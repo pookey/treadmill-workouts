@@ -27,6 +27,37 @@ export async function every({ samples, stills }, going) {
   return out.sort((a, b) => a.time - b.time);
 }
 
+/// The samples of a film kept earlier. `going` as in `every`.
+export async function watched(blob, seconds, going) {
+  const video = document.createElement('video'), url = URL.createObjectURL(blob), out = [], canvas = document.createElement('canvas');
+  const until = (name, set) => new Promise((ok, no) => {
+    const slow = setTimeout(() => no(new Error(`The video stopped at ${name}.`)), 20000), end = f => () => { clearTimeout(slow); f(); };
+    video.addEventListener(name, end(ok), { once: true });
+    video.addEventListener('error', end(() => no(new Error(video.error?.message || 'The video can’t be played here.'))), { once: true });
+    set();
+  });
+  try {
+    Object.assign(video, { muted: true, playsInline: true, preload: 'auto' });
+    await until('loadeddata', () => { video.src = url; video.load(); });
+    for (let time = 0.05; time < seconds; time += STILL) {
+      if (going(time / seconds) === false) return null;
+      // A film's own length is often missing or a little shorter.
+      if (Number.isFinite(video.duration) && time > video.duration) break;
+      await until('seeked', () => { video.currentTime = time; });
+      canvas.width = Math.min(720, video.videoWidth);
+      canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth);
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      const seen = sample(await look(await createImageBitmap(canvas), 'front'), time);
+      if (seen) out.push(seen);
+    }
+    return out;
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 /// `show` gets {message, good, filming, quarters} as they change. run() gives [{arms, blob, seconds, samples, stills}] and hands
 /// each to `kept` as soon as it's filmed. Throws Stopped after stop(), or an Error to show when nothing was filmed.
 export class Film {
