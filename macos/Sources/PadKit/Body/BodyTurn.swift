@@ -134,16 +134,13 @@ public enum BodyTurn {
     private static let bands: [BodyPart: (Double, Double)] = [.chest: (25, 28), .waist: (37, 41), .highHips: (42, 46), .hips: (48, 52)]
 
     public static func measure(_ samples: [Sample], arms: Arms = .out, profile: BodyProfile) throws -> Result {
-        var seen = samples.compactMap { s in BodyShape(s.frame.mask).map { (sample: s, shape: $0) } }.filter(\.shape.isWhole)
-        // Someone who ducked or was cut off is shorter than in the moments around it. Nobody turns quite on the spot,
-        // so the height itself drifts: on the first real turn by a fifth from start to end.
-        let heights = seen.map(\.shape.height)
-        seen = seen.indices.filter { i in
-            let near = heights[max(0, i - 6)...min(heights.count - 1, i + 6)].sorted()
-            return abs(Double(heights[i]) / Double(near[near.count / 2]) - 1) < 0.06
-        }.map { seen[$0] }
-        guard seen.count >= 24 else { throw Problem.tooFew }
-        guard let angle = angles(seen.map(\.sample)) else { throw Problem.notRound }
+        // Which way round comes from every moment, also those with the head out of the picture.
+        let all = angles(samples)
+        let framed = framed(samples)
+        guard framed.count >= 24 else { throw Problem.tooFew }
+        guard let all else { throw Problem.notRound }
+        let angle = framed.map { all[$0.index] }
+        var seen = try placed(framed.map { (sample: samples[$0.index], shape: $0.shape, neck: $0.neck, span: $0.span) }, angle)
 
         // One set of levels for the whole turn, from the moments facing the camera.
         let facing = seen.indices.filter { abs(cos(angle[$0])) > 0.9 }
@@ -180,6 +177,54 @@ public enum BodyTurn {
             out.sizes[part] = meanWidth(w).map { .pi * $0 * profile.heightCm }
         }
         return out
+    }
+
+    /// The moments that can be measured: where the neck is, and how far the ankles are below it. Side-on, often only
+    /// the near shoulder is found, which looks higher than the far one; so the neck comes from the moments just before
+    /// and after that show both, and the ankles too. Feet out of the picture don't do, and neither does a stoop.
+    private static func framed(_ samples: [Sample]) -> [(index: Int, shape: BodyShape, neck: Double, span: Double)] {
+        func middle(_ a: BodyJoint, _ b: BodyJoint) -> [(time: Double, y: Double)] {
+            samples.compactMap { s in
+                guard let a = s.frame.joints[a], let b = s.frame.joints[b] else { return nil }
+                return (s.time, (a.y + b.y) / 2)
+            }
+        }
+        let necks = middle(.leftShoulder, .rightShoulder), ankles = middle(.leftAnkle, .rightAnkle)
+        guard necks.count >= 12, ankles.count >= 12 else { return [] }
+        let neck = steady(necks), ankle = steady(ankles)
+        return samples.indices.compactMap { i in
+            guard let s = BodyShape(samples[i].frame.mask), s.height >= 150, s.top + s.height < s.maskHeight else { return nil }
+            let t = samples[i].time, n = at(t, neck), span = at(t, ankle) - n
+            guard span > 0.5 * Double(s.height), span < Double(s.height) else { return nil }
+            if let here = necks.first(where: { $0.time == t }), abs(here.y - n) > 0.06 * span { return nil }
+            return (i, s, n, span)
+        }
+    }
+
+    /// Without what lasts shorter than half a second or so.
+    private static func steady(_ v: [(time: Double, y: Double)]) -> [(time: Double, y: Double)] {
+        v.map { p in
+            let near = v.filter { abs($0.time - p.time) < 0.65 }.map(\.y).sorted()
+            return (p.time, (near[(near.count - 1) / 2] + near[near.count / 2]) / 2)
+        }
+    }
+
+    private static func at(_ t: Double, _ v: [(time: Double, y: Double)]) -> Double {
+        guard let j = v.firstIndex(where: { $0.time >= t }) else { return v[v.count - 1].y }
+        guard j > 0, v[j].time > v[j - 1].time else { return v[j].y }
+        return v[j - 1].y + (v[j].y - v[j - 1].y) * (t - v[j - 1].time) / (v[j].time - v[j - 1].time)
+    }
+
+    /// Crown and feet by the joints. People come nearer as they turn, until their head leaves the picture; an elbow
+    /// can be higher than the crown; and toes pointing at the camera look lower than they are. So how far the crown is
+    /// above the neck, and the soles below the ankles, comes from the moments facing the camera that show all of it.
+    private static func placed(_ f: [(sample: Sample, shape: BodyShape, neck: Double, span: Double)], _ angle: [Double]) throws -> [(sample: Sample, shape: BodyShape)] {
+        let whole = f.indices.filter { cos(angle[$0]) > 0.9 && f[$0].shape.isWhole }.map { f[$0] }
+        guard whole.count >= 3 else { throw Problem.tooFew }
+        func usual(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
+        let above = usual(whole.map { ($0.neck - Double($0.shape.top)) / $0.span })
+        let below = usual(whole.map { (Double($0.shape.top + $0.shape.height) - $0.neck) / $0.span })
+        return f.map { (sample: $0.sample, shape: $0.shape.reframed(top: Int(($0.neck - above * $0.span).rounded()), height: Int(((above + below) * $0.span).rounded()))) }
     }
 
     /// The middle value for each key that's there in most of them.

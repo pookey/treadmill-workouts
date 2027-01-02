@@ -5,7 +5,7 @@ struct BodyShape {
     struct Run { var from: Int, to: Int; var width: Int { to - from }; var middle: Double { Double(from + to) / 2 } }  // `to` is one past the end
     var rows: [[Run]]
     /// Rows above the crown in the photo.
-    let top: Int
+    private(set) var top: Int
     let maskWidth: Int, maskHeight: Int
     var height: Int { rows.count }
     let pixels: Int
@@ -51,6 +51,14 @@ struct BodyShape {
         for k in kept where k.row >= first && k.row <= last { rows[k.row - first].append(k.run) }
         top = first; maskWidth = w; maskHeight = h; pixels = best.value
         left = kept.map(\.run.from).min()!; right = kept.map(\.run.to).max()!
+    }
+
+    /// The same person with crown and feet somewhere else, also outside the photo.
+    func reframed(top new: Int, height: Int) -> BodyShape {
+        var s = self
+        s.rows = (0..<height).map { y in let i = y + new - top; return rows.indices.contains(i) ? rows[i] : [] }
+        s.top = new
+        return s
     }
 
     /// Where joints usually are, and where they are here, as shares of the height. A leaning phone, a raised chin or
