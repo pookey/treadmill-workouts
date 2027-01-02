@@ -3,7 +3,7 @@ on: {push: {branches: [claude/project-thread-teoqk8]}}
 permissions: {contents: write}
 jobs:
   shots:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +44,7 @@ jobs:
       - name: Shots
         run: |
           mkdir -p shots
-          D=$(xcrun simctl list devices available | grep -E "iPhone 16 Pro \(" | head -1 | grep -oE "[0-9A-F-]{36}")
+          D=$(xcrun simctl list devices available | grep -E "iPhone 1[67] Pro \(" | head -1 | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot $D; xcrun simctl bootstatus $D -b
           A=$(find /tmp/dd/Build/Products -maxdepth 2 -name "*.app" -path "*iphonesimulator*" | grep -v Watch | head -1)
           xcrun simctl install $D "$A"; B=$(defaults read "$A/Info" CFBundleIdentifier)
