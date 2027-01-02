@@ -71,15 +71,26 @@ function bridged(v) {
   });
 }
 
+/// How high the shoulders meet the neck, from how wide the body is from the front at a height. Null when it isn't clear.
+function slope(wide) {
+  const at = [0.20, 0.14].map(w => { for (let y = 0.88; y > 0.76; y -= 0.002) if (wide(y) > w) return y; return NaN; });
+  return wide(0.88) < 0.12 && at.every(Number.isFinite) ? mean(at) : null;
+}
+
 class Figure {
-  constructor(data, sex) {
+  /// `raise`: how much higher the shoulders are than the standard figure's, as a share of the height.
+  constructor(data, sex, raise = 0) {
     const { xyz, joints: j } = data.people[sex];
     this.tris = new Uint16Array(bytes(data.tris));
     this.weights = new Uint8Array(bytes(data.weights));
     this.base = Float32Array.from(new Int16Array(bytes(xyz)), v => v / 30000);
     this.count = this.base.length / 3;
+    Object.assign(this, { data, sex });
+    // The chin and the waist stay where they are, and what's between moves along.
+    const up = y => y + between([[0.62, 0], [0.84, raise], [0.89, 0]], y);
+    if (raise) for (let i = 1; i < this.base.length; i += 3) this.base[i] = up(this.base[i]);
     this.bones = [['r', 'shoulder', 'elbow', 'hand'], ['l', 'shoulder', 'elbow', 'hand'], ['r', 'upper-leg', 'knee', 'ankle'], ['l', 'upper-leg', 'knee', 'ankle']]
-      .map(([s, ...n]) => n.map(k => j[`${s}-${k}`]));
+      .map(([s, ...n]) => n.map(k => { const [x, y, z] = j[`${s}-${k}`]; return [x, raise ? up(y) : y, z]; }));
     // How far along its limb each point is, and where the middle of the limb is there.
     this.along = this.bones.map((_, l) => {
       const out = new Float32Array(this.count * 4);
@@ -95,6 +106,34 @@ class Figure {
     const first = t(a, b), second = t(b, c), lower = first + second > 1;  // past the joint's bisector, near enough
     const k = lower ? Math.max(second, 0) : Math.min(first, 1), o = lower ? b : a, e = lower ? c : b;
     return [lower ? 1 + k : k, ...o.map((v, i) => v + (e[i] - v) * k)];
+  }
+
+  /// This figure with its shoulders as high as in the outlines of one or more check-ins: the average, as in own().
+  raised(looks) {
+    const middle = s => { const m = s.find(([a, b]) => a <= 0.01 && b >= -0.01); return m ? m[1] - m[0] : NaN; };
+    const theirs = looks.map(l => (l.front ? slope(y => middle(spans(l.front, y))) : null)).filter(v => v !== null);
+    const mine = this.shoulders ??= slope(y => this.#across(y));
+    // Much further off than people differ, it's a raised arm or a bad outline.
+    const by = theirs.length && mine ? mean(theirs) - mine : 0;
+    return Math.abs(by) < 0.003 ? this : new Figure(this.data, this.sex, Math.min(Math.max(by, -0.045), 0.02));
+  }
+
+  /// How wide the body is from the front, arms included, without gaps from the middle.
+  #across(y) {
+    const s = [], T = this.tris, v = this.base;
+    for (let t = 0; t < T.length; t += 3) {
+      const x = [];
+      for (let e = 0; e < 3; e++) {
+        const a = T[t + e] * 3, b = T[t + (e + 1) % 3] * 3, p = v[a + 1], q = v[b + 1];
+        if ((p > y) !== (q > y)) x.push(v[a] + (v[b] - v[a]) * (y - p) / (q - p));
+      }
+      if (x.length) s.push([Math.min(...x), Math.max(...x)]);
+    }
+    s.sort((a, b) => a[0] - b[0]);
+    const whole = [];
+    for (const [a, b] of s) { const last = whole.at(-1); if (last && a <= last[1] + 1e-4) last[1] = Math.max(last[1], b); else whole.push([a, b]); }
+    const m = whole.find(([a, b]) => a <= 0 && b >= 0);
+    return m ? m[1] - m[0] : NaN;
   }
 
   /// How a person's outlines differ from the plain figure at each height: `forward`, where the body is from front to
@@ -136,11 +175,14 @@ class Figure {
     const torso = k => { const v = shape.map(s => s[k]); return v.some(Number.isFinite) ? bridged(v) : v.map(() => 0); };
     const at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y), deep = torso('deep'), full = torso('full');
     const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
-    const within = between.bind(null, [[0.45, 0], [0.50, 1], [0.74, 1], [0.80, 0]]);  // only the trunk
+    const within = between.bind(null, [[0.45, 0], [0.50, 1], [0.84, 1], [0.88, 0]]);  // only the trunk
+    // From the chest up there's no width to go by (the arms), so only the depth changes there.
+    const high = y => between([[0.74, 0], [0.80, 1]], y), thick = i => limit(Math.log(Math.max(figure[i].depth + ahead[i] - back[i], 0.02) / figure[i].depth), 0.4);
+    const mix = (y, low, top) => within(y) * ((1 - high(y)) * low + high(y) * top);
     return {
       forward: STEPS.map((_, i) => limit((ahead[i] + back[i]) / 2, 0.06)),
-      deep: STEPS.map((y, i) => within(y) * limit(deep[i], 0.4)),
-      full: STEPS.map((y, i) => within(y) * limit(full[i] - between(sizes, y), 0.12)),
+      deep: STEPS.map((y, i) => mix(y, limit(deep[i], 0.4), thick(i))),
+      full: STEPS.map((y, i) => mix(y, limit(full[i] - between(sizes, y), 0.12), thick(i) / 2)),
     };
   }
 
@@ -434,6 +476,9 @@ class Panel {
     this.sum = h('p', { class: 'b3-soft' });
     this.list = h('div', { class: 'b3-list' });
     root.classList.add('b3');
+    // Nothing to see before show(): which buttons there are depends on it.
+    this.root = root;
+    root.style.visibility = 'hidden';
     root.replaceChildren(
       h('section', {}, this.which, this.stage, turn,
         ...this.two),
@@ -447,8 +492,9 @@ class Panel {
   }
 
   show({ sex, heightCm, parts, looks = [], single = false }) {
+    this.root.style.visibility = '';
     if (single) parts = parts.map(p => ({ ...p, before: p.size, after: p.size, needed: 1 }));
-    const { before, after } = believable(parts), f = this.figures[sex] ||= new Figure(this.data, sex), own = f.own(looks);
+    const { before, after } = believable(parts), f = (this.figures[sex] ||= new Figure(this.data, sex)).raised(looks), own = f.own(looks);
     Object.assign(this, { figure: f, heightCm, parts, single, before: f.shape(before, heightCm, own), after: single ? null : f.shape(after, heightCm, own) });
     this.after ??= this.before;
     for (const e of [this.which, ...this.two]) e.hidden = single;
