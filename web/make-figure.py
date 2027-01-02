@@ -216,7 +216,7 @@ b64=lambda a,t:base64.b64encode(np.asarray(a).astype(t).tobytes()).decode()
 def body(sex):
     """Average weight, with a little more muscle than average below the neck: knees, calves and shoulders get their form from it."""
     a,b=(target(f'universal-{sex}-young-{m}muscle-averageweight') for m in('average','max'))
-    return a+(b-a)*(MUSCLE[sex]*(1-head))[:,None]
+    return a+(b-a)*(MUSCLE[sex]*(1-head))[:,None]+{'male':.4,'female':.1}[sex]*sum(target(f'{s}-hand-fingers-diameter-incr','hands') for s in 'lr')   # refining makes thin fingers thinner
 MUSCLE={'male':.35,'female':.25}
 
 # --- The pose: arms hanging a little away from the body, palms to the thighs, loose fingers, feet under the hips. ---
@@ -242,7 +242,7 @@ def times(a,b):
     return np.concatenate([w*v-(x*y).sum(-1,keepdims=True),w*y+v*x+np.cross(x,y)],-1)
 # Lengths as shares of the height, where MakeHuman's are short (most of all the woman's arms and feet): shoulder joint to
 # elbow to wrist as in de Leva 1996, the straight hand and the foot as in the ANSUR II survey.
-LENGTHS={'male':dict(upperarm=.158,lowerarm=.154,hand=.110,foot=.154,shoulders=.004),'female':dict(upperarm=.157,lowerarm=.149,hand=.110,foot=.150,shoulders=.006)}
+LENGTHS={'male':dict(upperarm=.158,lowerarm=.154,hand=.110,foot=.154,shoulders=.004,palm=1),'female':dict(upperarm=.157,lowerarm=.149,hand=.110,foot=.150,shoulders=.006,palm=.95)}
 def sized(v,J,sex):
     """The body before posing, with arms, hands and feet of those lengths."""
     h=np.ptp(v[used,1]); L=LENGTHS[sex]; v=v.copy(); J=dict(J); move=np.zeros_like(v)
@@ -252,7 +252,8 @@ def sized(v,J,sex):
         sh,el,wr,an=j('shoulder'),j('elbow'),j('hand'),j('ankle')
         out=np.array([o*L['shoulders']*h,0,0]); up=along(sh,el,L['upperarm']); low=along(el,wr,L['lowerarm'])
         el2=sh+out+up@(el-sh); wr2=el2+low@(wr-el)
-        line=[wr]+[j(f'finger-3-{k}') for k in(1,2,3,4)]; hand=np.eye(3)*L['hand']*h/(sum(far(a,b) for a,b in zip(line,line[1:]))+TIP*h)
+        line=[wr]+[j(f'finger-3-{k}') for k in(1,2,3,4)]; across=unit(j('finger-2-1')-j('finger-5-1'))
+        hand=(np.eye(3)-(1-L['palm'])*np.outer(across,across))*L['hand']*h/(sum(far(a,b) for a,b in zip(line,line[1:]))+TIP*h)
         mine=weight(lambda b:b.endswith('.'+s) and b.startswith(('foot','toe')))>.5
         # Feet get longer and a little wider, not higher.
         k=L['foot']*h/np.ptp(v[used][mine[used],2]); foot=np.diag([1+(k-1)*.5,1,k])
@@ -281,7 +282,7 @@ def turns(v,J,s):
     put('wrist',H,j('hand'),'lowerarm02')
     for k in range(1,5): put(f'metacarpal{k}',H,j('hand-3' if k<3 else 'hand-2'),'wrist')
     L,A=hand[:,0],hand[:,1]; palm=np.cross(L,A)*(1 if (np.cross(L,A)@out(-1,0,0))>0 else -1)
-    for f,(fan,*bend) in {2:(1,13,28,39),3:(0,17,34,45),4:(-1,21,39,50),5:(-2,25,43,53)}.items():
+    for f,(fan,*bend) in {2:(2,9,18,24),3:(0,12,22,28),4:(-2,15,25,31),5:(-5,18,28,34)}.items():
         G=H; up=f'metacarpal{f-1}'
         for k,b in enumerate(bend,1):
             b=np.radians(b); to=np.cos(b)*(L+np.tan(np.radians(fan))*A)+np.sin(b)*palm
@@ -299,11 +300,71 @@ def turns(v,J,s):
     for b in W:
         if b.startswith('toe') and b.endswith(s): n='toe-'+b[3:6]; put(b[:-2],B['foot'][0],j(n),'foot' if b[5]=='1' else 'foot')
     return {k+'.'+s:b for k,b in B.items()}
+def fair(inside):
+    """For filling in these points as the calmest surface that runs on smoothly from what's round them: (them, the ones they follow, how)."""
+    near=[[] for _ in range(n)]
+    for p,q in E.tolist(): near[p].append(q); near[q].append(p)
+    I=np.where(inside)[0]; one=sorted({q for p in I for q in near[p]}|set(I.tolist())); two=sorted({q for p in one for q in near[p]}|set(one)); at={p:i for i,p in enumerate(two)}
+    L=np.zeros((len(one),len(two)))
+    for i,p in enumerate(one):
+        L[i,at[p]]=-1
+        for q in near[p]: L[i,at[q]]+=1/len(near[p])
+    M=L.T@L; i=[at[p] for p in I]; o=[k for k in range(len(two)) if k not in set(i)]
+    return I,np.array(two)[o],-np.linalg.solve(M[np.ix_(i,i)],M[np.ix_(i,o)])
+def filled(x,f):
+    I,o,K=f; x=x.copy(); x[I]=K@x[o]; return x
+# Between the legs: nothing of what's there in MakeHuman's mesh is kept, for both. Chosen on its own base shape, so it's always the same points.
+_b=V[used]; PLAIN=fair((abs(_b[:,0])<.42)&(_b[:,1]<.55)&(_b[:,1]>-.6)&(_b[:,2]>-.02)&(_b[:,2]<1.5)&(tot[used]>0))
 def plain(x,J):
-    """Soft and neutral between the legs, for both."""
-    at=(J['l-upper-leg']+J['r-upper-leg'])/2; d=(x-at-[0,-.48,1.2])/[.55,.75,.8]; w=np.clip(1.25-(d**2).sum(1),0,1)
-    return smooth(x,14,w)
+    """Smooth and neutral between the legs, for both."""
+    return filled(x,PLAIN)
+def round_off(x,at,r,far,size,times=3):
+    """Takes out folds smaller than `size` within `r` of a place, fading out to `far`, by distance. More `times` keep more of the form itself."""
+    d=np.linalg.norm(x-at,axis=1); I=np.where(d<far+2.5*size)[0]; w=1-ramp(d[I],r,far)
+    K=np.exp(-((x[I][:,None]-x[I][None])**2).sum(2)/(2*size**2))*area_(x)[I]; K/=K.sum(1,keepdims=True)
+    left=x[I]
+    for _ in range(times): left=left-K@left   # what even several rounds don't bring back
+    x=x.copy(); x[I]-=left*w[:,None]; return x
+def chest(x,full):
+    """No creases under or beside the breast, which keeps its form: `full` is how much fuller, for what that took off."""
+    for side in (-1,1):
+        tip=x[tips[side]]; x=round_off(x,tip+[side*.1,-.3,-.2],.8,1.4,.2,6)
+        x=x+np.exp(-((x-tip)**2).sum(1)/.6**2)[:,None]*[0,0,full]
+    return x
+# Knees and elbows, which are almost tubes in MakeHuman: (way round the limb in degrees: 0 front, 90 outside, 180 back; how
+# far up from the joint; how wide round and up; how far out), in tenths of a metre on someone 1.67 m tall.
+KNEE=[(0,.16,26,.24,.075),(62,.12,22,.3,-.032),(-62,.12,22,.3,-.04),(0,-.56,24,.2,.03),(-48,.68,28,.32,.045),(42,.85,28,.32,.03),(180,.0,30,.42,-.075),(138,.1,15,.5,.03),(-138,.1,15,.5,.03)]
+ELBOW=[(180,.06,30,.2,.045),(128,.06,24,.22,-.035),(-128,.06,24,.22,-.035),(0,.03,50,.15,-.035),(95,-.3,30,.35,.03)]
+def formed(x,J):
+    """Kneecaps with a hollow on each side and behind, and the point of the elbow."""
+    m=np.zeros_like(x); c=np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]])
+    for k in range(3): np.add.at(m,T[:,k],c)
+    m/=np.linalg.norm(m,axis=1,keepdims=True)+1e-12; out=np.zeros(n)
+    for l,(a,b,c,bumps) in enumerate([('shoulder','elbow','hand',ELBOW)]*2+[('upper-leg','knee','ankle',KNEE)]*2):
+        s='rl'[l%2]; o=1 if s=='l' else -1; a,b,c=(J[f'{s}-{k}'] for k in(a,b,c)); up=unit(unit(a-b)+unit(b-c)); mine=S[l][used]>.5
+        t=(x-b)@up; side=unit(np.cross([0,1,0],[0,0,1.])*o-up*(up@np.array([o,0,0.]))); front=np.cross(side,up)*o; front=front if front[2]>0 else -front
+        near=mine&(abs(t)<.2); q=x[near]-b; c0=(np.array([(q@side).min()+(q@side).max(),(q@front).min()+(q@front).max()]))/2
+        turn=np.degrees(np.arctan2((x-b)@side-c0[0],(x-b)@front-c0[1]))
+        for w,h,rw,rh,by in bumps:
+            d=(turn-w+180)%360-180; out+=mine*(abs(t)<1.8)*by*np.exp(-(d/rw)**2/2-((t-h)/rh)**2/2)
+    return x+m*(out*FORM)[:,None]
+FORM=1.2   # refining the skin takes some of it off again
+def area_(x):
+    """How much skin each point stands for."""
+    a=np.zeros(n); np.add.at(a,T.ravel(),np.repeat(np.linalg.norm(np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]),axis=1),3)); return a
+CALM=[]
+def calm(m):
+    """How a body differs (`m`, each point's move), without MakeHuman's small folds: a stomach grows as a whole, and the navel goes along."""
+    if not CALM or CALM[0] is not standard:
+        w=(1-weight(lambda b:b.startswith(hand+('foot','toe')))/tot)[used]*ramp(standard[:,1].max()-standard[:,1],.16,.24); I=np.where(w>.01)[0]
+        q=np.concatenate([standard,np.stack([s[used] for s in S],1)*.1],1)[I].astype('f4'); a=area_(standard)[I]; K=np.empty((len(I),len(I)),'f4')
+        for i in range(0,len(I),500): K[i:i+500]=np.exp(-((q[i:i+500,None]-q[None])**2).sum(2)/(2*.013**2))*a
+        CALM[:]=[standard,I,w[I][:,None],K/K.sum(1,keepdims=True)]
+    _,I,w,K=CALM; m=m.copy(); m[I]+=w*(K@m[I]-m[I]); return m
 fingers=weight(lambda b:b.startswith(('finger','metacarpal')))[used]
+# Where skin folds into itself in this pose, and how far round that it's softened: between thumb and palm, the armpit,
+# between ring and little finger, and the bottom of the cleft behind.
+SOFT=[(int(new[m(p)]),r) for p,r in((10485,.22),(1632,.32),(2296,.12),(2304,.12),(4232,.3),(4250,.3)) for m in(int,mirror)]
 def posed(v,x,J):
     """The skin (x, at the points in `used`) and the joints in the new pose: dual quaternions, so nothing collapses where it twists."""
     B={**turns(v,J,'L'),**turns(v,J,'R')}; q=np.zeros((len(V),4)); d=np.zeros((len(V),4)); left=tot.copy()
@@ -314,16 +375,24 @@ def posed(v,x,J):
     l=np.linalg.norm(q,axis=1,keepdims=True); q/=l; d/=l; c=q*[1,-1,-1,-1]
     y=times(times(q,np.concatenate([np.zeros((n,1)),x],1)),c)[:,1:]+2*times(d,c)[:,1:]
     # Bent knuckles, a little rounder: there and back, so that fingers don't get thinner.
-    for k in range(6): y=smooth(y,1,fingers*(.9 if k%2==0 else -.94))
+    for k in range(24): y=smooth(y,1,fingers*(.9 if k%2==0 else -.94))
     J=dict(J)
     for s in 'LR':
         for k,b in {'shoulder':'upperarm01','elbow':'lowerarm01','hand':'wrist','upper-leg':'upperleg01','knee':'lowerleg01','ankle':'foot'}.items(): J[s.lower()+'-'+k]=B[b+'.'+s][2]
+    for p,r in SOFT: d=np.linalg.norm(y-y[p],axis=1); y=smooth(y,12,1-ramp(d,r*.35,r))
+    y=formed(y,J)
+    # Where the back of the arm meets the back, a fold and not an edge.
+    for s,o in (('l',1),('r',-1)): y=round_off(y,J[s+'-shoulder']+[-o*.1,-.75,-.75],.45,1.,.22,1)
     return y,J
 
 # --- Finer skin: everything but the fingers is coarse in MakeHuman. Those faces become four each (Catmull-Clark) when the
 # figure is loaded, in body3d.js: that's half the size to download. Here it's only done to know how tall the result is.
-tips_=weight(lambda b:b.startswith('finger'))[used]
-G=[[new[i] for i in f] for f in F]; split=[h or tips_[f].max()<.5 for f,h in zip(G,head_fine(G))]
+# MakeHuman is already fine enough round the nails and where there used to be detail: those faces stay as they are.
+def big(G):
+    """Which faces are worth it, by how much skin there is round them."""
+    a=smooth(area_(V[used])[:,None],6,np.ones(n))[:,0]; return [a[f].mean()>SMALL for f in G]
+SMALL=.0095
+G=[[new[i] for i in f] for f in F]; split=[h or b for h,b in zip(head_fine(G),big(G))]
 G=[f for f,w in zip(G,split) if w]+[f for f,w in zip(G,split) if not w]; many=sum(split); G=halved(G,[True]*many+[False]*(len(G)-many)); coarse=G['given']
 
 out={'faces':b64([f+[65535]*(4-len(f)) for f in coarse],'<u2'),'split':int(many),'weights':b64((np.stack([s[used] for s in S],1)*255).round(),'u1'),'people':{}}
@@ -346,13 +415,14 @@ for sex,way,more in [(s,i,m) for s in('male','female') for i,m in enumerate([0,*
             d=np.linalg.norm(x-tip,axis=1); I=np.where(d<1)[0]; w=np.exp(-(d[I]/.5)**4)
             D=((x[I][:,None]-x[None])**2).sum(2); K=np.exp(-D/(2*.17**2))*aw
             y=x.copy(); y[I]+=(K@x/K.sum(1,keepdims=True)-x[I])*w[:,None]; x=y
+    x=chest(x,.09 if sex=='female' else 0)
     x,J=posed(v,plain(x,J),J)
     y=finer(x,G)[:,1]; lo=y.min(); h=y.max()-lo
     N=lambda p:((np.array(p)-[0,lo,0])/h)
     x=N(x)
     jj={k:N(J[k]).round(5).tolist() for k in J if any(s in k for s in('shoulder','elbow','hand','upper-leg','knee','ankle'))}
     if way:
-        moves.append(x-standard); bones.append([(np.array(jj[k])-J0[k]).round(5).tolist() for k in J0])
+        moves.append(calm(x-standard)); bones.append([(np.array(jj[k])-J0[k]).round(5).tolist() for k in J0])
         if way==WAYS:
             at,d=spread(standard,np.stack([s[used] for s in S],1),moves); big=np.abs(d).max((1,2))
             out['people'][sex]['ways']={'at':b64(at,'<u2'),'size':big.round(6).tolist(),'moves':b64((d/big[:,None,None]*32767).round(),'<i2'),'joints':{k:[b[i] for b in bones] for i,k in enumerate(J0)}}
