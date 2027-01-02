@@ -18,11 +18,13 @@ for l in open(R+'3dobjs/base.obj'):
         elif g.startswith('joint-'): joints.setdefault(g[6:],set()).update(f)
 V=np.array(V)
 def target(n,folder='macrodetails'):
-    d=np.zeros_like(V)
+    d=np.zeros((SCALP[0]['n'] if SCALP else len(V),3))
     for l in gzip.open(R+f'targets/{folder}/{n}.target.gz','rt'):
         p=l.split()
         if len(p)==4 and p[0]!='#': d[int(p[0])]=[float(x) for x in p[1:]]
+    for H in SCALP: d=finer(d[:H['n']],H)
     return d
+SCALP=[]
 # --- The head: lids and lips closed for good, nothing behind them, and its true size against the body. ---
 def ring(F,a,b):
     """The closed line of edges that goes straight on from a to b."""
@@ -35,15 +37,28 @@ def ring(F,a,b):
         if r==a: return o
         o.append(r)
 def seams():
-    """Pairs of points that meet when the mouth and the eyes are shut: [[keep, join], ...]."""
-    m=ring(F,494,7243); out=[[m[k],m[19-k]] for k in range(-9,10)]   # from the middle of the lower lip, 19 on is the upper
-    lid=np.array(ring(F,13353,13352)); other=np.array([mirror(i) for i in lid])
-    for l in (lid,other):
-        k=int(np.argmin(abs(V[l,0]))); l=np.roll(l,-k); out+=[[l[i],l[-i]] for i in range(1,14)]   # from the corner by the nose
-    return np.array(out),[m,list(lid),list(other)]
+    """The points that meet when the lips are shut, in pairs ([[keep, join], ...]), and the line they're on."""
+    m=ring(F,494,7243); return np.array([[m[k],m[19-k]] for k in range(-9,10)]),m   # from the middle of the lower lip, 19 on is the upper
+def eyes():
+    """Of each eye the edge of the lids, and the lines of points behind it, which become the ball: the socket, turned inside out."""
+    near=neighbours(); lid=ring(F,13353,13352); out=[]
+    for m in (int,mirror):
+        rings=[[m(i) for i in ring(F,6785,6784)],[m(i) for i in lid]]
+        while True:   # from each point to the one further in
+            last=[q for p in rings[-1] for q in near[p] if q not in rings[-2] and q not in rings[-1]]
+            if len(set(last))<len(lid): break
+            rings.append(last)
+        out.append(rings[1:])
+    return out
+KEPT=(1,2,3,12)   # of those lines, the ones that are used
+def neighbours():
+    near={}
+    for f in F:
+        for i in range(len(f)): near.setdefault(f[i],set()).add(f[i-1]); near.setdefault(f[i-1],set()).add(f[i])
+    return near
 def head_closed(F):
-    """Sews the lips and the lids together, and leaves out the mouth and the eye sockets behind them."""
-    cut={frozenset((r[i-1],r[i])) for r in RINGS for i in range(len(r))}; at={}
+    """Sews the lips together and leaves out the mouth behind them."""
+    cut={frozenset((RING[i-1],RING[i])) for i in range(len(RING))}; at={}
     for k,f in enumerate(F):
         for i in range(len(f)): at.setdefault(frozenset((f[i-1],f[i])),[]).append(k)
     skin,todo={OUTSIDE},[OUTSIDE]
@@ -55,6 +70,12 @@ def head_closed(F):
                 for k in at[e]:
                     if k not in skin: skin.add(k); todo.append(k)
     to={int(b):int(a) for a,b in SEAMS}; out=[]
+    for rings in EYES:   # the ball: fewer lines than the socket had
+        gone={p for k,r in enumerate(rings) for p in r if k and k not in KEPT[:-1]}; skin={k for k in skin if not gone&set(F[k])}
+        a,b=rings[KEPT[-2]],rings[KEPT[-1]]; same=any(rings[0][1]==f[(f.index(rings[0][0])+1)%len(f)] and set(f)&set(rings[1]) for f in F if rings[0][0] in f and rings[0][1] in f)
+        for i in range(len(a)): q=[a[i-1],a[i],b[i],b[i-1]]; out.append(q if same else q[::-1])
+        c=int(np.argmin(abs(V[a,0]))); b=b[c:]+b[:c]   # closed in strips, from the corner by the nose
+        for i in range(len(b)//2): q=[b[i],b[i+1],b[-i-1],b[-i]]; q=q[:3] if i==0 else q[:2]+q[3:] if i+1==len(b)//2 else q; out.append(q if same else q[::-1])
     for k in sorted(skin):
         f=[to.get(p,p) for p in F[k]]; f=[p for i,p in enumerate(f) if p!=f[i-1]]
         if len(f)>2: out.append(f)
@@ -72,33 +93,107 @@ def nostrils():
         while todo:
             p=todo.pop(); out[p]=sorted(near[p]); todo+=[q for q in near[p] if q not in edge and q not in out and q not in todo]
     return out
-SEAMS,RINGS=seams(); NOSTRILS=nostrils(); OUTSIDE=int(np.argmax([abs(V[f,0]).max() for f in F]))   # a fingertip is surely outside
-SHUT=sum(target(f'{r}/eye-{e}-closure','expression/units') for r in('african','asian','caucasian') for e in('left','right'))/3
+SEAMS,RING=seams(); EYES=eyes(); NOSTRILS=nostrils(); OUTSIDE=int(np.argmax([abs(V[f,0]).max() for f in F]))   # a fingertip is surely outside
 ramp=lambda x,a,b:(lambda t:t*t*(3-2*t))(np.clip((x-a)/(b-a),0,1))
-# Small changes to the average faces, from MakeHuman's own: {folder/shape: how much}.
-FACE={'ears/ear-wing-decr':.4,'ears/ear-lobe-decr':.5,'ears/ear-shape-round':.5,'mouth/mouth-angles-up':.5,'mouth/mouth-scale-horiz-incr':.25,'chin/chin-prominent-incr':.3,'nose/nose-base-down':.5}
-OWN={'male':{'ears/ear-scale-incr':.35},'female':{'cheek/cheek-volume-incr':.3,'chin/chin-width-decr':.35}}
+# Small changes to the average faces, from MakeHuman's own: {folder/shape: how much}. The averages leave out much of what
+# tells a woman's face from a man's, so the second list puts it back.
+FACE={'ears/ear-wing-decr':.4,'ears/ear-shape-round':.5,'mouth/mouth-angles-up':.5,'mouth/mouth-scale-horiz-incr':.25,'chin/chin-prominent-incr':.3,'nose/nose-base-down':.5}
+OWN={'male':{'ears/ear-scale-incr':.35,'chin/chin-width-incr':.25,'chin/chin-bones-incr':.3,'eyebrows/eyebrows-trans-forward':.1},
+     'female':{'cheek/cheek-volume-incr':.25,'cheek/cheek-bones-incr':.3,'chin/chin-width-decr':.8,'chin/chin-height-decr':.35,'chin/chin-bones-decr':.5,
+               'eyebrows/eyebrows-trans-up':.35,'eyebrows/eyebrows-trans-backward':.35,'eyes/eye-scale-incr':.3,
+               'nose/nose-scale-horiz-decr':.45,'nose/nose-scale-depth-decr':.3,'nose/nose-scale-vert-decr':.25,'nose/nose-point-up':.35,'nose/nose-base-down':-.2,
+               'mouth/mouth-upperlip-volume-incr':.35,'mouth/mouth-lowerlip-volume-incr':.3,'mouth/mouth-cupidsbow-incr':.3,'mouth/mouth-scale-horiz-incr':-.1}}
+EAR=np.linalg.norm(target('l-ear-wing-incr','ears')+target('r-ear-wing-incr','ears'),axis=1)>.001
+def pieces(f,n):
+    """A face with new points (n and up) on its edges, as faces of three and four points, the same on the left as on the right."""
+    i=[k for k,p in enumerate(f) if p>=n]
+    if len(f)<5: return [f]
+    if len(f)==6 and len(i)==2 and i[1]-i[0]==3: return [f[i[0]:i[1]+1],f[i[1]:]+f[:i[0]+1]]
+    for k in i:   # the corner between two new points comes off
+        if f[(k+2)%len(f)] >=n: g=f[k:]+f[:k]; return [g[:3]]+pieces([g[0]]+g[2:],n)
+    if len(f)==5 and len(i)==2: g=f[i[0]:]+f[:i[0]]; g=g if g[1]>=n else g[-1:]+g[:-1]; return [[g[0],g[1],g[3]],[g[1],g[2],g[3]],[g[0],g[3],g[4]]]
+    g=f[i[0]:]+f[:i[0]]; return [[g[0],g[j],g[j+1]] for j in range(1,len(g)-1)]
+def head_scalp(F):
+    """The scalp is coarse in MakeHuman, and hair needs more: its faces become four each."""
+    global V,EAR,NEXT,DEG,SKULL,RIM
+    for k in (0,1):   # where the bun goes, once more
+        y=V[BODY,1].max()-V[:,1]
+        which=[(1.87-ramp(V[f,2],-.1,.9)*1.25-y[f]).min()>0 and not EAR[f].any() for f in F] if k==0 else [np.hypot(V[f,0],(y[f]-1.42)).max()<.42 and V[f,2].max()<.1 for f in F]
+        H=halved(F,which,len(V)); V=finer(V,H); SCALP.append(H); EAR=np.concatenate([EAR,np.zeros(len(V)-len(EAR),bool)])
+        F=[g for f in H['faces'] for g in pieces(f,H['n'])]
+    NEXT=np.unique([(f[i-k],f[i+k-1]) for f in F for i in range(len(f)) for k in (0,1)],axis=0); DEG=np.maximum(np.bincount(NEXT[:,0],minlength=len(V)),1)
+    SKULL=np.zeros(len(V)); SKULL[np.unique(np.concatenate(F))]=1; SKULL[EAR]=0; SKULL[V[BODY,1].max()-V[:,1]>2]=0
+    RIM=np.zeros(len(V))
+    for H in SCALP: e=np.array(H['edges']); edge=[i for i,b in enumerate(H['by']) if len(b)<2]; RIM[e[edge].ravel()]=1; RIM[H['n']+np.array(edge)]=1
+    RIM=np.minimum(eased(RIM,3)*2,1)*(SKULL>0)   # where fine and coarse meet
+    SKULL*=1-np.minimum(eased(EAR*1.,4)*3,1)   # hair gives way to the ears
+    return F
+LIDS=.15   # how far the eyes are shut
 def head_shape(v,sex):
-    """A calm face with its eyes and mouth shut, and the head as big as people's are: the chin stays on the neck, and the whole height stays."""
-    v=v+SHUT
-    for f,k in {**FACE,**OWN[sex]}.items():
-        folder,name=f.split('/')
-        for side in (('l-','r-') if folder in('ears','cheek') else ('',)): v=v+k*target(side+name,folder)
+    """A calm face with its mouth shut, and the head as big as people's are: the chin stays on the neck, and the whole height stays."""
+    v=v+LIDS*sum(target(f'{r}/eye-{e}-closure','expression/units') for r in('african','asian','caucasian') for e in('left','right'))/3
+    for which in (FACE,OWN[sex]):
+        for f,k in which.items():
+            folder,name=f.split('/')
+            for side in (('l-','r-') if folder in('ears','cheek','eyes') else ('',)): v=v+k*target(side+name,folder)
     for a,b in SEAMS: v[a]=v[b]=(v[a]+v[b])/2
-    v[SEAMS[:19,0],2]-=.012   # a line between the lips
+    v[SEAMS[:,0],2]-=.012   # a line between the lips
     for _ in range(60):
         for p,q in NOSTRILS.items(): v[p]=v[q].mean(0)+[0,.0005,0]
-    for l in RINGS[1:]:   # shut eyes show less of the ball
-        c=v[l].mean(0); v[:,2]-=.022*np.exp(-(((v[:,:2]-c[:2])/[.16,.12])**2).sum(1))*ramp(v[:,2],0,.5)
+    for side,rings in zip('lr',EYES):
+        c=v[sorted(joints[side+'-eye'])].mean(0); r=.142
+        near=BODY[np.linalg.norm(v[BODY]-c,axis=1)<r+.011]; d=v[near]-c   # lids lie on the ball, as thick as lids are
+        v[near]=c+d/np.linalg.norm(d,axis=1)[:,None]*(r+.011)
+        edge=v[rings[0]]; mid=edge.mean(0)
+        for k,f in zip(KEPT,(1.0,.82,.56,.3)):
+            q=mid+(edge-mid)*f; q=(np.roll(q,1,0)+np.roll(q,-1,0)+2*q)/4; edge=mid+(q-mid)/f; d=q-c; d[:,2]=np.sqrt(np.maximum(r*r-d[:,0]**2-d[:,1]**2,1e-4)); v[rings[k]]=c+d
+    v=eased(v,8,RIM[:,None])
     # Against its height a man's head is 1/7.55 and a woman's 1/7.45 (ANSUR), and both are wider above the ears than the averages.
-    wide,tall,deep={'male':(1.065,1.02,.975),'female':(1.055,1.05,1.01)}[sex]
+    wide,tall,deep={'male':(1.065,1.02,.975),'female':(1.055,1.07,1.01)}[sex]
     top=v[BODY,1].max(); y=top-v[:,1]; head=1-ramp(y,2.1,3.1); upper=1-ramp(y,.6,1.9)
     mid=v[EARS,2].mean()
     v[:,0]*=1+(wide-1)*head*(.35+.65*upper*ramp(y,-.2,.7))
     v[:,0]*=1-.03*np.exp(-(y/.4)**2)   # a rounder crown
+    # A woman's jaw is narrower for her head.
+    if sex=='female': v[:,0]*=1-.13*ramp(y,1.2,1.9)*(1-ramp(y,1.95,2.3))*ramp(v[:,2],mid-.5,mid)
+    if sex=='female': v[:,0]*=1+.065*ramp(y,1.8,2.15)*(1-ramp(y,2.9,3.4))*(1-ramp(v[:,2],mid+.1,mid+.5))
     v[:,2]=mid+(v[:,2]-mid)*(1+(deep-1)*head)
     v[:,1]=top-(y+(tall-1)*np.minimum(y,2.2)*head)
-    return v
+    return head_hair(v,sex)
+HAIR={'male':dict(line=[(-90,1.64),(-60,1.60),(-38,1.45),(-22,1.14),(-8,.99),(6,.97),(13,1.16),(20,1.16),(26,.90),(40,.68),(56,.51),(70,.46),(90,.48)],edge=.10),
+      'female':dict(line=[(-90,1.72),(-60,1.64),(-38,1.45),(-22,1.14),(-8,.99),(6,.96),(15,1.08),(23,1.03),(34,.78),(50,.58),(68,.45),(90,.41)],edge=.11)}
+def head_hair(v,sex):
+    """Hair as part of the form, like a sculptor's: hers is combed back into a low bun, his is a short crop."""
+    top=v[BODY,1].max(); mid=v[EARS,2].mean(); y=top-v[:,1]; z=v[:,2]-mid; x=v[:,0]; h=HAIR[sex]
+    inside=np.interp(np.degrees(np.arctan2(z,np.abs(x))),*zip(*h['line']))-y   # how far up from the hairline
+    c=np.array([0,top-.95,mid-.05]); d=v-c; u=unit_(d)
+    t=eased(ramp(inside,-.02,h['edge'])*SKULL,2)[:,None]
+    if sex=='male':
+        up=ramp(u[:,1],.15,.8); thick=.022+.07*up+.055*up*ramp(z,.3,.9); thick*=.45+.55*np.maximum(ramp(inside,0,.55),ramp(z,.1,.5))   # shorter towards the neck
+        comb=.007*np.cos(x*(38+3*np.sin(z*3)))*up+.003*np.sin(z*30+y*12)*(1-up)
+        w=v+u*t*(thick+comb)[:,None]
+    else:
+        bun=np.array([0,-.50,-.93]); axis=unit_(bun); R=.30; across=np.array([1.,0,0]); down=np.cross(axis,across)
+        turn=np.arctan2(u@down,u@across); far=np.degrees(np.arccos(np.clip(u@axis,-1,1)))   # round the bun, and away from it
+        thick=.027+.05*ramp(u[:,1],.1,.8)
+        comb=.011*np.cos(turn*22)*ramp(far,22,45)*ramp(inside,.06,.45)
+        w=v+u*t*(thick+comb)[:,None]
+        # The bun: that piece of skin blown up into a ball.
+        side=unit_(u-axis*(u@axis)[:,None]); k=np.clip(far/18,0,1); a=np.radians(122)*k**1.2; middle=np.exp(-(far/5)**2)*(SKULL>0)
+        C=c+axis*((w-c)@axis@middle/middle.sum()+R*.38)
+        ball=C+(axis*(.86*np.cos(a)*(1+.03*np.cos(a*5)))[:,None]+side*np.sin(a)[:,None])*R
+        b=(eased(1-ramp(far,17.5,20.5),1)*(SKULL>0))[:,None]; w=w*(1-b)+ball*b
+        for _ in range(8):   # evenly spread over it
+            m=eased(w,1,b); m=C+unit_(m-C)*np.linalg.norm(w-C,axis=1,keepdims=True); w=w*(1-b)+m*b
+    # The head with its hair stays as tall as the head was.
+    w[:,1]-=(w[BODY,1].max()-top)*(1-ramp(y,.3,2.2))
+    return w
+def unit_(a): return a/np.maximum(np.linalg.norm(a,axis=-1,keepdims=True),1e-9)
+def eased(x,times,w=1.):
+    """x with each point nearer to what's round it."""
+    for _ in range(times):
+        s=np.zeros_like(x); np.add.at(s,NEXT[:,0],x[NEXT[:,1]]); x=x+(s/(DEG if x.ndim==1 else DEG[:,None])-x)*w*.6
+    return x
 def head_neck():
     """1 on the neck, which gets smoothed. The face, the ears and the body keep their detail."""
     y=V[used,1].max()-V[used,1]; return ramp(y,2.7,3.4)*(1-ramp(y,3.9,4.6))
@@ -109,9 +204,9 @@ def head_nape(x):
 def head_fine(G):
     """The faces that get four times as many points: everything above the collarbones."""
     y=V[used,1]; return [y[f].mean()>y.max()-3.9 for f in G]
-def halved(faces,which):
+def halved(faces,which,n=None):
     """Each of these faces in four (Catmull-Clark), and the ones next to them joined on without gaps."""
-    n=max(max(f) for f in faces)+1; edge={}; mid=[]; mine=[f for f,w in zip(faces,which) if w]; rest=[f for f,w in zip(faces,which) if not w]
+    n=n or max(max(f) for f in faces)+1; edge={}; mid=[]; mine=[f for f,w in zip(faces,which) if w]; rest=[f for f,w in zip(faces,which) if not w]
     for k,f in enumerate(mine):
         for i in range(len(f)): edge.setdefault(frozenset((f[i-1],f[i])),[]).append(k)
     E=list(edge); at={e:n+i for i,e in enumerate(E)}; F0=n+len(E); out=[]
@@ -135,8 +230,9 @@ def finer(x,G,plain=False):
     for k in (0,1): np.add.at(me,e[:,k],half)
     i=(deg>0)&~rim; d=deg[i,None]; y[i]=(mf[i]/d+2*me[i]/d+(d-3)*x[i])/d
     return np.concatenate([y,edge,mid])
-F=head_closed(F)
+F=head_closed(F); F=head_scalp(F)
 W=json.load(open(R+'rigs/standard/weights.default.json'))['weights']
+W['head']=W['head']+[[i,1] for i in range(SCALP[0]['n'],len(V))]   # the scalp's new points
 def weight(pred):
     w=np.zeros(len(V))
     for b,l in W.items():
