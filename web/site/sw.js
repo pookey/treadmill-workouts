@@ -1,6 +1,6 @@
 // Opens without a connection, and keeps the two big models so they're downloaded once. Never touches check-ins or photos.
-const SHELL = 'shell-4', MODELS = 'models-1';
-const FILES = ['/', '/style.css', '/body3d.css', '/body3d.json', '/manifest.webmanifest', '/icon-192.png', ...['app', 'body', 'body3d', 'capture', 'film', 'store', 'trend', 'turn', 'worker'].map(f => `/js/${f}.js`)];
+const SHELL = 'shell-5', MODELS = 'models-1';
+const FILES = ['/', '/style.css', '/body3d.css', '/body3d.json', '/help.json', '/manifest.webmanifest', '/icon-192.png', ...['app', 'body', 'body3d', 'capture', 'film', 'help', 'page', 'store', 'trend', 'turn', 'worker'].map(f => `/js/${f}.js`)];
 
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES))); });
 self.addEventListener('activate', e => e.waitUntil((async () => {

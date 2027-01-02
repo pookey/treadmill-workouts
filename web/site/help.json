@@ -1,0 +1,140 @@
+{
+ "about": "What the \"How it works\" page says, in the web version and the iPhone app. \"only\" marks what just one of them shows.",
+ "intro": [
+  "Photos show where your body is changing. A tape measure sets the level of the sizes. Do both on the same day if you can, and within three days of each other at most.",
+  "Then repeat every two to four weeks, in the same place, clothes and time of day."
+ ],
+ "tape": {
+  "title": "Measure with a tape",
+  "before": [
+   "Use a soft tape on bare skin or thin, tight clothing, in front of a mirror.",
+   "Keep it level all the way round, and snug without pressing in.",
+   "Measure each part twice, taking the tape off in between. If the two differ by more than 1 cm, do a third.",
+   "Write down the average, in centimetres. Leave out any part you like."
+  ],
+  "parts": [
+   {
+    "part": "neck",
+    "title": "Neck",
+    "steps": [
+     "Look straight ahead with your shoulders relaxed.",
+     "Put the tape just below the Adam’s apple, or halfway up the neck.",
+     "Keep it level, and loose enough to breathe easily."
+    ]
+   },
+   {
+    "part": "shoulders",
+    "title": "Shoulders",
+    "steps": [
+     "Let both arms hang down.",
+     "Go round the outside of both arms at the widest point, over the top of the upper arms.",
+     "This one is much easier with a helper."
+    ]
+   },
+   {
+    "part": "chest",
+    "title": "Chest",
+    "steps": [
+     "Lift your arms, put the tape round under them, and lower your arms again.",
+     "Go over the fullest part of the chest, and keep the tape level across your back.",
+     "Breathe out normally, then read it. Wear the same bra, or none, each time."
+    ]
+   },
+   {
+    "part": "upperArm",
+    "title": "Upper arm, each side",
+    "steps": [
+     "Let the arm hang loose. Don’t tense it.",
+     "Go round the widest point, about halfway between shoulder and elbow."
+    ]
+   },
+   {
+    "part": "forearm",
+    "title": "Forearm, each side",
+    "steps": [
+     "Let the arm hang loose with the hand open.",
+     "Go round the widest point, a little below the elbow."
+    ]
+   },
+   {
+    "part": "waist",
+    "title": "Waist",
+    "steps": [
+     "Feet together. Put the tape round at your belly button, not at your trouser line or the narrowest point.",
+     "Relax your stomach, without sucking it in.",
+     "Breathe out normally, then read it before you breathe in."
+    ]
+   },
+   {
+    "part": "highHips",
+    "title": "Hips, top",
+    "steps": [
+     "Feel for the top of the bony ridge on each side, just below your waist.",
+     "Put the tape round at that height, and read it after breathing out."
+    ]
+   },
+   {
+    "part": "hips",
+    "title": "Hips, bottom",
+    "steps": [
+     "Feet together, with empty pockets or no trousers.",
+     "Stand side-on to a mirror and find the fullest part of your bottom.",
+     "Slide the tape up and down a little, and take the largest level reading."
+    ]
+   },
+   {
+    "part": "thigh",
+    "title": "Thigh, each side",
+    "steps": [
+     "Feet slightly apart, with your weight even on both legs.",
+     "Find halfway between the crease at the top of your leg and the top of your kneecap. That’s lower than the thickest part.",
+     "Go round there. Mark the spot with a pen, so the second reading is at the same height."
+    ]
+   },
+   {
+    "part": "calf",
+    "title": "Calf, each side",
+    "steps": [
+     "Stand with your weight even on both legs.",
+     "Go round the widest point. Slide the tape up and down a little, and take the largest reading."
+    ]
+   }
+  ],
+  "after": {
+   "web": "Then tap Add tape figures on the first page, check the day, and type them in.",
+   "app": "Then tap Tape Only on the Body tab, check the date, and type them in."
+  }
+ },
+ "sections": [
+  {
+   "title": "Take the photos",
+   "steps": [
+    "Stand the phone upright, about waist high and 2 to 3 metres away, with a plain wall behind you.",
+    "Wear fitted clothes, and tie long hair up.",
+    "Turn the sound up and silent mode off. Tap Start, step back and follow the voice.",
+    "Face the phone with your arms away from your sides and your feet slightly apart. It takes five photos.",
+    "Turn left, let your arms hang straight down, and keep still for five more."
+   ],
+   "note": "If it won’t take a photo, it says what to change."
+  },
+  {
+   "title": "Two slow turns on video",
+   "steps": [
+    "You can film these after the photos. It’s a test to see if video reads better, and it doesn’t change your sizes.",
+    "Turn once all the way round on one spot, in about thirty seconds. Then do it again with your hands behind your head.",
+    "In a small room it’s fine if the top of your head leaves the picture, as long as your ears and feet stay in."
+   ]
+  },
+  {
+   "title": "What the figures mean",
+   "steps": [
+    "Sizes from photos move by a centimetre or more even when your body hasn’t changed. Smaller differences say “no clear change”.",
+    "Four or more check-ins within three days teach it how much your own photos vary. About ten is better.",
+    "When tape and photos are within three days of each other, the photo sizes are set to your tape. Later pairs are averaged in, so one misplaced tape counts for less.",
+    "Neck and shoulders are by tape only.",
+    "Body fat is a rough range from your waist, height and sex. It can’t show muscle gain, and none of this is medical advice."
+   ]
+  }
+ ],
+ "figure": {"rings":[[[0.001,0],[0.012,0.001],[0.021,0.006],[0.029,0.014],[0.036,0.024],[0.043,0.046],[0.043,0.083],[0.041,0.085],[0.038,0.101],[0.03,0.112],[0.03,0.164],[0.056,0.166],[0.081,0.174],[0.107,0.188],[0.12,0.201],[0.127,0.212],[0.127,0.216],[0.132,0.226],[0.132,0.239],[0.136,0.241],[0.136,0.25],[0.14,0.259],[0.14,0.266],[0.141,0.268],[0.14,0.29],[0.109,0.308],[0.156,0.31],[0.156,0.314],[0.165,0.332],[0.172,0.354],[0.178,0.363],[0.185,0.384],[0.191,0.394],[0.198,0.419],[0.201,0.424],[0.232,0.517],[0.232,0.519],[0.213,0.52],[0.194,0.519],[0.192,0.517],[0.181,0.496],[0.181,0.492],[0.154,0.439],[0.154,0.435],[0.134,0.397],[0.134,0.394],[0.121,0.366],[0.121,0.363],[0.118,0.357],[0.118,0.354],[0.114,0.348],[0.114,0.345],[0.103,0.319],[0.101,0.316],[0.089,0.33],[0.089,0.337],[0.087,0.339],[0.087,0.361],[0.085,0.363],[0.085,0.37],[0.087,0.372],[0.087,0.41],[0.089,0.412],[0.09,0.434],[0.092,0.435],[0.094,0.448],[0.096,0.45],[0.096,0.456],[0.101,0.472],[0.101,0.479],[0.103,0.481],[0.105,0.506],[0.107,0.508],[0.107,0.523],[0.109,0.524],[0.109,0.559],[0.114,0.561],[0.114,0.568],[0.116,0.57],[0.114,0.612],[0.112,0.614],[0.112,0.632],[0.111,0.634],[0.111,0.668],[0.109,0.67],[0.109,0.734],[0.111,0.736],[0.111,0.748],[0.112,0.75],[0.112,0.761],[0.114,0.763],[0.114,0.779],[0.116,0.781],[0.116,0.81],[0.114,0.812],[0.114,0.836],[0.112,0.837],[0.112,0.863],[0.111,0.865],[0.111,0.875],[0.112,0.877],[0.112,0.901],[0.114,0.903],[0.114,0.917],[0.116,0.919],[0.116,0.934],[0.118,0.935],[0.118,0.95],[0.12,0.952],[0.12,0.959],[0.127,0.963],[0.127,0.977],[0.129,0.979],[0.129,0.994],[0.131,0.999],[0.085,0.999],[0.083,0.994],[0.083,0.979],[0.081,0.977],[0.081,0.963],[0.08,0.961],[0.087,0.959],[0.087,0.957],[0.085,0.956],[0.085,0.941],[0.083,0.939],[0.083,0.924],[0.081,0.923],[0.081,0.908],[0.08,0.906],[0.08,0.892],[0.078,0.89],[0.078,0.881],[0.076,0.879],[0.076,0.87],[0.072,0.863],[0.07,0.85],[0.067,0.843],[0.067,0.837],[0.061,0.825],[0.061,0.819],[0.058,0.812],[0.056,0.799],[0.052,0.79],[0.051,0.768],[0.049,0.766],[0.049,0.744],[0.047,0.743],[0.047,0.728],[0.045,0.726],[0.043,0.708],[0.036,0.686],[0.029,0.65],[0.011,0.595],[0.011,0.59],[0.005,0.574],[0.005,0.563],[0.005,0.561],[-0.004,0.561],[-0.004,0.57],[-0.009,0.586],[-0.009,0.592],[-0.026,0.641],[-0.026,0.646],[-0.029,0.655],[-0.039,0.697],[-0.042,0.705],[-0.044,0.721],[-0.046,0.723],[-0.046,0.734],[-0.048,0.736],[-0.048,0.754],[-0.05,0.756],[-0.051,0.784],[-0.053,0.786],[-0.053,0.794],[-0.055,0.795],[-0.059,0.816],[-0.062,0.823],[-0.062,0.828],[-0.071,0.854],[-0.071,0.859],[-0.077,0.875],[-0.077,0.884],[-0.079,0.886],[-0.079,0.897],[-0.08,0.899],[-0.08,0.915],[-0.082,0.917],[-0.082,0.932],[-0.084,0.934],[-0.084,0.948],[-0.086,0.95],[-0.086,0.959],[-0.08,0.961],[-0.084,0.999],[-0.13,0.999],[-0.126,0.961],[-0.119,0.959],[-0.117,0.926],[-0.115,0.924],[-0.115,0.91],[-0.113,0.908],[-0.113,0.894],[-0.111,0.892],[-0.111,0.846],[-0.113,0.845],[-0.113,0.823],[-0.115,0.821],[-0.115,0.768],[-0.113,0.766],[-0.113,0.757],[-0.111,0.756],[-0.111,0.744],[-0.11,0.743],[-0.108,0.697],[-0.11,0.696],[-0.11,0.645],[-0.111,0.643],[-0.111,0.623],[-0.113,0.621],[-0.113,0.601],[-0.115,0.599],[-0.115,0.563],[-0.11,0.559],[-0.11,0.539],[-0.108,0.537],[-0.108,0.516],[-0.106,0.514],[-0.104,0.486],[-0.102,0.485],[-0.1,0.468],[-0.095,0.452],[-0.095,0.446],[-0.089,0.43],[-0.089,0.419],[-0.088,0.417],[-0.088,0.388],[-0.086,0.386],[-0.086,0.345],[-0.088,0.343],[-0.088,0.332],[-0.098,0.318],[-0.1,0.316],[-0.102,0.317],[-0.113,0.343],[-0.113,0.346],[-0.117,0.352],[-0.117,0.356],[-0.13,0.383],[-0.13,0.386],[-0.135,0.395],[-0.135,0.399],[-0.153,0.434],[-0.153,0.437],[-0.18,0.49],[-0.18,0.494],[-0.193,0.519],[-0.233,0.519],[-0.228,0.503],[-0.224,0.497],[-0.193,0.401],[-0.19,0.395],[-0.186,0.383],[-0.18,0.374],[-0.177,0.361],[-0.155,0.31],[-0.108,0.308],[-0.133,0.294],[-0.139,0.29],[-0.14,0.286],[-0.14,0.264],[-0.137,0.255],[-0.137,0.241],[-0.133,0.239],[-0.131,0.225],[-0.122,0.205],[-0.104,0.186],[-0.086,0.175],[-0.059,0.167],[-0.031,0.164],[-0.031,0.11],[-0.037,0.103],[-0.042,0.086],[-0.042,0.079],[-0.044,0.077],[-0.044,0.054],[-0.042,0.052],[-0.042,0.043],[-0.039,0.032],[-0.031,0.017],[-0.019,0.004],[-0.011,0.001]]],"lines":[{"part":"neck","y":0.152,"from":-0.032,"to":0.03},{"part":"shoulders","y":0.215,"from":-0.128,"to":0.126},{"part":"chest","y":0.285,"from":-0.095,"to":0.095},{"part":"upperArm","y":0.335,"from":0.11,"to":0.165},{"part":"waist","y":0.4,"from":-0.088,"to":0.086},{"part":"forearm","y":0.425,"from":0.148,"to":0.201},{"part":"highHips","y":0.445,"from":-0.095,"to":0.094},{"part":"hips","y":0.505,"from":-0.106,"to":0.105},{"part":"thigh","y":0.62,"from":0.019,"to":0.112},{"part":"calf","y":0.745,"from":0.048,"to":0.11}]}
+}
