@@ -185,8 +185,8 @@ function together(reads) {
 
 const NAMES = Object.keys(PLACES), spot = k => k.replace(/Right|Left/, '');
 /// How far a size can be from what everything else says before it's doubted, and how much further the figure still goes.
-/// Chests, arms and calves differ most between people who are otherwise alike, and without outlines there's less to go by.
-const far = (k, seen) => (!seen || /chest|arm|calf/i.test(k) ? 0.18 : 0.12), MORE = 0.04;
+/// Chests, arms and calves differ most between people who are otherwise alike.
+const far = k => (/chest|arm|calf/i.test(k) ? 0.18 : 0.12), MORE = 0.03;
 const LIMBS = [['r', 'shoulder', 'elbow', 'hand'], ['l', 'shoulder', 'elbow', 'hand'], ['r', 'upper-leg', 'knee', 'ankle'], ['l', 'upper-leg', 'knee', 'ankle']];
 
 const MESHES = new WeakMap();
@@ -409,7 +409,7 @@ class Figure {
         back(A, B);
         NAMES.forEach((k, i) => { if (known[k] && sure.has(spot(k)) && spot(k) !== one) size(k, i, known[k]); });
         const by = solved(a, b), is = {};
-        NAMES.forEach((k, i) => { if (known[k] && spot(k) === one) is[k] = [(now.size[i] + each.reduce((t, e, w) => t + e.size[i] * by[w], 0)) * heightCm, far(k, front)]; });
+        NAMES.forEach((k, i) => { if (known[k] && spot(k) === one) is[k] = [(now.size[i] + each.reduce((t, e, w) => t + e.size[i] * by[w], 0)) * heightCm, far(k)]; });
         return { one, is, off: Math.max(...Object.entries(is).map(([k, [cm, far]]) => Math.abs(known[k] / cm - 1) / far)) };
       };
       likely = {};
