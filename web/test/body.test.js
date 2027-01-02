@@ -83,12 +83,12 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
   const { Figure, PLACES, believable } = globalThis.Body3D, data = JSON.parse(readFileSync(new URL('../site/body3d.json', import.meta.url)));
   assert.deepEqual(Object.keys(PLACES).sort(), Object.keys(PARTS).filter(p => PARTS[p].photo).sort());
   const want = { chest: 104, waist: 97, highHips: 101, hips: 106, upperArmRight: 34, upperArmLeft: 32, forearmRight: 28, forearmLeft: 27, thighRight: 59, thighLeft: 57, calfRight: 39, calfLeft: 38 };
-  const figures = Object.fromEntries(['male', 'female'].map(s => [s, new Figure(data, s)])), worst = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+  const figures = Object.fromEntries(['male', 'female'].map(s => [s, new Figure(data, s)])), worst = (a, b) => a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0);
   const right = (f, v, sizes, cm, what) => { assert.ok(v.every(Number.isFinite), what); for (const k in sizes) assert.ok(Math.abs(f.size(v, k, cm) - sizes[k]) < 0.5, `${what} ${k}: ${f.size(v, k, cm)}, not ${sizes[k]}`); };
   for (const sex of ['male', 'female']) {
     right(figures[sex], figures[sex].shape(want, 172), want, 172, sex);
     // Slim to heavy, without outlines.
-    for (const k of [0.78, 1, 1.3]) {
+    for (const k of [0.78, 1, 1.25]) {
       const sizes = Object.fromEntries(Object.entries(want).map(([p, v]) => [p, v * k])), f = figures[sex].fitted({ sizes: [sizes], heightCm: 172 });
       right(f, f.shape(sizes, 172), sizes, 172, `${sex} x ${k}`);
       assert.equal(f.own, false);

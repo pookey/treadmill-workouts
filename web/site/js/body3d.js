@@ -173,7 +173,7 @@ function readSide(rows) {
   // The chin is where the front falls back the most on the way down.
   let chin = NaN, most = 0.02;
   for (let i = n(0.845); i <= n(0.91); i++) { const d = head[i + 2][1] - head[i - 3][1]; if (d > most) { most = d; chin = 0.82 + i * ROW; } }
-  const neck = head.slice(0, n(0.90)).map(wide).filter(Number.isFinite), deep = head.slice(n(0.90)).map(wide).filter(Number.isFinite);
+  const neck = head.slice(0, n(0.89)).map(wide).filter(Number.isFinite), deep = head.slice(n(0.945)).map(wide).filter(Number.isFinite);
   return { back: edges.map(e => e[0]), ahead: edges.map(e => e[1]), chin, neckDeep: Math.min(...neck), headDeep: Math.max(...deep) };
 }
 
@@ -227,20 +227,20 @@ function refined(data) {
   for (let f = 0; f < split; f++) for (let i = 0; i < corners(f); i++) faced[faces[f * 4 + i]]++;
   for (let e = 0; e < edges; e++) if (by[e * 2] === by[e * 2 + 1]) rim[ends[e * 2]] = rim[ends[e * 2 + 1]] = 1;
   const points = x => {
-    const out = new Float32Array(count * 3), sum = new Float32Array(n * 3);
+    const D = x.length / n, out = new Float32Array(count * D), sum = new Float32Array(n * D);  // any number of values a point
     out.set(x);
     for (let f = 0; f < split; f++) {
-      const c = corners(f), a = faces[f * 4] * 3, b = faces[f * 4 + 1] * 3, g = faces[f * 4 + 2] * 3, h = c > 3 ? faces[f * 4 + 3] * 3 : 0, o = (middle + f) * 3;
-      for (let d = 0; d < 3; d++) {
+      const c = corners(f), a = faces[f * 4] * D, b = faces[f * 4 + 1] * D, g = faces[f * 4 + 2] * D, h = c > 3 ? faces[f * 4 + 3] * D : 0, o = (middle + f) * D;
+      for (let d = 0; d < D; d++) {
         const m = (x[a + d] + x[b + d] + x[g + d] + (c > 3 ? x[h + d] : 0)) / c;
         out[o + d] = m; sum[a + d] += m; sum[b + d] += m; sum[g + d] += m; if (c > 3) sum[h + d] += m;
       }
     }
     for (let e = 0; e < edges; e++) {
-      const p = ends[e * 2] * 3, q = ends[e * 2 + 1] * 3, f = (middle + by[e * 2]) * 3, g = (middle + by[e * 2 + 1]) * 3, o = (n + e) * 3;
-      for (let d = 0; d < 3; d++) { const two = x[p + d] + x[q + d]; sum[p + d] += two; sum[q + d] += two; out[o + d] = f === g ? two / 2 : (two + out[f + d] + out[g + d]) / 4; }
+      const p = ends[e * 2] * D, q = ends[e * 2 + 1] * D, f = (middle + by[e * 2]) * D, g = (middle + by[e * 2 + 1]) * D, o = (n + e) * D;
+      for (let d = 0; d < D; d++) { const two = x[p + d] + x[q + d]; sum[p + d] += two; sum[q + d] += two; out[o + d] = f === g ? two / 2 : (two + out[f + d] + out[g + d]) / 4; }
     }
-    for (let p = 0; p < n; p++) if (faced[p] && !rim[p]) for (let d = p * 3, k = faced[p]; d < p * 3 + 3; d++) out[d] = (sum[d] / k + (k - 3) * x[d]) / k;
+    for (let p = 0; p < n; p++) if (faced[p] && !rim[p]) for (let d = p * D, k = faced[p]; d < p * D + D; d++) out[d] = (sum[d] / k + (k - 3) * x[d]) / k;
     return out;
   };
   // A new point belongs to a limb as much as the ones round it.
