@@ -25,6 +25,7 @@ This has only been tested against a simulated treadmill, so try starting, changi
 - **Heart-rate mode**: the belt follows your heart rate to keep you in a zone.
 - **Fitness test**: estimates VO2max, and sets your threshold speed and zones. **Training plan**: 4 to 8 weeks built from it, from the start date you choose. You can look through every session first, and reschedule or delete the plan later.
 - **Zone matcher**: in the plan's easy sessions the belt works around the planned speed to keep you in zone 2: a little quicker until you get there, then back to the plan as your heart rate drifts up. It's on by default for easy and long sessions, off for threshold intervals (where it only slows you down), and not offered for 4×4s and 30/15s. Change it per type in the plan, or for one workout before you start.
+- **Time in zone**: an easy or long plan session can last until you've had, say, 30 minutes in zone 2, instead of a fixed time. Only time in the zone counts, so the time left waits while you're below or above it. The main part ends after half as long again (at least 15 minutes more) whatever happens, and time without a heart-rate reading counts down as in a fixed-time session. Choose it before you start, or per type in the plan. Sessions run outside are always fixed time.
 - During a workout: space pauses and resumes, ↑ and ↓ (or + and −) change the speed by 5%, or half a km/h on a free walk. **More** starts a step again or goes straight to the cool-down.
 
 ## Safety

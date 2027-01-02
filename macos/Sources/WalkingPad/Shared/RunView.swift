@@ -152,6 +152,7 @@ struct RunScreen: View {
                     .font(.callout.bold()).foregroundStyle(test.mode.colour)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let runner, let g = runner.zoneGoalOption, state == .ready { lengthCard(runner, g) }
             if let runner, let m = runner.zoneMatcher, state == .ready {
                 Toggle(isOn: Binding(get: { runner.zoneMatching }, set: { runner.setZoneMatching($0) })) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -170,6 +171,35 @@ struct RunScreen: View {
                     .buttonStyle(.bordered)
             }
         }
+    }
+
+    /// Fixed time or time in zone, and how much of it.
+    private func lengthCard(_ runner: WorkoutRunner, _ g: ZoneGoal) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Session length", selection: Binding(get: { runner.zoneGoal != nil }, set: { runner.setZoneGoal($0) })) {
+                Text("Fixed Time").tag(false)
+                Text("Time in Zone").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            if runner.zoneGoal != nil {
+                let range = ZoneGoal.minutesRange
+                Stepper(value: Binding(get: { g.seconds / 60 }, set: { runner.setZoneGoal(true, seconds: $0 * 60) }), in: range, step: 5) {
+                    Text("\(g.seconds / 60) min in zone \(g.zone)").font(.headline).monospacedDigit()
+                }
+            }
+            Text(lengthText(g, on: runner.zoneGoal != nil, matching: runner.zoneMatching))
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+        .padding(.top, 4)
+    }
+
+    private func lengthText(_ g: ZoneGoal, on: Bool, matching: Bool) -> String {
+        guard on else { return "The main part is \(g.plannedSeconds / 60) minutes, whatever your heart rate." }
+        return "The main part ends once you've had \(g.seconds / 60) minutes at \(g.low)–\(g.high) bpm, or after \(g.maxSeconds / 60) minutes at most."
+            + (matching ? "" : " Turn on Zone Matcher to have the belt help you stay there.")
+            + (model.hr.current == nil ? " Needs your strap or Watch: without a heart rate, the time just counts down." : "")
     }
 
     private func matcherText(_ m: WorkoutRunner.ZoneMatcher, on: Bool) -> String {
@@ -202,7 +232,7 @@ struct RunScreen: View {
 
     private var mainTile: some View {
         Tile(title: mainTitle, value: mainValue, size: landscape ? 40 : 68, accent: bandColour,
-             valueColour: state == .paused ? .orange : MetricColour.time) {
+             valueColour: state == .paused ? .orange : status.waitingForZone ? .secondary : MetricColour.time) {
             VStack(alignment: .leading, spacing: 3) {
                 if workout.free != nil {
                     if let goal { ProgressView(value: goal).tint(bandColour).accessibilityLabel("Goal") }
@@ -211,7 +241,15 @@ struct RunScreen: View {
                         Text(step.label.isEmpty ? step.speedText : "\(step.label) · \(step.speedText)").font(.headline).lineLimit(1).minimumScaleFactor(0.7)
                         BandLabel(text: workout.zoneName(at: status.clock, kmh: status.target), colour: bandColour)
                     }
-                    Text(next.map { "Next: \($0.summary)" } ?? "Last step").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                    if let g = status.goalNow, state != .ready {
+                        ProgressView(value: min(1, g.inZone / Double(max(g.seconds, 1)))).tint(Zones.heart(g.zone - 1))
+                            .accessibilityLabel("Time in zone \(g.zone)")
+                        Text("\(formatDuration(g.inZone)) of \(formatDuration(Double(g.seconds))) in zone \(g.zone)"
+                             + (status.waitingForZone ? " · waiting until you're in it" : ""))
+                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    } else {
+                        Text(next.map { "Next: \($0.summary)" } ?? "Last step").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                    }
                 }
             }
         }
@@ -230,7 +268,7 @@ struct RunScreen: View {
         case .none?: "Time"
         case .seconds?: "Time left"
         case let .metres(m)?: "Time · goal \(km(m))"
-        case nil: "Time left · step \(located.index + 1) of \(workout.steps.count)"
+        case nil: (status.goalNow.map { "Zone \($0.zone) time left" } ?? "Time left") + " · step \(located.index + 1) of \(workout.steps.count)"
         }
     }
 
@@ -239,7 +277,7 @@ struct RunScreen: View {
             if case let .seconds(s) = free { return formatDuration(Double(s) - status.clock) }
             return formatDuration(status.clock)
         }
-        return formatDuration(step.map { Double($0.duration) - located.into } ?? 0)
+        return formatDuration(status.stepLeft)
     }
 
     private var heartRate: Int? { runner != nil ? model.hr.current : status.heartRate }
@@ -312,7 +350,7 @@ struct RunScreen: View {
     private var totals: some View {
         HStack(alignment: .top, spacing: compactLayout ? 10 : 14) {
             SmallStat(title: "Elapsed", value: formatDuration(status.clock)
-                      + (workout.free == nil && (landscape || textSize < .xLarge) ? " / \(formatDuration(Double(workout.duration)))" : ""))
+                      + (workout.free == nil && (status.zoneGoal == nil || state == .ready) && (landscape || textSize < .xLarge) ? " / \(formatDuration(Double(workout.duration)))" : ""))
             SmallStat(title: "Distance", value: km(status.distanceM))
             SmallStat(title: "Steps", value: status.countsSteps == false ? "–" : "\(status.steps)" + (compactLayout ? "" : " · \(status.cadence)/min"))
             SmallStat(title: "kcal", value: "\(status.kcal)")
@@ -442,6 +480,10 @@ struct FinishedView: View {
             if !status.message.isEmpty { WarningLine(text: status.message) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: compactLayout ? 150 : 200), spacing: 12)], spacing: 12) {
                 Tile(title: "Total Time", value: formatDuration(movingSeconds), size: 34, valueColour: MetricColour.time)
+                if let g = status.zoneGoal {
+                    Tile(title: "In Zone \(g.zone)", value: "\(formatDuration(g.inZone)) of \(formatDuration(Double(g.seconds)))", size: 26,
+                         valueColour: Zones.heart(g.zone - 1))
+                }
                 Tile(title: "Distance", value: km(status.distanceM), size: 34, valueColour: MetricColour.distance)
                 Tile(title: "Active Energy", value: "\(status.kcal) kcal", size: 34, valueColour: MetricColour.energy)
                 if let top = hrs.max() {

@@ -51,6 +51,19 @@ public enum CuePlanner {
         return out
     }
 
+    /// The same from one status to the next, for a device that follows along. With a time-in-zone goal the step's end
+    /// moves, so its cues go by the time left.
+    public static func cues(from a: LiveStatus, to b: LiveStatus) -> [Cue] {
+        guard let g = a.goalNow, b.goalNow != nil else { return cues(for: b.workout, from: a.clock, to: b.clock) }
+        return cues(for: b.workout, goal: g.step, left: g.left, to: b.stepLeft)
+    }
+
+    /// In the step a time-in-zone goal decides the length of: for its time left going from `left` to `to`.
+    static func cues(for workout: Workout, goal step: Int, left: Double, to: Double) -> [Cue] {
+        let end = Double(workout.steps[...step].reduce(0) { $0 + $1.duration })
+        return cues(for: workout, from: end - left, to: end - to)
+    }
+
     /// "Next: 30 seconds at 9 kilometres per hour", "Next: Cool down, 5 minutes at 4 kilometres per hour",
     /// or "Last 10 seconds" before the end.
     public static func announcement(after index: Int, in workout: Workout, outdoor: Bool = false) -> String {

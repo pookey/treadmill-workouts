@@ -389,13 +389,17 @@ struct PlanSessionRow<Trailing: View>: View {
                 if c == nil, plan.usesZoneMatcher(s.kind) {
                     Label("Zone matcher on", systemImage: "heart.fill").font(.caption).foregroundStyle(.secondary)
                 }
+                if c == nil, plan.usesZoneGoal(s.kind) {
+                    Label("Ends by time in zone 2", systemImage: "timer").font(.caption).foregroundStyle(.secondary)
+                }
                 if preview, s.kind != .retest {
                     ProfileChart(workout: s.workout).frame(height: 36).clipShape(RoundedRectangle(cornerRadius: 4)).padding(.top, 4)
                 }
                 if let c, c.outcome != .skipped {
                     Text("\(c.outcome.title) \(c.date.formatted(date: .abbreviated, time: .omitted)) · \(formatDuration(c.activeSeconds))"
                          + (c.distanceM > 0 ? String(format: " · %.2f km", c.distanceM / 1000) : "")
-                         + (c.averageHR.map { " · avg HR \($0)" } ?? ""))
+                         + (c.averageHR.map { " · avg HR \($0)" } ?? "")
+                         + (c.zoneSeconds.map { " · \(formatDuration($0)) in zone \(c.zone ?? 2)" } ?? ""))
                         .font(.caption).foregroundStyle(c.outcome.colour)
                 }
             }
@@ -448,6 +452,7 @@ struct PlanView: View {
                 Tile(title: "Threshold km/h", value: thresholdText(plan))
             }
             matcher(plan)
+            zoneGoals(plan)
             ForEach(1...plan.weeks, id: \.self) { w in
                 Text(plan.weekTitle(w)).font(.headline).padding(.top, 6)
                 ForEach(plan.sessions.filter { $0.week == w }) { row(plan, $0) }
@@ -478,6 +483,31 @@ struct PlanView: View {
             }
             Text("4×4s and 30/15s always keep to their set speeds. Heart rate lags too far behind to steer reps that short.")
                 .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))
+    }
+
+    /// Which types of session start as time in zone.
+    private func zoneGoals(_ plan: TrainingPlan) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Session Length", systemImage: "timer").font(.headline)
+            Text("Time in Zone ends the main part once you've had enough time in zone 2, so getting there doesn't use it up. You can also choose for a single workout before you start.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(TrainingPlan.Kind.allCases.filter { k in k.suitsZoneGoal && plan.sessions.contains { $0.kind == k } }, id: \.self) { k in
+                HStack {
+                    Text(k.title)
+                    Spacer(minLength: 8)
+                    Picker(k.title, selection: Binding(get: { plan.usesZoneGoal(k) }, set: { model.setPlanZoneGoal(k, $0) })) {
+                        Text("Fixed Time").tag(false)
+                        Text("Time in Zone").tag(true)
+                    }
+                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                }
+            }
+            if model.canRunOutside {
+                Text("Outside, sessions always go by fixed time.").font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.06)))

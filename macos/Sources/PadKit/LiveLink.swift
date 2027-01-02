@@ -110,6 +110,8 @@ public struct LiveStatus: Codable, Equatable, Sendable {
     public var outdoor: Bool?
     /// Outside, whether to speed up or ease off. Nil when there's nothing to say (see `PaceGuide`).
     public var paceHint: PaceHint?
+    /// Set when the workout's main step lasts until you've had enough time in a heart-rate zone. Nil from older versions.
+    public var zoneGoal: ZoneGoal?
 
     /// What the belt should be doing now.
     public var target: Double? {

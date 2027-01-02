@@ -36,6 +36,8 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
     public var ascentM: Double?
     /// Done outside. Missing for a treadmill, and in files from older versions.
     public var outdoor: Bool?
+    /// The time-in-zone goal it was done with, and how far you got. Missing for one done by the clock.
+    public var zoneGoal: ZoneGoal?
     /// The way you went, oldest first. Only outside.
     public var route: [GeoPoint]? {
         get { path?.points }
@@ -45,7 +47,7 @@ public struct HealthSession: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, start, end, activeSeconds, distanceM, kcal, steps, distance, stepCount, heartRate, laps
-        case watchRecorded, ascentM, outdoor, path = "route"
+        case watchRecorded, ascentM, outdoor, zoneGoal, path = "route"
     }
 
     public var averageSpeedKmh: Double { activeSeconds > 0 ? distanceM / activeSeconds * 3.6 : 0 }

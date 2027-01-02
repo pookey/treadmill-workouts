@@ -41,6 +41,8 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         /// On for the easy sessions, where the effort is the point. Off for threshold, where the speed is:
         /// heart rate drifts up in a long rep, and holding it down would take the training out of it.
         public var matcherDefault: Bool { matcherZone == 2 }
+        /// Can be done by time in zone instead of by the clock: the steady sessions, where time in zone 2 is the whole point.
+        public var suitsZoneGoal: Bool { matcherZone == 2 }
         public static let matchable: [Kind] = [.easy, .long, .threshold]
     }
 
@@ -66,6 +68,9 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         public var activeSeconds: Double
         public var distanceM: Double
         public var averageHR: Int?
+        /// Time in the goal's zone, when it was done that way.
+        public var zone: Int?
+        public var zoneSeconds: Double?
         public init(sessionID: String, date: Date, outcome: Outcome, activeSeconds: Double = 0, distanceM: Double = 0, averageHR: Int? = nil) {
             self.sessionID = sessionID; self.date = date; self.outcome = outcome
             self.activeSeconds = activeSeconds; self.distanceM = distanceM; self.averageHR = averageHR
@@ -102,6 +107,8 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
     public var cleared: [String: Date]?
     /// Zone matcher choices that differ from each session type's default, by its raw value.
     public var zoneMatcher: [String: Bool]?
+    /// Session types that start as time in zone, by raw value. The others go by the clock.
+    public var zoneGoals: [String: Bool]?
 
     public static let weekRange = 4...8
     public static let sessionsPerWeekRange = 3...4
@@ -269,6 +276,24 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
                      maxHR: maxHR, easeOffOnly: s.kind == .threshold)
     }
 
+    // MARK: - Time in zone
+
+    /// Whether sessions of this type start as time in zone, rather than by the clock.
+    public func usesZoneGoal(_ k: Kind) -> Bool { k.suitsZoneGoal && zoneGoals?[k.rawValue] == true }
+
+    public mutating func setZoneGoal(_ k: Kind, _ on: Bool) {
+        guard k.suitsZoneGoal else { return }
+        var g = zoneGoals ?? [:]
+        g[k.rawValue] = on ? true : nil
+        zoneGoals = g.isEmpty ? nil : g
+    }
+
+    /// The time-in-zone goal a session can be done by, with today's heart-rate zones. Nil when it doesn't suit one.
+    public func zoneGoal(for s: Session, zones: [FitnessTest.Zone]) -> ZoneGoal? {
+        guard s.kind.suitsZoneGoal, let m = matcher(for: s, zones: zones, maxHR: nil), let i = m.steps.first else { return nil }
+        return ZoneGoal(zone: m.zone, low: m.low, high: m.high, step: i, plannedSeconds: s.workout.steps[i].duration)
+    }
+
     // MARK: - Progress
 
     public func date(of s: Session, calendar: Calendar = .current) -> Date {
@@ -330,18 +355,22 @@ public struct TrainingPlan: Codable, Equatable, Sendable {
         return sessions.first { $0.workout.name == name }
     }
 
-    /// Records a finished workout: done at 80% of the planned time or more, otherwise partly done.
+    /// Records a finished workout: done at 80% of the planned time or more, or of its time-in-zone goal, otherwise partly done.
     @discardableResult
     public mutating func record(_ s: HealthSession) -> Session? {
         guard let p = session(named: s.name) else { return nil }
         let hr = s.heartRate.isEmpty ? nil : Int((s.heartRate.map(\.value).reduce(0, +) / Double(s.heartRate.count)).rounded())
         let full = s.activeSeconds >= 0.8 * Double(p.workout.duration)
+            || s.zoneGoal.map { $0.inZone >= 0.8 * Double($0.seconds) } == true
         completions.removeAll { $0.sessionID == p.id && $0.outcome == .skipped }
         // The same session can arrive twice (here, and from the other device): keep the longer one.
         if let old = completion(p.id), old.outcome != .skipped, old.activeSeconds >= s.activeSeconds { return p }
         completions.removeAll { $0.sessionID == p.id }
-        completions.append(Completion(sessionID: p.id, date: s.end, outcome: full ? .done : .partial,
-                                      activeSeconds: s.activeSeconds, distanceM: s.distanceM, averageHR: hr))
+        var c = Completion(sessionID: p.id, date: s.end, outcome: full ? .done : .partial,
+                           activeSeconds: s.activeSeconds, distanceM: s.distanceM, averageHR: hr)
+        c.zone = s.zoneGoal?.zone
+        c.zoneSeconds = s.zoneGoal?.inZone
+        completions.append(c)
         return p
     }
 

@@ -38,6 +38,9 @@ struct WorkoutActivityAttributes: ActivityAttributes {
         /// Outside, "Speed up" or "Ease off".
         var hint: String?
 
+        /// A time-in-zone goal with your heart rate outside the zone: the time left waits.
+        var held: Bool?
+
         var running: Bool { state == "running" }
         var finished: Bool { state == "done" }
     }

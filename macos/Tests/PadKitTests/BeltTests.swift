@@ -455,4 +455,58 @@ final class BeltTests: XCTestCase {
         XCTAssertLessThanOrEqual(r.target ?? 9, 6.5, "the cool-down doesn't speed up first")
         await r.end()
     }
+
+    // MARK: Time in zone
+
+    private func goalRunner(seconds: Int) -> WorkoutRunner {
+        let r = runner([Step(10, 4, nil, "Warm up"), Step(60, 5, nil, "Easy"), Step(30, 4, nil, "Cool down")])
+        r.zoneGoalOption = .init(zone: 2, low: 120, high: 133, step: 1, plannedSeconds: 60)
+        r.setZoneGoal(true, seconds: seconds)
+        return r
+    }
+
+    func testTimeInZoneWaitsOutsideTheZone() async {
+        strap.current = 100
+        let r = goalRunner(seconds: 40)
+        XCTAssertEqual(r.workout.steps[1].duration, 40)
+        await r.start()
+        await until("the main step") { r.stepIndex == 1 }
+        await pass(50)  // longer than the goal
+        XCTAssertEqual(r.stepIndex, 1, "below the zone, so it goes on")
+        XCTAssertEqual(r.stepRemaining, 40)
+        XCTAssertTrue(r.liveStatus.waitingForZone)
+        XCTAssertEqual(Double(r.workout.duration), r.clock + 40 + 30, accuracy: 1.5)
+        r.setZoneGoal(false)
+        XCTAssertNotNil(r.zoneGoal, "settled once it's started")
+        strap.current = 126
+        await until("counting") { r.stepRemaining < 30 }
+        XCTAssertFalse(r.liveStatus.waitingForZone)
+        XCTAssertEqual(r.liveStatus.stepLeft, r.stepRemaining)
+        await until(60, "the cool-down") { r.stepIndex == 2 }
+        XCTAssertEqual(r.zoneGoal?.inZone ?? 0, 40, accuracy: 1)
+        XCTAssertGreaterThan(r.clock, 90)
+        await until(60, "done") { r.state == .done }
+    }
+
+    func testTimeInZoneWithoutHeartRateIsAFixedTime() async {
+        let r = goalRunner(seconds: 40)
+        await r.start()
+        await until(70, "the cool-down") { r.stepIndex == 2 }
+        XCTAssertEqual(r.clock, 50, accuracy: 2)
+        XCTAssertEqual(r.zoneGoal?.inZone, 0)
+        r.skip()
+        await until("done") { r.state == .done }
+    }
+
+    func testTimeInZoneStartsAgainWithTheStep() async {
+        strap.current = 126
+        let r = goalRunner(seconds: 40)
+        await r.start()
+        await until(60, "some of it done") { r.stepIndex == 1 && r.stepRemaining < 30 }
+        r.repeatStep()
+        XCTAssertEqual(r.stepRemaining, 40)
+        r.skip()
+        XCTAssertEqual(r.stepIndex, 2)
+        await r.end()
+    }
 }

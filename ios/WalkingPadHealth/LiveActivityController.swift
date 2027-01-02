@@ -63,9 +63,9 @@ final class LiveActivityController {
     /// 3 s for the speed and heart rate.
     private func shouldPush(_ c: WorkoutActivityAttributes.ContentState) -> Bool {
         guard let l = last else { return true }
-        if c.state != l.state || c.stepNumber != l.stepNumber || c.targetKmh != l.targetKmh || c.zone != l.zone || c.hint != l.hint { return true }
+        if c.state != l.state || c.stepNumber != l.stepNumber || c.targetKmh != l.targetKmh || c.zone != l.zone || c.hint != l.hint || c.held != l.held { return true }
         // The clock drifted from what the views are counting to (a skip, a stall, a slow belt start).
-        if c.running, abs((c.since ?? c.stepEnds).timeIntervalSince(l.since ?? l.stepEnds)) > 2 { return true }
+        if c.running, c.held != true, abs((c.since ?? c.stepEnds).timeIntervalSince(l.since ?? l.stepEnds)) > 2 { return true }
         // Keep it fresh before it would show as out of date.
         if Date().timeIntervalSince(lastPush) > 20 { return true }
         guard Date().timeIntervalSince(lastPush) >= 3 else { return false }
@@ -80,12 +80,12 @@ final class LiveActivityController {
 
     static func content(_ s: LiveStatus) -> WorkoutActivityAttributes.ContentState {
         let w = s.workout
-        let (i, into) = w.locate(s.clock)
+        let i = w.locate(s.clock).0
         let step = i < w.steps.count ? w.steps[i] : nil
         // A free walk without a time goal has no end to count down to: show the time so far.
         var openEnded = false
         if let free = w.free, case .seconds = free {} else if w.free != nil { openEnded = true }
-        let stepLeft = openEnded ? s.clock : step.map { max(0, Double($0.duration) - into) } ?? 0
+        let stepLeft = openEnded ? s.clock : s.stepLeft
         let total = Double(w.duration)
         let left = max(0, total - s.clock)
         let target = s.target
@@ -105,6 +105,7 @@ final class LiveActivityController {
             next: i + 1 < w.steps.count ? (s.outdoor == true ? w.steps[i + 1].paceSummary(s.speedScale ?? 1) : w.steps[i + 1].summary) : nil,
             distanceM: s.distanceM,
             since: openEnded && s.state == "running" ? now.addingTimeInterval(-s.clock) : nil,
-            outdoor: s.outdoor, hint: s.paceHint.flatMap { $0 == .onPace ? nil : $0.words })
+            outdoor: s.outdoor, hint: s.paceHint.flatMap { $0 == .onPace ? nil : $0.words },
+            held: s.waitingForZone ? true : nil)
     }
 }

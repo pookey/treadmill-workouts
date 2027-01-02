@@ -20,7 +20,8 @@ public final class WorkoutRunner: ObservableObject {
         public init() {}
     }
 
-    public let workout: Workout
+    /// The length of its main step changes as you go with a time-in-zone goal (see `zoneGoal`).
+    public private(set) var workout: Workout
     public let pad: PadClient
     public let hr: HeartRateSource
     public let link: SessionLink
@@ -101,6 +102,35 @@ public final class WorkoutRunner: ObservableObject {
         forceSpeed = true
         if state == .running { driveBelt() }
         sendStatus(force: true)
+    }
+
+    /// The time-in-zone goal this workout can be done by. Nil when it doesn't suit one.
+    public var zoneGoalOption: ZoneGoal?
+    /// Set when the main step lasts until you've had that long in the zone, instead of a fixed time.
+    @Published public private(set) var zoneGoal: ZoneGoal?
+
+    /// Done by time in zone (`seconds` of it, or the suggested time), or by the clock. Only before the start.
+    public func setZoneGoal(_ on: Bool, seconds: Int? = nil) {
+        guard activity == nil, var g = zoneGoalOption, workout.steps.indices.contains(g.step) else { return }
+        if let seconds { g.seconds = seconds }
+        zoneGoalOption = g
+        workout.steps[g.step].duration = on ? g.seconds : g.plannedSeconds
+        zoneGoal = on ? g : nil
+        sendStatus(force: true)
+    }
+
+    private func start(ofStep i: Int) -> Double { Double(workout.steps[..<i].reduce(0) { $0 + $1.duration }) }
+
+    /// The clock moved on by `dt` in the goal's step: counts it if you're in the zone, and moves the step's end to
+    /// match. Returns the time left before and now.
+    private func advanceGoal(_ dt: Double) -> (Double, Double)? {
+        guard var g = zoneGoal, workout.locate(clock - dt).0 == g.step else { return nil }
+        let into = clock - start(ofStep: g.step), was = g.left
+        // Averaged, so a beat either side of the edge doesn't make it stop and start.
+        g.advance(dt, into: into, hr: hr.current.map { now in Int((recentHR ?? Double(now)).rounded()) })
+        workout.steps[g.step].duration = g.left > 0 ? Int((into + g.left).rounded(.up)) : max(1, Int(into))
+        zoneGoal = g
+        return (was, g.left)
     }
 
     private var inMatchedStep: Bool { zoneMatching && zoneMatcher?.steps.contains(stepIndex) == true }
@@ -185,6 +215,7 @@ public final class WorkoutRunner: ObservableObject {
     public var stepIndex: Int { workout.locate(clock).0 }
     public var stepRemaining: Double {
         let (i, t) = workout.locate(clock)
+        if let g = zoneGoal, g.step == i { return g.left }
         return i < workout.steps.count ? Double(workout.steps[i].duration) - t : 0
     }
     public var currentStep: Step? { stepIndex < workout.steps.count ? workout.steps[stepIndex] : nil }
@@ -249,12 +280,14 @@ public final class WorkoutRunner: ObservableObject {
 
     /// For the other app's mirror screen.
     public var liveStatus: LiveStatus {
-        LiveStatus(sessionID: sessionID, device: link.deviceName, workout: shown, isTest: test != nil,
+        var s = LiveStatus(sessionID: sessionID, device: link.deviceName, workout: shown, isTest: test != nil,
                    state: state.rawValue, message: message, clock: clock, speedKmh: pad.data.speedKmh,
                    distanceM: distanceM, steps: steps, kcal: kcal, cadence: cadence, heartRate: hr.current,
                    targetKmh: target, speedScale: speedScale == 1 ? nil : speedScale, warning: warning, countsSteps: pad.countsSteps,
                    inclinePct: pad.inclinePct, targetInclinePct: targetIncline,
                    canIncline: pad.inclineSettable && canAdjust, ascentM: ascentM)
+        s.zoneGoal = zoneGoal
+        return s
     }
 
     /// Also sent before the belt first starts, so the Watch can show the workout and a Start button.
@@ -465,7 +498,13 @@ public final class WorkoutRunner: ObservableObject {
     /// Back to the start of this step.
     public func repeatStep() {
         guard state == .running || state == .paused, test == nil, workout.free == nil, currentStep != nil else { return }
-        jump(to: clock - workout.locate(clock).1)
+        let to = clock - workout.locate(clock).1
+        if var g = zoneGoal, g.step == stepIndex {
+            g.restart()
+            zoneGoal = g
+            workout.steps[g.step].duration = g.seconds
+        }
+        jump(to: to)
     }
 
     public var canCoolDown: Bool { test == nil && workout.canCoolDown(at: clock) }
@@ -645,7 +684,11 @@ public final class WorkoutRunner: ObservableObject {
         let was = clock
         movingSeconds += dt
         if !holdClock { clock += dt }
-        cue(from: was)
+        if !holdClock, let g = zoneGoal, let (had, left) = advanceGoal(dt) {
+            cues.play(CuePlanner.cues(for: shown, goal: g.step, left: had, to: left), workout: shown)
+        } else {
+            cue(from: was)
+        }
         trace.append((clock, pad.data.speedKmh, hr.current))
         let after = stepIndex
         if after != before {
@@ -798,6 +841,7 @@ public final class WorkoutRunner: ObservableObject {
             // Always saved with the pad's and the strap's full data. A Watch linked to this workout
             // doesn't save its own copy (see WorkoutManager.finish), so there's no double count.
             pendingSession = HealthSession(activity: a, name: workout.name, id: sessionID)
+            pendingSession?.zoneGoal = zoneGoal
         }
         return savedURL
     }
