@@ -1062,7 +1062,7 @@ class Viewer {
       while (made.work && performance.now() < until) if (made.work.next().done) made.work = null;
       more = true;
     }
-    for (const [k, done] of [['paint', made?.colours], ['soft', made?.open]]) if (done && this[k] < 1 && this.ready) { draw = more = true; this[k] = Math.min(this[k] + dt / 350, 1); }
+    for (const [k, done] of [['paint', made?.colours], ['soft', made?.open]]) if (done && this[k] < 1 && this.ready) { draw = true; this[k] = this.slow ? 1 : Math.min(this[k] + dt / 350, 1); more ||= this[k] < 1; }  // fading in takes pictures a slow phone hasn't got
     if (draw) this.draw(this.slow && (more || this.held) ? 1.25 : 3);
     if (this.rough && !more && !this.held) this.#wake();
     this.last = more ? now : undefined;
