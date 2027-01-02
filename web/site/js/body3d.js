@@ -94,6 +94,11 @@ function solved(a, b) {
 /// An outline is looked at row by row, this far apart (the person is 1 tall). Row i is at height i * ROW.
 const ROW = 0.004, ROWS = 250;
 const STEPS = Array.from({ length: 41 }, (_, i) => 0.10 + i * 0.02);  // ankles to chin
+/// A soft curve along the steps' values. Going from step to step, however gently, would show as rings round the body.
+const along = v => table(y => {
+  const x = Math.min(Math.max((y - 0.10) / 0.02, 0), STEPS.length - 1), i = Math.floor(x), t = x - i, at = k => v[Math.min(Math.max(i + k, 0), STEPS.length - 1)];
+  return ((1 - t) ** 3 * at(-1) + (3 * t ** 3 - 6 * t * t + 4) * at(0) + (1 + 3 * t + 3 * t * t - 3 * t ** 3) * at(1) + t ** 3 * at(2)) / 6;
+});
 const wide = r => r[1] - r[0], centre = r => (r[0] + r[1]) / 2;
 const steps = (from, to) => Array.from({ length: Math.round((to - from) / ROW) + 1 }, (_, i) => from + i * ROW);
 
@@ -310,6 +315,8 @@ class Figure {
     if (front) f = f.#standing(front, side);
     if (front && side) f = f.#curved(known, heightCm, front, side);
     f.own = !!(front && side);
+    // How far a wider trunk pushes out the arms and the legs is part of the one shape too: an arm that only moved isn't bigger or smaller.
+    f.carry = this.#carried(f.#scales(known, heightCm));
     return f.#finer();
   }
 
@@ -399,12 +406,14 @@ class Figure {
     const raise = off(front.shoulders, now.front.shoulders, 0.02, 0.06), broad = off(front.broad, now.front.broad, 0.03, 0.08) / 2;
     const chin = off(side?.chin, now.side?.chin, 0.02, 0.03) * 0.6, c = now.side?.chin || 0.875, head = (1 - c - chin) / (1 - c);
     // Heads and necks differ less than hair and collars make it look, so they go most of the way, not all. Hair never makes a head smaller.
-    const headWide = Math.min(Math.sqrt(ratio(front.headWide, now.front.headWide, 0.12, 0.3)) / Math.sqrt(head), 1.03), headDeep = Math.min(Math.sqrt(ratio(side?.headDeep, now.side?.headDeep, 0.12, 0.3)) / Math.sqrt(head), 1.03);
+    const near1 = v => Math.min(Math.max(v, 0.96), 1.03);  // a face stretched any further looks odd
+    const headWide = near1(Math.sqrt(ratio(front.headWide, now.front.headWide, 0.12, 0.3)) / Math.sqrt(head)), headDeep = near1(Math.sqrt(ratio(side?.headDeep, now.side?.headDeep, 0.12, 0.3)) / Math.sqrt(head));
     const neckWide = ratio(front.neckWide, now.front.neckWide, 0.15, 0.25) ** 0.6, neckDeep = ratio(side?.neckDeep, now.side?.neckDeep, 0.15, 0.25) ** 0.6;
     const up = table(y => between([[0.62, 0], [0.80, raise], [0.84, raise], [c, chin], [1, 0]], y));
-    const out = table(y => between([[0.70, 0], [0.80, broad], [0.83, broad], [0.86, 0]], y)), skull = table(y => between([[c - 0.02, 0], [c + 0.02, 1]], y));
-    const neck = table(y => between([[0.82, 0], [0.85, 1], [c - 0.01, 1], [c + 0.02, 0]], y));
-    const where = f.#rows(2), mid = table(y => { const r = row(where, Math.max(y, 0.78)).find(s => wide(s) > 0.02); return r ? centre(r) : 0; });
+    const out = table(y => between([[0.70, 0], [0.80, broad], [0.83, broad], [0.86, 0]], y)), skull = table(y => between([[c - 0.03, 0], [c + 0.005, 1]], y));
+    const neck = table(y => between([[0.82, 0], [0.845, 1], [c - 0.025, 1], [c - 0.003, 0]], y));
+    const where = f.#rows(2), centreAt = y => { const r = row(where, y).find(s => wide(s) > 0.02); return r ? centre(r) : 0; };
+    const nape = centreAt(c - 0.03), face = centreAt(0.94), mid = table(y => between([[c - 0.03, nape], [c + 0.005, face]], y));
     return f.#moved(([x, y, z], w) => {
       const a = w[0] + w[1], s = skull(y), k = neck(y), sx = 1 + s * (head * headWide - 1) + k * (neckWide - 1), sz = 1 + s * (head * headDeep - 1) + k * (neckDeep - 1);
       if (a >= 1) return [x + Math.sign(x) * broad, y + raise, z];  // arms go with the shoulders, and keep their length
@@ -441,13 +450,11 @@ class Figure {
       const home = mean(legs), from = (v, i, k) => v[i] - home - (e[i].middle + k * e[i].depth / 2);
       // At the ankles the far foot makes the outline wider.
       const back = bridged(STEPS.map((y, i) => (y < 0.19 ? NaN : from(side.back, i, -1))));
-      // Hands hang in front of the thighs and hips, and only the back shows. But the size round them is known, so wider than
-      // the figure means less deep. Wrists can be in front a little higher up, too.
-      const ahead = bridged(STEPS.map((y, i) => {
-        if (y < 0.19) return NaN;
-        const seen = from(side.ahead, i, 1), w = front.width[i] - e[i].width, most = back[i] - limit(w, 0.02);
-        return y < 0.41 || y > 0.63 ? seen : y < 0.47 || Number.isNaN(w) ? NaN : y < 0.56 ? most : Math.min(seen, most + 0.012);
-      }));
+      // Hands hang in front of the thighs and hips, so the front there comes from above and below. But the size round them is
+      // known, so wider than the figure also means less deep: halfway between the two. And never further out than what's seen.
+      const seen = STEPS.map((y, i) => (y < 0.19 ? NaN : from(side.ahead, i, 1))), thick = i => back[i] - limit(front.width[i] - e[i].width, 0.02);
+      const above = bridged(STEPS.map((y, i) => (y < 0.41 || y > 0.63 ? seen[i] : y < 0.56 ? NaN : Number.isFinite(thick(i)) ? Math.min(seen[i], thick(i) + 0.02) : seen[i])));
+      const ahead = smooth(above.map((v, i) => (STEPS[i] > 0.41 && STEPS[i] < 0.56 ? Math.min(Number.isFinite(thick(i)) ? (v + thick(i)) / 2 : v, Number.isFinite(seen[i]) ? seen[i] : v) : v)));
       const ratio = STEPS.map((_, i) => [Math.log(Math.max(e[i].depth + ahead[i] - back[i], 0.3 * e[i].depth) / e[i].depth), front.width[i] > 0.7 * e[i].width && front.width[i] < 1.4 * e[i].width ? Math.log(front.width[i] / e[i].width) : NaN]);
       const deep = bridged(ratio.map(([d, w]) => d - w)), full = bridged(ratio.map(([d, w]) => (d + w) / 2));
       const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
@@ -456,8 +463,13 @@ class Figure {
       add('deep', smooth(STEPS.map((_, i) => mix(i, deep[i], ratio[i][0]))), 0.35);
       add('full', smooth(STEPS.map((y, i) => mix(i, full[i] - between(sizes, y), ratio[i][0] / 2))), 0.12);
       const apart = f.#apart(shaped), legsOff = STEPS.map((y, i) => front.apart[i] - apart[i]);
-      if (legsOff.filter(Number.isFinite).length > 8) add('apart', smooth(smooth(bridged(legsOff))).map((v, i) => v * between([[0.40, 1], [0.54, 0]], STEPS[i])), 0.045);
-      f = new Figure(null, null, { ...this, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, table(y => (y > 0.9 ? v.at(-1) : between(STEPS.map((s, i) => [s, v[i]]), y)))])) });
+      // Legs are straight, so the whole leg leans in or out: small bends in the outline are clothes, or a foot.
+      const stance = legsOff.flatMap((d, i) => (Number.isFinite(d) && STEPS[i] > 0.13 ? [[STEPS[i], d]] : []));
+      if (stance.length > 8) {
+        const my = mean(stance.map(q => q[0])), mx = mean(stance.map(q => q[1])), lean = stance.reduce((t, [y, d]) => t + (y - my) * (d - mx), 0) / stance.reduce((t, [y]) => t + (y - my) ** 2, 0);
+        add('apart', STEPS.map(y => (mx + lean * (y - my)) * between([[0.38, 1], [0.54, 0]], y)), 0.045);
+      }
+      f = new Figure(null, null, { ...this, fields: Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, along(v)])) });
     }
     return f;
   }
@@ -495,7 +507,10 @@ class Figure {
   // MARK: Sizes
 
   /// The figure with these sizes (cm) at this height: positions in cm, feet at 0.
-  shape(known, heightCm) {
+  shape(known, heightCm) { return this.#build(new Float32Array(this.base.length), this.#scales(known, heightCm), heightCm); }
+
+  /// How much wider each place has to be for these sizes.
+  #scales(known, heightCm) {
     const sizes = filled(known), scale = Object.fromEntries(NAMES.map(k => [k, 1]));
     const some = [...new Set(NAMES.flatMap(k => Array.from(this.#near(k), t => [this.tris[t], this.tris[t + 1], this.tris[t + 2]]).flat()))], v = new Float32Array(this.base.length);
     // Parts next to each other share a little, so it takes a few rounds, with only the points round the cuts.
@@ -507,8 +522,11 @@ class Figure {
       for (const side of ['Right', 'Left']) if (!sizes[`forearm${side}`]) scale[`forearm${side}`] = scale[`upperArm${side}`];
       if (off < 0.0005) break;
     }
-    return this.#build(v, scale, heightCm);
+    return scale;
   }
+
+  /// A wider trunk carries the arms out with it, and wider hips the top of the legs.
+  #carried(s) { return { arm: (s.chest - 1) * 0.07, hip: (s.hips - 1) * Math.abs(this.bones[2][0][0]) }; }
 
   #build(out, s, heightCm, some = null) {
     // From one place to the next, without steps. Above the chest it goes back to the figure's own.
@@ -518,8 +536,7 @@ class Figure {
     const limbs = [part(s.upperArmRight, s.forearmRight), part(s.upperArmLeft, s.forearmLeft), part(s.thighRight, s.calfRight, s.hips), part(s.thighLeft, s.calfLeft, s.hips)];
     // Hands and feet are a little bigger on a bigger body, all over.
     const ends = [s.forearmRight, s.forearmLeft, s.calfRight, s.calfLeft].map(k => (k - 1) * 0.15);
-    // A wider trunk carries the arms out with it, and wider hips the top of the legs.
-    const arm = (torso(0.77) - 1) * 0.085, hip = (s.hips - 1) * Math.abs(this.bones[2][0][0]), ankle = this.bones[2][2][1], top = this.bones[2][0][1];
+    const { arm, hip } = this.carry || this.#carried(s), ankle = this.bones[2][2][1], top = this.bones[2][0][1];
     const { base, weights: W, fields } = this, along = this.#alongs, n = some ? some.length : this.count, mid = fields && this.#middle;
     for (let c = 0; c < n; c++) {
       const i = some ? some[c] : c, a = i * 4, x = base[i * 3], y = base[i * 3 + 1], z = base[i * 3 + 2];
@@ -551,7 +568,7 @@ class Figure {
   get #middle() {
     if (this.middles) return this.middles;
     const e = this.#extents(this.base);
-    return this.middles = table(y => between(STEPS.map((s, i) => [s, e[i].middle]), y));
+    return this.middles = along(e.map(s => s.middle));
   }
 
   /// The triangles that can come near a place's cut: where each starts in `tris`. Worked out once, generously.
