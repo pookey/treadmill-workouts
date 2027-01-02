@@ -175,11 +175,14 @@ class Figure {
     const torso = k => { const v = shape.map(s => s[k]); return v.some(Number.isFinite) ? bridged(v) : v.map(() => 0); };
     const at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y), deep = torso('deep'), full = torso('full');
     const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
-    const within = between.bind(null, [[0.45, 0], [0.50, 1], [0.74, 1], [0.80, 0]]);  // only the trunk
+    const within = between.bind(null, [[0.45, 0], [0.50, 1], [0.84, 1], [0.88, 0]]);  // only the trunk
+    // From the chest up there's no width to go by (the arms), so only the depth changes there.
+    const high = y => between([[0.74, 0], [0.80, 1]], y), thick = i => limit(Math.log(Math.max(figure[i].depth + ahead[i] - back[i], 0.02) / figure[i].depth), 0.4);
+    const mix = (y, low, top) => within(y) * ((1 - high(y)) * low + high(y) * top);
     return {
       forward: STEPS.map((_, i) => limit((ahead[i] + back[i]) / 2, 0.06)),
-      deep: STEPS.map((y, i) => within(y) * limit(deep[i], 0.4)),
-      full: STEPS.map((y, i) => within(y) * limit(full[i] - between(sizes, y), 0.12)),
+      deep: STEPS.map((y, i) => mix(y, limit(deep[i], 0.4), thick(i))),
+      full: STEPS.map((y, i) => mix(y, limit(full[i] - between(sizes, y), 0.12), thick(i) / 2)),
     };
   }
 
