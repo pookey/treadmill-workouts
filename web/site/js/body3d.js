@@ -46,6 +46,31 @@ function filled(known) {
   return s;
 }
 
+/// Where an outline (closed rings, the person 1 tall, feet at 0) is body at a height: [[from, to], ...].
+function spans(rings, y) {
+  const x = [];
+  for (const r of rings) for (let i = 0; i < r.length; i++) {
+    const [a, b] = r[i], [c, d] = r[(i + 1) % r.length];
+    if ((b > y) !== (d > y)) x.push(a + (c - a) * (y - b) / (d - b));
+  }
+  x.sort((a, b) => a - b);
+  return Array.from({ length: x.length >> 1 }, (_, i) => [x[i * 2], x[i * 2 + 1]]);
+}
+const STEPS = Array.from({ length: 41 }, (_, i) => 0.10 + i * 0.02);  // ankles to chin
+const limit = (v, by) => Math.min(Math.max(v, -by), by);
+const mean = v => v.reduce((a, b) => a + b, 0) / v.length;
+/// Without jumps from one step to the next.
+const smooth = v => v.map((x, i) => ((v[i - 1] ?? x) + 2 * x + (v[i + 1] ?? x)) / 4);
+/// Fills what isn't known (NaN) from above and below.
+function bridged(v) {
+  const known = v.flatMap((x, i) => (Number.isFinite(x) ? [i] : []));
+  return v.map((x, i) => {
+    if (Number.isFinite(x)) return x;
+    const b = known.find(k => k > i), a = known.findLast(k => k < i);
+    return a === undefined ? v[b] : b === undefined ? v[a] : v[a] + (v[b] - v[a]) * (i - a) / (b - a);
+  });
+}
+
 class Figure {
   constructor(data, sex) {
     const { xyz, joints: j } = data.people[sex];
@@ -72,14 +97,81 @@ class Figure {
     return [lower ? 1 + k : k, ...o.map((v, i) => v + (e[i] - v) * k)];
   }
 
-  /// The figure with these sizes (cm) at this height: positions in cm, feet at 0.
-  shape(known, heightCm) {
+  /// How a person's outlines differ from the plain figure at each height: `forward`, where the body is from front to
+  /// back (posture); `deep`, how deep it is for its width (a stomach, a flat back); `full`, how full it is between the
+  /// places with a size. `looks`: [{front, side}], the rings of one or more check-ins, averaged. Two bodies being
+  /// compared share the result: how someone stands isn't a change in size. Null when there's nothing to go by.
+  own(looks) {
+    const mine = looks.map(l => this.#outlined(l)).filter(Boolean);
+    if (!mine.length) return null;
+    return Object.fromEntries(['forward', 'deep', 'full'].map(k => [k, smooth(STEPS.map((_, i) => mean(mine.map(m => m[k][i])))).map((v, i) => [STEPS[i], v])]));
+  }
+
+  #outlined({ front, side } = {}) {
+    if (!front?.length || !side?.length) return null;
+    const figure = this.#plain;
+    // Feet point forward: the middle of the feet is ahead of the shins. From here on, forward is up.
+    const feet = [0.01, 0.02, 0.03].flatMap(y => spans(side, y)).flat(), shin = spans(side, 0.16).flat();
+    if (!feet.length || !shin.length) return null;
+    const way = Math.min(...feet) + Math.max(...feet) >= Math.min(...shin) + Math.max(...shin) ? 1 : -1;
+    const edges = STEPS.map(y => {
+      // From the back to where the body ends: what's in front of a gap is an arm.
+      const s = spans(side, y).map(r => r.map(v => v * way).sort((a, b) => a - b)).filter(([a, b]) => b - a > 0.03).sort((a, b) => a[0] - b[0]);
+      return s[0] ?? [NaN, NaN];
+    });
+    // The legs stand where the figure's do.
+    const legs = STEPS.flatMap((y, i) => (y > 0.15 && y < 0.41 && Number.isFinite(edges[i][0]) ? [(edges[i][0] + edges[i][1]) / 2 - figure[i].middle] : []));
+    if (legs.length < 5) return null;
+    const home = mean(legs), from = (i, e) => edges[i][e] - home - (figure[i].middle + (e ? 1 : -1) * figure[i].depth / 2);
+    // Hands hang in front of the thighs and hips, so the front there comes from above and below. The back shows.
+    // At the ankles the far foot makes the outline wider.
+    const back = bridged(STEPS.map((y, i) => (y < 0.19 ? NaN : from(i, 0)))), ahead = bridged(STEPS.map((y, i) => (y < 0.19 || (y > 0.41 && y < 0.56) ? NaN : from(i, 1))));
+    const shape = STEPS.map((y, i) => {
+      const p = figure[i], depth = p.depth + ahead[i] - back[i];
+      const mid = y > 0.47 && y < 0.69 ? spans(front, y).find(([a, b]) => a <= 0 && b >= 0) : null, wide = mid ? mid[1] - mid[0] : NaN;
+      // Further up, the arms touch the body and count as width.
+      const good = depth > 0.3 * p.depth && wide > 0.6 * p.width && wide < 1.7 * p.width;
+      return good ? { deep: Math.log(depth / wide / (p.depth / p.width)), full: Math.log((depth + wide) / (p.depth + p.width)) } : { deep: NaN, full: NaN };
+    });
+    const torso = k => { const v = shape.map(s => s[k]); return v.some(Number.isFinite) ? bridged(v) : v.map(() => 0); };
+    const at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y), deep = torso('deep'), full = torso('full');
+    const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
+    const within = between.bind(null, [[0.45, 0], [0.50, 1], [0.74, 1], [0.80, 0]]);  // only the trunk
+    return {
+      forward: STEPS.map((_, i) => limit((ahead[i] + back[i]) / 2, 0.06)),
+      deep: STEPS.map((y, i) => within(y) * limit(deep[i], 0.4)),
+      full: STEPS.map((y, i) => within(y) * limit(full[i] - between(sizes, y), 0.12)),
+    };
+  }
+
+  get #plain() { return this.extents ??= STEPS.map(y => this.#extent(y)); }
+
+  /// The plain figure's own depth, its middle, and its width without the arms at a height.
+  #extent(y) {
+    const z = [], x = [], T = this.tris;
+    for (let t = 0; t < T.length; t += 3) {
+      const id = [T[t], T[t + 1], T[t + 2]];
+      if (id.some(i => this.weights[i * 4] + this.weights[i * 4 + 1] >= 90)) continue;
+      const q = id.map(i => this.#p(this.base, i));
+      for (let e = 0; e < 3; e++) {
+        const a = q[e], b = q[(e + 1) % 3];
+        if ((a[1] > y) === (b[1] > y)) continue;
+        const k = (y - a[1]) / (b[1] - a[1]);
+        x.push(a[0] + (b[0] - a[0]) * k); z.push(a[2] + (b[2] - a[2]) * k);
+      }
+    }
+    const a = Math.min(...z), b = Math.max(...z);
+    return { middle: (a + b) / 2, depth: b - a, width: Math.max(...x) - Math.min(...x) };
+  }
+
+  /// The figure with these sizes (cm) at this height: positions in cm, feet at 0. `own`: what own() gave, if anything.
+  shape(known, heightCm, own = null) {
     const sizes = filled(known);
     const scale = Object.fromEntries(Object.keys(PLACES).map(k => [k, 1]));
     let v;
     // Parts next to each other share a little, so it takes a few rounds.
     for (let n = 0; n < 7; n++) {
-      v = this.#build(scale, heightCm);
+      v = this.#build(scale, heightCm, own);
       if (n === 6) break;
       for (const k in PLACES) if (sizes[k]) scale[k] *= sizes[k] / this.size(v, k, heightCm);
       if (!sizes.highHips) scale.highHips = (scale.waist + scale.hips) / 2;
@@ -88,7 +180,7 @@ class Figure {
     return v;
   }
 
-  #build(s, heightCm) {
+  #build(s, heightCm, own) {
     const torso = [[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.5], [0.86, 1]];
     const part = (up, low, top = up) => [[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.4], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.25]];
     const limbs = [part(s.upperArmRight, s.forearmRight), part(s.upperArmLeft, s.forearmLeft), part(s.thighRight, s.calfRight, s.hips), part(s.thighLeft, s.calfLeft, s.hips)];
@@ -105,9 +197,22 @@ class Figure {
       }
       const k = Math.max(rest, 0) * (between(torso, p[1]) - 1);
       q[0] += k * p[0]; q[2] += k * p[2];
+      if (own) {
+        // Deeper and narrower by the same share, round the middle of the body: the sizes stay with `s`.
+        const w = Math.max(rest, 0), deep = w * between(own.deep, p[1]) / 2, full = w * between(own.full, p[1]), m = this.#middle(p[1]);
+        q[0] *= Math.exp(full - deep); q[2] = m + (q[2] - m) * Math.exp(full + deep);
+        const arm = (this.weights[i * 4] + this.weights[i * 4 + 1]) / 255;  // arms go with the shoulders
+        q[2] += (1 - arm) * between(own.forward, p[1]) + arm * between(own.forward, 0.8);
+      }
       for (let d = 0; d < 3; d++) out[i * 3 + d] = q[d] * heightCm;
     }
     return out;
+  }
+
+  #middle(y) {
+    const i = Math.min(Math.max((y - STEPS[0]) / 0.02, 0), STEPS.length - 1), a = Math.floor(i), b = Math.min(a + 1, STEPS.length - 1);
+    const figure = this.#plain;
+    return figure[a].middle + (figure[b].middle - figure[a].middle) * (i - a);
   }
 
   /// The cut a tape would follow: {ring: [[x, y] in cm], middle, across}.
@@ -300,8 +405,10 @@ function h(tag, props = {}, ...children) {
   return e;
 }
 
-/// The whole comparison, put into `root`: the figure, its buttons, a cut through one part, and what changed.
-/// `data` is body3d.json. Call show({sex, heightCm, parts: [{key, name, before, after, needed}]}) with sizes in cm.
+/// One body or the whole comparison of two, put into `root`: the figure, its buttons, a cut through one part, and the sizes
+/// or what changed.
+/// `data` is body3d.json. Call show({sex, heightCm, looks, parts: [{key, name, before, after, needed}]}) with sizes in
+/// cm, and `looks` the outlines: [{front, side}]. With `single`, it shows one body: parts are [{key, name, size}].
 class Panel {
   constructor(root, data) {
     this.data = data;
@@ -315,9 +422,13 @@ class Panel {
       button('−', () => (this.view.zoom < 1.5 ? this.view.go({ zoom: 1, focus: null }) : this.view.zoomBy(1 / 1.4)), { 'aria-label': 'Zoom out' })));
     this.which = h('div', { class: 'b3-set' }, ...[['before', 'Earlier'], ['both', 'Both'], ['after', 'Later']].map(([v, t]) => button(t, () => this.#which(v), { 'data-v': v })));
     const turn = h('div', { class: 'b3-set' }, ...[['Front', 0], ['Side', -Math.PI / 2], ['Back', Math.PI]].map(([t, yaw]) => button(t, () => this.view.go({ yaw, pitch: 0.05, zoom: 1, focus: null }))));
-    const key = (c, t) => h('span', {}, h('i', { class: c }), t);
     this.times = h('input', { type: 'checkbox', onchange: () => this.#draw() });
+    const mark = (c, t) => h('span', {}, h('i', { class: c }), t);
+    /// Only for two bodies.
+    this.two = [h('div', { class: 'b3-key' }, mark('was', 'Earlier, as a shell'), mark('less', 'Smaller now'), mark('more', 'Bigger now')), h('label', {}, this.times, 'Draw differences 3× bigger')];
     this.title = h('h2');
+    this.head = h('h2');
+    this.foot = h('p', { class: 'b3-soft' });
     this.cut = h('canvas', { role: 'img', class: 'b3-cut' });
     this.about = h('p', { class: 'b3-soft' });
     this.sum = h('p', { class: 'b3-soft' });
@@ -325,26 +436,36 @@ class Panel {
     root.classList.add('b3');
     root.replaceChildren(
       h('section', {}, this.which, this.stage, turn,
-        h('div', { class: 'b3-key' }, key('was', 'Earlier, as a shell'), key('less', 'Smaller now'), key('more', 'Bigger now')),
-        h('label', {}, this.times, 'Draw differences 3× bigger')),
+        ...this.two),
       h('section', {}, this.title, this.cut, this.about),
-      h('section', {}, h('h2', {}, 'What changed'), this.sum, this.list),
-      h('p', { class: 'b3-soft' }, 'A standard figure shaped to your sizes, so the posture, the face and the curve of the stomach aren’t yours. Where a change is smaller than photos can reliably show, both bodies are drawn the same. Shape can’t tell muscle from fat.'));
+      h('section', {}, this.head, this.sum, this.list),
+      this.foot);
     this.view = new Viewer(this.canvas);
     this.#which('both');
     this.sizer = new ResizeObserver(() => this.#slice());
     this.sizer.observe(this.cut);
   }
 
-  show({ sex, heightCm, parts }) {
-    const { before, after } = believable(parts), f = this.figures[sex] ||= new Figure(this.data, sex);
-    Object.assign(this, { figure: f, heightCm, parts, before: f.shape(before, heightCm), after: f.shape(after, heightCm) });
+  show({ sex, heightCm, parts, looks = [], single = false }) {
+    if (single) parts = parts.map(p => ({ ...p, before: p.size, after: p.size, needed: 1 }));
+    const { before, after } = believable(parts), f = this.figures[sex] ||= new Figure(this.data, sex), own = f.own(looks);
+    Object.assign(this, { figure: f, heightCm, parts, single, before: f.shape(before, heightCm, own), after: single ? null : f.shape(after, heightCm, own) });
+    this.after ??= this.before;
+    for (const e of [this.which, ...this.two]) e.hidden = single;
+    if (single) this.times.checked = false;
+    this.#which(single ? 'after' : 'both');
     const n = parts.filter(clear).length;
-    this.sum.textContent = n ? `${n} of ${parts.length} places changed clearly. Pick one to look closer.` : 'No clear change, so the two bodies are drawn the same.';
+    this.head.textContent = single ? 'Sizes' : 'What changed';
+    this.sum.textContent = single ? 'Pick one to look closer.' : n ? `${n} of ${parts.length} places changed clearly. Pick one to look closer.` : 'No clear change, so the two bodies are drawn the same.';
+    this.foot.textContent = [
+      own ? `Shaped to your sizes and to your outlines from the front and side. In between it’s a standard figure, and so are the face, hands and feet.${single ? '' : ' Both have the same posture and curves, so that standing differently doesn’t look like a change.'}`
+        : 'A standard figure shaped to your sizes, so the posture, the face and the curve of the stomach aren’t yours.',
+      single ? '' : 'Where a change is smaller than photos can reliably show, both bodies are drawn the same.',
+      'Shape can’t tell muscle from fat.'].filter(Boolean).join(' ');
     this.list.replaceChildren(...parts.map(p => h('button', { type: 'button', 'data-k': p.key, onclick: () => this.#closer(p.key) },
-      h('span', {}, p.name),
-      h('span', { class: clear(p) ? tone(p) : 'b3-soft' }, clear(p) ? `${Math.abs(p.after - p.before).toFixed(1)} cm ${tone(p) === 'less' ? 'smaller' : 'bigger'}` : 'No clear change'),
-      h('small', {}, `${p.before.toFixed(1)} to ${p.after.toFixed(1)} cm`))));
+      h('span', {}, p.name), ...(single ? [h('span', {}, `${p.size.toFixed(1)} cm`)] : [
+        h('span', { class: clear(p) ? tone(p) : 'b3-soft' }, clear(p) ? `${Math.abs(p.after - p.before).toFixed(1)} cm ${tone(p) === 'less' ? 'smaller' : 'bigger'}` : 'No clear change'),
+        h('small', {}, `${p.before.toFixed(1)} to ${p.after.toFixed(1)} cm`)]))));
     this.#draw();
     this.#pick(parts.some(p => p.key === this.part) ? this.part : parts[0]?.key);
   }
@@ -375,7 +496,7 @@ class Panel {
     this.part = key;
     for (const b of this.list.children) b.setAttribute('aria-pressed', String(b.dataset.k === key));
     this.title.textContent = `${p.name}, cut through`;
-    this.about.textContent = clear(p) ? `Seen from above, at true scale, with the front at the bottom. White is earlier, ${tone(p) === 'less' ? 'blue' : 'orange'} is later.`
+    this.about.textContent = this.single ? `${p.size.toFixed(1)} cm round. Seen from above, with the front at the bottom.` : clear(p) ? `Seen from above, at true scale, with the front at the bottom. White is earlier, ${tone(p) === 'less' ? 'blue' : 'orange'} is later.`
       : `The photos read ${Math.abs(p.after - p.before).toFixed(1)} cm ${tone(p) === 'less' ? 'less' : 'more'}, but it takes ${p.needed.toFixed(1)} cm to be sure, so both are drawn the same.`;
     this.#slice();
   }
@@ -392,8 +513,8 @@ class Panel {
     x.scale(d, d); x.lineJoin = 'round';
     path(rings[1]); x.fillStyle = '#2b332f'; x.fill();
     if (clear(p)) line(rings[0], '#fff', 2);
-    line(rings[1], !clear(p) ? '#a3afa9' : tone(p) === 'less' ? '#3cc4ee' : '#ffa04d', 3);
-    c.setAttribute('aria-label', `${p.name}: ${p.before.toFixed(1)} cm earlier, ${p.after.toFixed(1)} cm later`);
+    line(rings[1], this.single ? '#35c46f' : !clear(p) ? '#a3afa9' : tone(p) === 'less' ? '#3cc4ee' : '#ffa04d', 3);
+    c.setAttribute('aria-label', this.single ? `${p.name}: ${p.size.toFixed(1)} cm` : `${p.name}: ${p.before.toFixed(1)} cm earlier, ${p.after.toFixed(1)} cm later`);
   }
 }
 const clear = p => Math.abs(p.after - p.before) >= p.needed;

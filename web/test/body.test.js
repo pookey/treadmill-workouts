@@ -90,6 +90,15 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
     const old = f.shape({ chest: 104, waist: 97, hips: 106, upperArm: 33, thigh: 58, calf: 38 }, 172);
     assert.ok(Math.abs(f.size(old, 'thighLeft', 172) - 58) < 0.3 && old.every(Number.isFinite));
   }
+  // Someone's own outlines change the shape, not the sizes. Facing the other way in the side photo is the same person.
+  const c = cases[1], r = measure(c.frames, c.profile), f = new Figure(data, 'male'), turned = r.side.map(ring => ring.map(([x, y]) => [-x, y]));
+  const own = f.own([{ front: r.front, side: r.side }]), mine = f.shape(want, 172, own), plain = f.shape(want, 172);
+  for (const k in want) assert.ok(Math.abs(f.size(mine, k, 172) - want[k]) < 0.5, `${k}: ${f.size(mine, k, 172)}`);
+  assert.ok(Math.max(...mine.map((v, i) => Math.abs(v - plain[i]))) > 1);
+  const other = f.shape(want, 172, f.own([{ front: r.front, side: turned }]));
+  assert.ok(Math.max(...mine.map((v, i) => Math.abs(v - other[i]))) < 0.01);
+  assert.deepEqual(new Figure(data, 'male').shape(want, 172, own), mine);
+  assert.equal(f.own([{}]), null);
   const { before, after } = believable([{ key: 'waist', before: 90, after: 88, needed: 3.8 }, { key: 'hips', before: 105, after: 100, needed: 2.9 }]);
   assert.deepEqual([before, after], [{ waist: 89, hips: 105 }, { waist: 89, hips: 100 }]);
 });
