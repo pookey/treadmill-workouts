@@ -6,7 +6,7 @@
 import { front, levels, side, sizes } from './body.js';
 
 /// As `BodyTurn.method`: goes up when a turn measures differently.
-export const TURN_METHOD = 2;
+export const TURN_METHOD = 3;
 
 const FEWEST = 24;
 const width = r => r.to - r.from;
@@ -64,9 +64,14 @@ export function angles(samples) {
   const t = seen.map(s => s.time), u = widths(seen.map(s => s.a), t), p = phases(u), { PI } = Math;
   if (p.length < 5) return null;
   // The middle of each phase is known; between them, the shoulders' width says how far.
-  const known = [[t[0], 0], ...[1, 2, 3].map(q => [(t[p[q][0]] + t[p[q][1] - 1]) / 2, q * PI / 2]), [t[t.length - 1], 2 * PI]], mids = known.map(k => k[0]);
+  const middle = q => (t[p[q][0]] + t[p[q][1] - 1]) / 2;
+  // People stand still before and after. The turn begins where going on back at the speed it had from the last wide
+  // moment to sideways meets facing the camera, and ends the same way.
+  const wide = Math.acos(0.8), part = wide / (PI / 2 - wide), leaves = t[p[0][1] - 1], back = t[p[4][0]];
+  const from = Math.max(leaves - (middle(1) - leaves) * part, t[0]), to = Math.min(back + (back - middle(3)) * part, t[t.length - 1]);
+  const known = [[t[0], 0], [from, 0], ...[1, 2, 3].map(q => [middle(q), q * PI / 2]), [to, 2 * PI], [t[t.length - 1], 2 * PI]], mids = known.slice(1, 5).map(k => k[0]);
   t.forEach((time, k) => {
-    if (!(u[k] > 0.35 && u[k] < 0.9)) return;
+    if (!(u[k] > 0.35 && u[k] < 0.9 && time > from && time < to)) return;
     const off = Math.acos(u[k]), part = Math.max(mids.findLastIndex(m => m <= time), 0);
     known.push([time, [off, PI - off, PI + off, 2 * PI - off][Math.min(part, 3)]]);
   });

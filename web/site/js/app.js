@@ -1,7 +1,7 @@
 // The pages. Nothing here knows how measuring works (body.js) or how things are kept (store.js).
 import { measure, METHOD } from './body.js';
 import './body3d.js';
-import { canFilm, every, Film } from './film.js';
+import { canFilm, every, Film, watched } from './film.js';
 import { askForMotion, Capture, load, Stopped, unload, Voice } from './capture.js';
 import { call, forget, photoKey, setSetting, setting, Store } from './store.js';
 import { helpPage, tapeHelp } from './help.js';
@@ -409,20 +409,13 @@ async function filmTurns(c, front, voice) {
   const video = h('video', { playsinline: true, muted: true, class: front ? 'mirror' : '' }), stage = h('.stage', {}, video);
   const words = h('strong', { 'aria-live': 'polite' }, 'Getting ready'), dots = h('span');
   const mute = h('button', { type: 'button', onclick: () => { voice.muted = !voice.muted; if (voice.muted) speechSynthesis?.cancel(); mute.textContent = voice.muted ? 'Voice on' : 'Voice off'; } }, 'Voice off');
-  const save = async turn => {
-    // The check-in as it is now: it may have changed since.
-    c = checkIns.find(x => x.id === c.id) ?? c;
-    c = { ...c, turns: [...(c.turns || []).filter(t => t.arms !== turn.arms), turn] };
-    await store.save(c);
-    await refresh();
-  };
   const film = new Film({ video, voice, front, arms: ['out', 'up'], show: s => {
     stage.className = `stage${s.good ? ' good' : ''}${s.filming ? ' filming' : ''}`;
     words.textContent = s.message;
     dots.replaceChildren(s.filming ? 'Filming ' : '', h('span.dots', { 'aria-label': `${s.quarters} of 4 quarters turned` }, '●'.repeat(s.quarters) + '○'.repeat(4 - s.quarters)));
   }, kept: async ({ arms, blob, seconds }) => {
     const pieces = await store.keepFilm(c.id, arms, blob, c.turns?.find(t => t.arms === arms)?.pieces);
-    await save({ arms, pieces, type: blob.type, seconds, date: Date.now() });
+    c = await saveTurn(c, { arms, pieces, type: blob.type, seconds, date: Date.now() });
   } });
   const leave = () => { film.stop(); voice.close(); unload(); home(); sync(); }, hidden = () => { if (document.hidden) leave(); };
   document.addEventListener('visibilitychange', hidden);
@@ -438,35 +431,58 @@ async function filmTurns(c, front, voice) {
   } catch (e) {
     film.stop();
     if (e instanceof Stopped) return;
-    page(back(home), h('h1', {}, 'No video this time'), h('p', {}, e.message), h('p', {}, 'Your photos and sizes are saved.'), h('button.main', { type: 'button', onclick: () => beforeTurns(c) }, 'Try again'));
-    return;
     unload();
+    page(back(home), h('h1', {}, 'No video this time'), h('p', {}, e.message), h('p', {}, 'Your photos and sizes are saved.'), h('button.main', { type: 'button', onclick: () => beforeTurns(c) }, 'Try again'));
     return;
   } finally { document.removeEventListener('visibilitychange', hidden); voice.close(); }
 
   // The films are safe. Measuring them is a bonus, and can be left.
   sync();
+  await measureTurns(c, films.length > 1 ? 'Both turns are saved' : 'One turn is saved', films.map(f => ({ arms: f.arms, all: going => every(f, going) })));
+}
+
+/// Keeps a turn in the check-in as it is now: that may have changed since.
+async function saveTurn(c, turn) {
+  c = checkIns.find(x => x.id === c.id) ?? c;
+  c = { ...c, turns: [...(c.turns || []).filter(t => t.arms !== turn.arms), turn] };
+  await store.save(c);
+  await refresh();
+  return c;
+}
+
+/// `jobs`: [{arms, all: going => its samples}]. Whatever stops a turn from being measured is kept with it.
+async function measureTurns(c, title, jobs) {
   let left = false;
-  const say = h('p', { role: 'status' }), title = films.length > 1 ? 'Both turns are saved' : 'One turn is saved';
+  const say = h('p', { role: 'status' }, 'Getting ready to measure them.');
   page(h('h1', {}, title), say, h('button.main', { type: 'button', onclick: () => { left = true; unload(); home(); } }, 'Skip this'));
   const lock = await navigator.wakeLock?.request('screen').catch(() => null);
-  for (const [i, f] of films.entries()) {
+  const round = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 100) / 100]));
+  for (const [i, { arms, all }] of jobs.entries()) {
+    const began = Date.now();
     let r;
     try {
-      const all = await every(f, part => { say.textContent = `Measuring them: ${Math.round((i + part) / films.length * 100)}%. This can take a few minutes. You can skip it: the videos are kept.`; return !left; });
-      if (left || !all) break;
-      r = { seen: all.length, method: TURN_METHOD, ...measureTurn(all, f.arms, c.profile) };
-    } catch { r = { problem: 'It couldn’t be measured.' }; }
-    if (left) break;
-    const round = o => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v * 100) / 100]));
-    await save({ ...c.turns.find(t => t.arms === f.arms), ...r, sizes: round(r.sizes), asPhotos: round(r.asPhotos) });
+      if (!left) await load();
+      const seen = !left && await all(part => { say.textContent = `Measuring them: ${Math.round((i + part) / jobs.length * 100)}%. This can take a few minutes. You can skip it: the videos are kept.`; return !left; });
+      if (!left && seen) r = { seen: seen.length, ...measureTurn(seen, arms, c.profile) };
+    } catch (e) { if (!left) r = { problem: 'It couldn’t be measured.', error: String(e?.message ?? e).slice(0, 200) }; }
+    if (left || !r) r = { problem: 'Measuring it was skipped.', skipped: true };
+    // Only what the film itself is, without what an earlier go said.
+    const now = (checkIns.find(x => x.id === c.id) ?? c).turns?.find(t => t.arms === arms);
+    if (!now || !checkIns.some(x => x.id === c.id)) break;  // deleted meanwhile
+    // An earlier result is worth more than a go that was skipped or went wrong.
+    if (now.sizes && !r.sizes) continue;
+    const { pieces, type, seconds, date } = now;
+    c = await saveTurn(c, { arms, pieces, type, seconds, date, method: TURN_METHOD, took: Math.round((Date.now() - began) / 1000), ...r, sizes: round(r.sizes), asPhotos: round(r.asPhotos) });
   }
   lock?.release().catch(() => {});
+  sync();
   if (left) return;
   unload();
-  sync();
   page(h('h1', {}, title), turnTable(c), h('button.main', { type: 'button', onclick: home }, 'Done'));
 }
+
+/// Turns without sizes, or measured an older way.
+const unmeasured = c => (c.turns || []).filter(t => t.pieces && (t.method !== TURN_METHOD || t.skipped || t.error));
 
 /// Photos beside the turns, both as measured: before the tape sets the level.
 function turnTable(c) {
@@ -475,7 +491,7 @@ function turnTable(c) {
   return h('.card', {}, rows.length > 0 && h('table.turns', {}, h('tr', {}, ['cm', 'Photos', 'Arms out', 'Hands up'].map(t => h('th', { scope: 'col' }, t))),
     rows.map(([p, v]) => h('tr', {}, h('th', { scope: 'row' }, v.name), cell(c.result?.sizes[p]?.cm), cell(by('out')?.sizes?.[p]), cell(p === 'chest' || p === 'waist' || p === 'hips' || p === 'highHips' ? by('up')?.sizes?.[p] : null)))),
     c.turns?.filter(t => t.problem).map(t => h('p', {}, `${t.arms === 'out' ? 'Arms out' : 'Hands up'}: ${t.problem} The video is kept, so it can still be looked into.`)),
-    c.turns?.some(t => !t.problem && !t.sizes) && h('p', {}, 'Not everything was measured. The videos are kept.'),
+    c.turns?.some(t => !t.problem && !t.sizes) && h('p', {}, 'Not everything is measured yet. The videos are kept.'),
     h('small', {}, 'A test: video isn’t used in your sizes or trends yet. These are as measured, before the tape sets the level.'));
 }
 
@@ -501,6 +517,7 @@ function detail(c) {
     c.result && (c.result.method === METHOD ? sizeTable(trend, c) : h('p.quiet', {}, 'Measured an older way, so it isn’t compared.')),
     measured(c) && h('button', { type: 'button', onclick: () => oneBody(c, () => detail(c)) }, 'See it in 3D'),
     c.turns && h('h2', {}, 'From the videos'), c.turns && turnTable(c),
+    unmeasured(c).length > 0 && h('button', { type: 'button', onclick: () => measureTurns(c, 'From the videos', unmeasured(c).map(t => ({ arms: t.arms, all: async going => watched(await store.film(c.id, t), t.seconds, going) }))) }, unmeasured(c).some(t => t.sizes) ? 'Measure the videos again' : 'Measure the videos'),
     tape.length > 0 && h('h2', {}, 'By tape'), tape.length > 0 && table(tape),
     c.photos && h('button', { type: 'button', onclick: async e => {
       e.target.disabled = true;

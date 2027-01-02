@@ -102,8 +102,8 @@ struct BodyTurnTestView: View {
 
     private var outdated: some View {
         Card {
-            Text("Measuring has changed").font(.headline)
-            Text("\(old.count == 1 ? "One turn was" : "\(old.count) turns were") measured the old way. Measure again from the video\(old.count == 1 ? "" : "s") before comparing.")
+            Text("Measure the Videos Again").font(.headline)
+            Text("\(old.count == 1 ? "One turn was" : "\(old.count) turns were") measured the old way, or not finished. Measure again from the video\(old.count == 1 ? "" : "s") before comparing.")
                 .font(.callout).foregroundStyle(.secondary)
             if let again { ProgressView(value: again) } else {
                 Button("Measure Again", action: measureOld).buttonStyle(.bordered).controlSize(.large)

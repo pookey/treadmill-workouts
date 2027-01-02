@@ -104,6 +104,16 @@ export class Store {
     return n;
   }
 
+  /// A film in one piece again, from the phone or from the server.
+  async film(id, { arms, pieces, type }) {
+    const parts = [];
+    for (let i = 0; i < pieces; i++) {
+      const key = filmKey(id, arms, i);
+      parts.push(await onFilms('readonly', s => s.get(key)) ?? await call('GET', `items/${key}`, { token: this.account.token }));
+    }
+    return new Blob(parts, { type });
+  }
+
   /// Sends films, apart from everything else, which mustn't wait for them. `left` hears how many pieces are still to go.
   sendFilms(left) { return this.sending ||= this.#sendFilms(left).finally(() => { this.sending = null; }); }
 

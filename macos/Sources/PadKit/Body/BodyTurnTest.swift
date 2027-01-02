@@ -13,7 +13,8 @@ public struct BodyTurnRound: Codable, Equatable, Identifiable, Sendable {
     public var problem: String?
     /// The `BodyTurn.method` it was measured by. The first had no number.
     public var method: Int?
-    public var isOutdated: Bool { method != BodyTurn.method }
+    /// Measured an older way, or never finished: the app was closed halfway.
+    public var isOutdated: Bool { method != BodyTurn.method || (result == nil && problem == nil) }
 
     public init(id: UUID = UUID(), date: Date = Date(), arms: BodyTurn.Arms, profile: BodyProfile, checkIn: UUID? = nil,
                 result: BodyTurn.Result? = nil, problem: String? = nil, method: Int? = BodyTurn.method) {

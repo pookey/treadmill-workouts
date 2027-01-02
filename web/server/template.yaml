@@ -120,7 +120,7 @@ Resources:
         Name: !Sub "${AWS::StackName}-headers"
         SecurityHeadersConfig:
           # The page may only talk to its own address. As in dev.mjs.
-          ContentSecurityPolicy: { Override: true, ContentSecurityPolicy: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }
+          ContentSecurityPolicy: { Override: true, ContentSecurityPolicy: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' blob:; media-src blob:; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }
           StrictTransportSecurity: { Override: true, AccessControlMaxAgeSec: 31536000 }
           ContentTypeOptions: { Override: true }
           ReferrerPolicy: { Override: true, ReferrerPolicy: no-referrer }

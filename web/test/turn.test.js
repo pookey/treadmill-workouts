@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Shape } from '../site/js/body.js';
-import { measureTurn, quarters } from '../site/js/turn.js';
+import { angles, measureTurn, quarters } from '../site/js/turn.js';
 
 const read = p => JSON.parse(readFileSync(new URL(p, import.meta.url)));
 /// The app's own made-up turn, and what the app measures on it.
@@ -35,4 +35,15 @@ test('counts the quarters, does without the head, and refuses half a turn', () =
   for (const k of ['waist', 'highHips', 'hips']) assert.ok(Math.abs(measureTurn(cut, 'up', who).sizes[k] - measureTurn(samples(), 'up', who).sizes[k]) < 0.5, k);
   assert.match(measureTurn(s.slice(0, 26), 'out', who).problem, /all the way round/);
   assert.match(measureTurn(s.slice(0, 10), 'out', who).problem, /Too little/);
+});
+
+test('standing still before and after is no part of the turn', () => {
+  const at = (s, time) => ({ ...s, time }), first = samples()[0], last = samples().at(-1), step = 0.6;
+  const all = [...Array.from({ length: 10 }, (_, i) => at(first, i * step)), ...samples().map(s => at(s, s.time - first.time + 10 * step))];
+  const end = all.at(-1).time;
+  for (let i = 1; i <= 12; i++) all.push(at(last, end + i * step));
+  const a = angles(all), { PI } = Math;
+  assert.ok(a.slice(0, 9).every(v => v < 0.1) && a.slice(-7).every(v => v > 2 * PI - 0.1), a.map(v => v.toFixed(2)).join(' '));
+  const still = measureTurn(all, 'out', who).sizes, alone = measureTurn(samples(), 'out', who).sizes;
+  for (const k of ['waist', 'highHips', 'hips']) assert.ok(Math.abs(still[k] - alone[k]) < 1, k);
 });

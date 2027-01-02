@@ -8,23 +8,26 @@ const MORE = { others: 'Only you should be in the picture. Move things next to y
 const sleep = ms => new Promise(ok => setTimeout(ok, ms));
 export class Stopped extends Error {}
 
-let worker, loading;
+let worker, loading, lost = () => {};
 /// Loads the models: about 50 MB the first time, kept after that.
 export function load() {
   return loading ||= new Promise((ok, no) => {
     const fail = text => { worker?.terminate(); worker = null; loading = null; no(new Error(text)); };
     worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    worker.onerror = () => fail("The measuring part couldn't start on this browser. Update the phone and try again.");
+    worker.onerror = e => { lost(new Error(`Measuring stopped. ${e.message || ''}`.trim())); fail("The measuring part couldn't start on this browser. Update the phone and try again."); };
     worker.onmessage = ({ data }) => { if (data.kind === 'ready') ok(); else fail("The measuring part couldn't be downloaded. Check the connection and try again."); };
     worker.postMessage({ kind: 'load' });
   });
 }
 /// Gives its memory back.
-export function unload() { worker?.terminate(); worker = loading = null; }
+export function unload() { worker?.terminate(); worker = loading = null; lost(new Stopped()); }
 
 /// What one picture shows: {frame, problem}. The picture is used up.
 export function look(picture, view) {
   return new Promise((ok, no) => {
+    // Whoever waits hears when the worker goes: otherwise it would wait for ever.
+    lost = no;
+    if (!worker) { no(new Stopped()); return; }
     worker.onmessage = ({ data }) => (data.kind === 'look' ? ok(data) : no(new Error('Something went wrong while measuring. Try again.')));
     worker.postMessage({ kind: 'look', picture, view }, [picture]);
   });
