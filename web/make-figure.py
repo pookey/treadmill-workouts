@@ -36,8 +36,8 @@ def ring(F,a,b):
         o.append(r)
 def seams():
     """Pairs of points that meet when the mouth and the eyes are shut: [[keep, join], ...]."""
-    m=ring(F,520,7267); out=[[m[k],m[19-k]] for k in range(-9,10)]   # from the middle of the lower lip, 19 on is the upper
-    lid=np.array(ring(F,13353,13352)); other=np.array([np.argmin(((V-V[i]*[-1,1,1])**2).sum(1)) for i in lid])
+    m=ring(F,494,7243); out=[[m[k],m[19-k]] for k in range(-9,10)]   # from the middle of the lower lip, 19 on is the upper
+    lid=np.array(ring(F,13353,13352)); other=np.array([mirror(i) for i in lid])
     for l in (lid,other):
         k=int(np.argmin(abs(V[l,0]))); l=np.roll(l,-k); out+=[[l[i],l[-i]] for i in range(1,14)]   # from the corner by the nose
     return np.array(out),[m,list(lid),list(other)]
@@ -59,20 +59,56 @@ def head_closed(F):
         f=[to.get(p,p) for p in F[k]]; f=[p for i,p in enumerate(f) if p!=f[i-1]]
         if len(f)>2: out.append(f)
     return out
-SEAMS,RINGS=seams(); OUTSIDE=int(np.argmax([abs(V[f,0]).max() for f in F]))   # a fingertip is surely outside
+BODY=np.unique(np.concatenate(F)); EARS=BODY[np.argsort(-target('l-ear-wing-incr','ears')[BODY,0])[:50]]
+mirror=lambda i:int(np.argmin(((V-V[i]*[-1,1,1])**2).sum(1)))
+def nostrils():
+    """What's inside each nostril's edge, and its neighbours. Without shadows a real hole would shine inside."""
+    near={}
+    for f in F:
+        for i in range(len(f)): near.setdefault(f[i],set()).add(f[i-1]); near.setdefault(f[i-1],set()).add(f[i])
+    out={}
+    for m in (int,mirror):
+        edge={m(i) for i in ring(F,7044,7065)}; todo=[m(7149)]
+        while todo:
+            p=todo.pop(); out[p]=sorted(near[p]); todo+=[q for q in near[p] if q not in edge and q not in out and q not in todo]
+    return out
+SEAMS,RINGS=seams(); NOSTRILS=nostrils(); OUTSIDE=int(np.argmax([abs(V[f,0]).max() for f in F]))   # a fingertip is surely outside
 SHUT=sum(target(f'{r}/eye-{e}-closure','expression/units') for r in('african','asian','caucasian') for e in('left','right'))/3
 ramp=lambda x,a,b:(lambda t:t*t*(3-2*t))(np.clip((x-a)/(b-a),0,1))
+# Small changes to the average faces, from MakeHuman's own: {folder/shape: how much}.
+FACE={'ears/ear-wing-decr':.4,'ears/ear-lobe-decr':.5,'ears/ear-shape-round':.5,'mouth/mouth-angles-up':.5,'mouth/mouth-scale-horiz-incr':.25,'chin/chin-prominent-incr':.3,'nose/nose-base-down':.5}
+OWN={'male':{'ears/ear-scale-incr':.35},'female':{'cheek/cheek-volume-incr':.3,'chin/chin-width-decr':.35}}
 def head_shape(v,sex):
-    """Eyes and mouth shut."""
+    """Eyes and mouth shut, and the head as big as people's are: the chin stays on the neck, and the whole height stays."""
     v=v+SHUT
+    for f,k in {**FACE,**OWN[sex]}.items():
+        folder,name=f.split('/')
+        for side in (('l-','r-') if folder in('ears','cheek') else ('',)): v=v+k*target(side+name,folder)
     for a,b in SEAMS: v[a]=v[b]=(v[a]+v[b])/2
+    v[SEAMS[:19,0],2]-=.012   # a line between the lips
+    for _ in range(60):
+        for p,q in NOSTRILS.items(): v[p]=v[q].mean(0)+[0,.0005,0]
+    for l in RINGS[1:]:   # shut eyes show less of the ball
+        c=v[l].mean(0); v[:,2]-=.022*np.exp(-(((v[:,:2]-c[:2])/[.16,.12])**2).sum(1))*ramp(v[:,2],0,.5)
+    # Against its height a man's head is 1/7.55 and a woman's 1/7.45 (ANSUR), and both are wider above the ears than the averages.
+    wide,tall,deep={'male':(1.065,1.02,.975),'female':(1.055,1.05,1.01)}[sex]
+    top=v[BODY,1].max(); y=top-v[:,1]; head=1-ramp(y,2.1,3.1); upper=1-ramp(y,.6,1.9)
+    mid=v[EARS,2].mean()
+    v[:,0]*=1+(wide-1)*head*(.35+.65*upper*ramp(y,-.2,.7))
+    v[:,0]*=1-.05*np.exp(-(y/.4)**2)   # a rounder crown
+    v[:,2]=mid+(v[:,2]-mid)*(1+(deep-1)*head)
+    v[:,1]=top-(y+(tall-1)*np.minimum(y,2.2)*head)
     return v
 def head_keep():
     """1 where the skin keeps its detail (the face, the ears), 0 on the body, which gets smoothed."""
     y=V[used,1]; return ramp(y,y.max()-3.4,y.max()-2.7)
+def head_nape(x):
+    """The back of the neck runs on into the skull and the back, without a ledge."""
+    y=V[used,1].max()-V[used,1]; back=1-ramp(V[used,2],-.35,.15)
+    return smooth(x,25,back*ramp(y,1.2,1.9)*(1-ramp(y,2.5,3.5))*.8)
 def head_fine(G):
     """The faces that get four times as many points: everything above the collarbones."""
-    y=V[used,1]; return [y[f].mean()>y.max()-3.3 for f in G]
+    y=V[used,1]; return [y[f].mean()>y.max()-3.9 for f in G]
 def halved(faces,which):
     """Each of these faces in four (Catmull-Clark), and the ones next to them joined on without gaps."""
     n=max(max(f) for f in faces)+1; edge={}; mid=[]; mine=[f for f,w in zip(faces,which) if w]; rest=[f for f,w in zip(faces,which) if not w]
@@ -134,7 +170,7 @@ for sex in('male','female'):
     v=head_shape(v,sex)
     J={k:v[sorted(i)].mean(0) for k,i in joints.items()}
     x=v[used]
-    y=smooth(x,6,None); x=y+(x-y)*head_keep()[:,None]
+    y=smooth(x,6,None); x=y+(x-y)*head_keep()[:,None]; x=head_nape(x)
     # Chest: no detail. Smoothed by distance, not by mesh, which is very dense there.
     area=np.linalg.norm(np.cross(x[T[:,1]]-x[T[:,0]],x[T[:,2]]-x[T[:,0]]),axis=1); aw=np.zeros(n)
     for k in range(3): np.add.at(aw,T[:,k],area)
