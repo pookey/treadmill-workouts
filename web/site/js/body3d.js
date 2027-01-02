@@ -46,6 +46,31 @@ function filled(known) {
   return s;
 }
 
+/// Where an outline (closed rings, the person 1 tall, feet at 0) is body at a height: [[from, to], ...].
+function spans(rings, y) {
+  const x = [];
+  for (const r of rings) for (let i = 0; i < r.length; i++) {
+    const [a, b] = r[i], [c, d] = r[(i + 1) % r.length];
+    if ((b > y) !== (d > y)) x.push(a + (c - a) * (y - b) / (d - b));
+  }
+  x.sort((a, b) => a - b);
+  return Array.from({ length: x.length >> 1 }, (_, i) => [x[i * 2], x[i * 2 + 1]]);
+}
+const STEPS = Array.from({ length: 41 }, (_, i) => 0.10 + i * 0.02);  // ankles to chin
+const limit = (v, by) => Math.min(Math.max(v, -by), by);
+const mean = v => v.reduce((a, b) => a + b, 0) / v.length;
+/// Without jumps from one step to the next.
+const smooth = v => v.map((x, i) => ((v[i - 1] ?? x) + 2 * x + (v[i + 1] ?? x)) / 4);
+/// Fills what isn't known (NaN) from above and below.
+function bridged(v) {
+  const known = v.flatMap((x, i) => (Number.isFinite(x) ? [i] : []));
+  return v.map((x, i) => {
+    if (Number.isFinite(x)) return x;
+    const b = known.find(k => k > i), a = known.findLast(k => k < i);
+    return a === undefined ? v[b] : b === undefined ? v[a] : v[a] + (v[b] - v[a]) * (i - a) / (b - a);
+  });
+}
+
 class Figure {
   constructor(data, sex) {
     const { xyz, joints: j } = data.people[sex];
@@ -72,14 +97,78 @@ class Figure {
     return [lower ? 1 + k : k, ...o.map((v, i) => v + (e[i] - v) * k)];
   }
 
-  /// The figure with these sizes (cm) at this height: positions in cm, feet at 0.
-  shape(known, heightCm) {
+  /// How a person's outlines differ from the plain figure at each height: `forward`, where the body is from front to
+  /// back (posture); `deep`, how deep it is for its width (a stomach, a flat back); `full`, how full it is between the
+  /// places with a size. `looks`: [{front, side}], the rings of one or more check-ins, averaged. Two bodies being
+  /// compared share the result: how someone stands isn't a change in size. Null when there's nothing to go by.
+  own(looks) {
+    const mine = looks.map(l => this.#outlined(l)).filter(Boolean);
+    if (!mine.length) return null;
+    return Object.fromEntries(['forward', 'deep', 'full'].map(k => [k, smooth(STEPS.map((_, i) => mean(mine.map(m => m[k][i])))).map((v, i) => [STEPS[i], v])]));
+  }
+
+  #outlined({ front, side } = {}) {
+    if (!front?.length || !side?.length) return null;
+    this.plain ??= STEPS.map(y => this.#extent(y));
+    // Feet point forward: the middle of the feet is ahead of the shins. From here on, forward is up.
+    const feet = [0.01, 0.02, 0.03].flatMap(y => spans(side, y)).flat(), shin = spans(side, 0.16).flat();
+    if (!feet.length || !shin.length) return null;
+    const way = Math.min(...feet) + Math.max(...feet) >= Math.min(...shin) + Math.max(...shin) ? 1 : -1;
+    const edges = STEPS.map(y => {
+      // From the back to where the body ends: what's in front of a gap is an arm.
+      const s = spans(side, y).map(r => r.map(v => v * way).sort((a, b) => a - b)).filter(([a, b]) => b - a > 0.03).sort((a, b) => a[0] - b[0]);
+      return s[0] ?? [NaN, NaN];
+    });
+    // The legs stand where the figure's do.
+    const legs = STEPS.flatMap((y, i) => (y > 0.15 && y < 0.41 && Number.isFinite(edges[i][0]) ? [(edges[i][0] + edges[i][1]) / 2 - this.plain[i].middle] : []));
+    if (legs.length < 5) return null;
+    const home = mean(legs), from = (i, e) => edges[i][e] - home - (this.plain[i].middle + (e ? 1 : -1) * this.plain[i].depth / 2);
+    // Hands hang in front of the thighs and hips, so the front there comes from above and below. The back shows.
+    const back = bridged(STEPS.map((_, i) => from(i, 0))), ahead = bridged(STEPS.map((y, i) => (y > 0.41 && y < 0.56 ? NaN : from(i, 1))));
+    const shape = STEPS.map((y, i) => {
+      const p = this.plain[i], depth = p.depth + ahead[i] - back[i];
+      const mid = y > 0.47 && y < 0.77 ? spans(front, y).find(([a, b]) => a <= 0 && b >= 0) : null, wide = mid ? mid[1] - mid[0] : NaN;
+      // Arms that touch the body make it far too wide.
+      const good = depth > 0.3 * p.depth && wide > 0.6 * p.width && wide < 1.7 * p.width;
+      return good ? { deep: Math.log(depth / wide / (p.depth / p.width)), full: Math.log((depth + wide) / (p.depth + p.width)) } : { deep: NaN, full: NaN };
+    });
+    const torso = k => { const v = shape.map(s => s[k]); return v.some(Number.isFinite) ? bridged(v) : v.map(() => 0); };
+    const at = (v, y) => between(STEPS.map((s, i) => [s, v[i]]), y), deep = torso('deep'), full = torso('full');
+    const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
+    const within = between.bind(null, [[0.45, 0], [0.50, 1], [0.74, 1], [0.80, 0]]);  // only the trunk
+    return {
+      forward: STEPS.map((_, i) => limit((ahead[i] + back[i]) / 2, 0.06)),
+      deep: STEPS.map((y, i) => within(y) * limit(deep[i], 0.4)),
+      full: STEPS.map((y, i) => within(y) * limit(full[i] - between(sizes, y), 0.12)),
+    };
+  }
+
+  /// The plain figure's own depth, its middle, and its width without the arms at a height.
+  #extent(y) {
+    const z = [], x = [], T = this.tris;
+    for (let t = 0; t < T.length; t += 3) {
+      const id = [T[t], T[t + 1], T[t + 2]];
+      if (id.some(i => this.weights[i * 4] + this.weights[i * 4 + 1] >= 90)) continue;
+      const q = id.map(i => this.#p(this.base, i));
+      for (let e = 0; e < 3; e++) {
+        const a = q[e], b = q[(e + 1) % 3];
+        if ((a[1] > y) === (b[1] > y)) continue;
+        const k = (y - a[1]) / (b[1] - a[1]);
+        x.push(a[0] + (b[0] - a[0]) * k); z.push(a[2] + (b[2] - a[2]) * k);
+      }
+    }
+    const a = Math.min(...z), b = Math.max(...z);
+    return { middle: (a + b) / 2, depth: b - a, width: Math.max(...x) - Math.min(...x) };
+  }
+
+  /// The figure with these sizes (cm) at this height: positions in cm, feet at 0. `own`: what own() gave, if anything.
+  shape(known, heightCm, own = null) {
     const sizes = filled(known);
     const scale = Object.fromEntries(Object.keys(PLACES).map(k => [k, 1]));
     let v;
     // Parts next to each other share a little, so it takes a few rounds.
     for (let n = 0; n < 7; n++) {
-      v = this.#build(scale, heightCm);
+      v = this.#build(scale, heightCm, own);
       if (n === 6) break;
       for (const k in PLACES) if (sizes[k]) scale[k] *= sizes[k] / this.size(v, k, heightCm);
       if (!sizes.highHips) scale.highHips = (scale.waist + scale.hips) / 2;
@@ -88,7 +177,7 @@ class Figure {
     return v;
   }
 
-  #build(s, heightCm) {
+  #build(s, heightCm, own) {
     const torso = [[0.44, s.hips], [0.505, s.hips], [0.565, s.highHips], [0.625, s.waist], [0.735, s.chest], [0.80, 1 + (s.chest - 1) * 0.5], [0.86, 1]];
     const part = (up, low, top = up) => [[0, top], [0.15, top], [0.4, up], [0.6, up], [1, 1 + (up + low - 2) * 0.4], [1.2, low], [1.4, low], [2, 1 + (low - 1) * 0.25]];
     const limbs = [part(s.upperArmRight, s.forearmRight), part(s.upperArmLeft, s.forearmLeft), part(s.thighRight, s.calfRight, s.hips), part(s.thighLeft, s.calfLeft, s.hips)];
@@ -105,9 +194,21 @@ class Figure {
       }
       const k = Math.max(rest, 0) * (between(torso, p[1]) - 1);
       q[0] += k * p[0]; q[2] += k * p[2];
+      if (own) {
+        // Deeper and narrower by the same share, round the middle of the body: the sizes stay with `s`.
+        const w = Math.max(rest, 0), deep = w * between(own.deep, p[1]) / 2, full = w * between(own.full, p[1]), m = this.#middle(p[1]);
+        q[0] *= Math.exp(full - deep); q[2] = m + (q[2] - m) * Math.exp(full + deep);
+        const arm = (this.weights[i * 4] + this.weights[i * 4 + 1]) / 255;  // arms go with the shoulders
+        q[2] += (1 - arm) * between(own.forward, p[1]) + arm * between(own.forward, 0.8);
+      }
       for (let d = 0; d < 3; d++) out[i * 3 + d] = q[d] * heightCm;
     }
     return out;
+  }
+
+  #middle(y) {
+    const i = Math.min(Math.max((y - STEPS[0]) / 0.02, 0), STEPS.length - 1), a = Math.floor(i), b = Math.min(a + 1, STEPS.length - 1);
+    return this.plain[a].middle + (this.plain[b].middle - this.plain[a].middle) * (i - a);
   }
 
   /// The cut a tape would follow: {ring: [[x, y] in cm], middle, across}.
