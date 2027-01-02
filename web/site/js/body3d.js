@@ -174,29 +174,29 @@ class Figure {
     at = new Uint16Array(bytes(at)); moves = new Int16Array(bytes(moves));
     const n = this.count, m = at.length, W = this.weights, B = this.base, out = size.map(() => new Float32Array(n * 3));
     const order = Array.from(at, (_, i) => i).sort((a, b) => B[at[a] * 3 + 1] - B[at[b] * 3 + 1]), level = Float32Array.from(order, i => B[at[i] * 3 + 1]);
-    const near = new Int32Array(6), far = new Float64Array(6);
+    const near = new Int32Array(10), far = new Float64Array(10);
     for (let i = 0; i < n; i++) {
       const y = B[i * 3 + 1];
       let lo = 0, hi = m, c = 0;
       while (lo < hi) { const k = (lo + hi) >> 1; if (level[k] < y) lo = k + 1; else hi = k; }
       far.fill(9);
-      // Outwards from the same height, until the height alone is further than the sixth nearest.
+      // Outwards from the same height, until the height alone is further than the tenth nearest.
       for (let a = lo - 1, b = lo; a >= 0 || b < m;) {
         const up = b < m && (a < 0 || level[b] - y < y - level[a]), k = up ? b++ : a--, gap = (level[k] - y) ** 2;
-        if (gap > far[5]) break;
+        if (gap > far[9]) break;
         const q = at[order[k]];
         let d = gap + (B[q * 3] - B[i * 3]) ** 2 + (B[q * 3 + 2] - B[i * 3 + 2]) ** 2;
         for (let l = 0; l < 4; l++) d += ((W[q * 4 + l] - W[i * 4 + l]) / 2550) ** 2;
-        if (d >= far[5]) continue;
-        for (c = 5; c > 0 && far[c - 1] > d; c--) { far[c] = far[c - 1]; near[c] = near[c - 1]; }
+        if (d >= far[9]) continue;
+        for (c = 9; c > 0 && far[c - 1] > d; c--) { far[c] = far[c - 1]; near[c] = near[c - 1]; }
         far[c] = d; near[c] = order[k];
       }
       const least = far[0];
       let all = 0;
-      for (c = 0; c < 6; c++) all += far[c] = Math.exp(-(far[c] - least) / 0.000392);
+      for (c = 0; c < 10; c++) all += far[c] = Math.exp(-(far[c] - least) / 0.000288);
       for (let w = 0; w < size.length; w++) for (let d = 0; d < 3; d++) {
         let v = 0;
-        for (c = 0; c < 6; c++) v += far[c] * moves[(w * m + near[c]) * 3 + d];
+        for (c = 0; c < 10; c++) v += far[c] * moves[(w * m + near[c]) * 3 + d];
         out[w][i * 3 + d] = v / all / 32767 * size[w];
       }
     }
@@ -269,7 +269,7 @@ class Figure {
         for (let i = 0; i <= n; i++) { b[i] += w * j[i] * off; for (let k = 0; k <= n; k++) a[i][k] += w * j[i] * j[k]; }
       };
       NAMES.forEach((k, i) => { if (known[k]) add(known[k] / heightCm - now.size[i], e => e.size[i], 0.015 * now.size[i]); });
-      if (side) STEPS.forEach((y, i) => { if ((y > 0.19 && y < 0.41) || (y > 0.56 && y < 0.86)) add(side.ahead[i] - side.back[i] - now.depth[i], e => e.depth[i], 0.012, now.depth[i]); });
+      if (side) STEPS.forEach((y, i) => { if ((y > 0.19 && y < 0.41) || (y > 0.56 && y < 0.86)) add(side.ahead[i] - side.back[i] - now.depth[i], e => e.depth[i], y < 0.63 ? 0.02 : 0.012, now.depth[i]); });
       if (front) {
         STEPS.forEach((y, i) => add(front.width[i] - look.front.width[i], e => e.width[i], 0.012, now.width[i]));
         // Clothes and stance move the crotch by several cm from photo to photo.
@@ -277,7 +277,7 @@ class Figure {
         add(front.shoulders - look.front.shoulders, e => e.high[1], 0.01);
       }
       const by = solved(a, b);
-      much = much.map((v, i) => limit(v + by[i], 2.5));
+      much = much.map((v, i) => limit(v + by[i], 3.2));
       f = this.#mixed(much);
     }
     return f;
@@ -335,10 +335,10 @@ class Figure {
     if (arm) f = f.#turnedArms(arm);
     let now = f.#looks();
     const raise = off(front.shoulders, now.front.shoulders, 0.02, 0.06), broad = off(front.broad, now.front.broad, 0.03, 0.08) / 2;
-    const chin = off(side?.chin, now.side?.chin, 0.015, 0.03), c = now.side?.chin || 0.875, head = (1 - c - chin) / (1 - c);
-    // Hair makes a head bigger, and never smaller.
+    const chin = off(side?.chin, now.side?.chin, 0.02, 0.03) * 0.6, c = now.side?.chin || 0.875, head = (1 - c - chin) / (1 - c);
+    // Heads and necks differ less than hair and collars make it look, so they go most of the way, not all. Hair never makes a head smaller.
     const headWide = Math.min(Math.sqrt(ratio(front.headWide, now.front.headWide, 0.12, 0.3)) / Math.sqrt(head), 1.03), headDeep = Math.min(Math.sqrt(ratio(side?.headDeep, now.side?.headDeep, 0.12, 0.3)) / Math.sqrt(head), 1.03);
-    const neckWide = ratio(front.neckWide, now.front.neckWide, 0.12, 0.25), neckDeep = ratio(side?.neckDeep, now.side?.neckDeep, 0.12, 0.25);
+    const neckWide = ratio(front.neckWide, now.front.neckWide, 0.15, 0.25) ** 0.6, neckDeep = ratio(side?.neckDeep, now.side?.neckDeep, 0.15, 0.25) ** 0.6;
     const up = table(y => between([[0.62, 0], [0.80, raise], [0.84, raise], [c, chin], [1, 0]], y));
     const out = table(y => between([[0.70, 0], [0.80, broad], [0.83, broad], [0.86, 0]], y)), skull = table(y => between([[c - 0.02, 0], [c + 0.02, 1]], y));
     const neck = table(y => between([[0.82, 0], [0.85, 1], [c - 0.01, 1], [c + 0.02, 0]], y));
@@ -377,9 +377,15 @@ class Figure {
       const legs = STEPS.flatMap((y, i) => (y > 0.15 && y < 0.41 && Number.isFinite(side.back[i]) ? [(side.back[i] + side.ahead[i]) / 2 - e[i].middle] : []));
       if (legs.length < 5) break;
       const home = mean(legs), from = (v, i, k) => v[i] - home - (e[i].middle + k * e[i].depth / 2);
-      // Hands hang in front of the thighs and hips, so the front there comes from above and below. The back shows.
       // At the ankles the far foot makes the outline wider.
-      const back = bridged(STEPS.map((y, i) => (y < 0.19 ? NaN : from(side.back, i, -1)))), ahead = bridged(STEPS.map((y, i) => (y < 0.19 || (y > 0.41 && y < 0.56) ? NaN : from(side.ahead, i, 1))));
+      const back = bridged(STEPS.map((y, i) => (y < 0.19 ? NaN : from(side.back, i, -1))));
+      // Hands hang in front of the thighs and hips, and only the back shows. But the size round them is known, so wider than
+      // the figure means less deep. Wrists can be in front a little higher up, too.
+      const ahead = bridged(STEPS.map((y, i) => {
+        if (y < 0.19) return NaN;
+        const seen = from(side.ahead, i, 1), w = front.width[i] - e[i].width, most = back[i] - limit(w, 0.02);
+        return y < 0.41 || y > 0.63 ? seen : y < 0.47 || Number.isNaN(w) ? NaN : y < 0.56 ? most : Math.min(seen, most + 0.012);
+      }));
       const ratio = STEPS.map((_, i) => [Math.log(Math.max(e[i].depth + ahead[i] - back[i], 0.3 * e[i].depth) / e[i].depth), front.width[i] > 0.7 * e[i].width && front.width[i] < 1.4 * e[i].width ? Math.log(front.width[i] / e[i].width) : NaN]);
       const deep = bridged(ratio.map(([d, w]) => d - w)), full = bridged(ratio.map(([d, w]) => (d + w) / 2));
       const sizes = ['hips', 'highHips', 'waist', 'chest'].map(k => [PLACES[k].at, at(full, PLACES[k].at)]);
@@ -488,10 +494,11 @@ class Figure {
   #near(part) {
     this.cuts ??= {};
     return this.cuts[part] ??= (() => {
-      const { limb, at } = PLACES[part], W = this.weights, T = this.tris, out = [], { o, n } = this.#plane(part);
+      const { limb } = PLACES[part], W = this.weights, T = this.tris, v = this.base, out = [], { o, n } = this.#plane(part);
       const mine = i => (limb === undefined ? W[i * 4] + W[i * 4 + 1] < 90 : W[i * 4 + limb] > 128);
       for (let t = 0; t < T.length; t += 3) {
-        if (Math.abs(dot(sub(this.#p(this.base, T[t]), o), n)) < 0.07 && mine(T[t]) && mine(T[t + 1]) && mine(T[t + 2])) out.push(t);
+        const i = T[t] * 3;
+        if (Math.abs((v[i] - o[0]) * n[0] + (v[i + 1] - o[1]) * n[1] + (v[i + 2] - o[2]) * n[2]) < 0.07 && mine(T[t]) && mine(T[t + 1]) && mine(T[t + 2])) out.push(t);
       }
       return Uint32Array.from(out);
     })();
@@ -509,9 +516,11 @@ class Figure {
   cut(v, part, heightCm) {
     const plane = this.#plane(part), o = plane.o.map(x => x * heightCm), n = plane.n;
     const x = unit(cross(n, [0, 0, 1])), y = cross(x, n), pts = [], T = this.tris;
+    const off = i => (v[i * 3] - o[0]) * n[0] + (v[i * 3 + 1] - o[1]) * n[1] + (v[i * 3 + 2] - o[2]) * n[2];
     for (const t of this.#near(part)) {
-      const d = [0, 1, 2].map(e => { const i = T[t + e] * 3; return (v[i] - o[0]) * n[0] + (v[i + 1] - o[1]) * n[1] + (v[i + 2] - o[2]) * n[2]; });
-      if ((d[0] > 0) === (d[1] > 0) && (d[1] > 0) === (d[2] > 0)) continue;
+      const a = off(T[t]), b = off(T[t + 1]), c = off(T[t + 2]);
+      if ((a > 0) === (b > 0) && (b > 0) === (c > 0)) continue;
+      const d = [a, b, c];
       for (let e = 0; e < 3; e++) {
         const f = (e + 1) % 3;
         if ((d[e] > 0) === (d[f] > 0)) continue;

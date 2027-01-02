@@ -90,8 +90,8 @@ def spread(x,w,d,many=1500):
     q=np.concatenate([x,w*.1],1); near=np.full(len(q),9.); at=[int(x[:,1].argmax())]
     while len(at)<many:
         near=np.minimum(near,((q-q[at[-1]])**2).sum(1)); at.append(int(near.argmax()))
-    D=((q[at][:,None]-q[at][None])**2).sum(2); I=np.argsort(D,1,kind='stable')[:,:6]
-    K=np.exp(-np.take_along_axis(D,I,1)/(2*.014**2)); K/=K.sum(1,keepdims=True)
+    D=((q[at][:,None]-q[at][None])**2).sum(2); I=np.argsort(D,1,kind='stable')[:,:10]
+    K=np.exp(-np.take_along_axis(D,I,1)/(2*.012**2)); K/=K.sum(1,keepdims=True)
     o=[]
     for m in d:
         c=m[at].copy()
