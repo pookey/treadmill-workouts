@@ -10,10 +10,12 @@
 .b3 button[aria-pressed="true"] { border-color: #35c46f; box-shadow: inset 0 0 0 1px #35c46f; }
 .b3 :focus-visible { outline: 3px solid #35c46f; outline-offset: 2px; }
 .b3-set { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
-.b3-stage { position: relative; background: radial-gradient(circle at 50% 40%, #26302b, #111513 75%); border-radius: 12px; overflow: hidden; scroll-margin-top: calc(12px + env(safe-area-inset-top)); }
-.b3-stage canvas { display: block; width: 100%; height: min(62vh, 560px); touch-action: pan-y; cursor: grab; }
+.b3-stage { position: relative; background: radial-gradient(ellipse 75% 60% at 50% 42%, #2b322f, #1b201e 55%, #101312); border-radius: 12px; overflow: hidden; scroll-margin-top: calc(12px + env(safe-area-inset-top)); }
+.b3-stage canvas { display: block; width: 100%; height: min(64vh, 620px); touch-action: pan-y; cursor: grab; }
+.b3-stage canvas:active { cursor: grabbing; }
+.b3-stage canvas:focus-visible { outline-offset: -3px; border-radius: 12px; }  /* the stage would cut it off */
 .b3-zoom { position: absolute; right: 10px; top: 10px; display: grid; gap: 8px; }
-.b3 .b3-zoom button { width: 44px; padding: 0; font-size: 22px; }
+.b3 .b3-zoom button { width: 44px; padding: 0; font-size: 22px; background: #222926cc; }
 .b3-badge { display: block; text-align: center; background: var(--b3-more); color: #1d0f00; font-weight: 650; font-size: .85rem; padding: 4px 10px; }  /* under the figure, never over it */
 .b3-key { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: .88rem; color: var(--b3-soft); }
 .b3-key i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; background: #ffffff80; }
