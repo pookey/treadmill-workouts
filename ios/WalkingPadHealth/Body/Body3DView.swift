@@ -25,7 +25,7 @@ struct Body3DPage: View {
 /// What `Body3D.Panel.show` takes.
 struct Body3DScene: Encodable, Equatable {
     /// `size` is for a single body, the rest for two.
-    struct Part: Encodable, Equatable { var key: String, name: String, size: Double?, before: Double?, after: Double?, needed: Double? }
+    struct Part: Encodable, Equatable { var key: String, name: String, size: Double? = nil, before: Double? = nil, after: Double? = nil, needed: Double? = nil }
     /// The outlines: closed rings of x and y, the person 1 tall.
     struct Look: Encodable, Equatable { var front: [[[Double]]], side: [[[Double]]] }
     var sex: BodySex
