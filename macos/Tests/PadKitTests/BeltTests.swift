@@ -455,4 +455,16 @@ final class BeltTests: XCTestCase {
         XCTAssertLessThanOrEqual(r.target ?? 9, 6.5, "the cool-down doesn't speed up first")
         await r.end()
     }
+
+    func testFasterStepsStartEarlyAndSlowerOnesDont() async {
+        let r = runner([Step(20, 6), Step(20, 12, nil, "Hard"), Step(20, 6)])
+        await r.start()
+        await until("speeding up early") { self.pad.data.speedKmh > 6.5 }
+        XCTAssertEqual(r.stepIndex, 0)
+        XCTAssertLessThanOrEqual(r.stepRemaining, 3)
+        await until("at 12") { self.pad.data.speedKmh > 11.9 }
+        await until("slowing down") { self.pad.data.speedKmh < 11.5 }
+        XCTAssertEqual(r.stepIndex, 2, "the whole rep is at full speed")
+        await r.end()
+    }
 }

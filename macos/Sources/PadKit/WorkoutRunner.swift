@@ -213,14 +213,15 @@ public final class WorkoutRunner: ObservableObject {
     /// The workout as this treadmill does it: without its inclines if it has none.
     private var shown: Workout { pad.connected && !pad.hasIncline ? workout.level : workout }
 
-    /// The belt takes a few seconds over a big change, so it's sent that much before the step starts and the
-    /// belt is halfway there as it does. The fitness test keeps to its exact times.
+    /// The belt takes several seconds over a big change (an R3 seems to gain very roughly 1 km/h a second, though
+    /// it reports the new speed at once). So a faster speed is sent early, up to 3 s, as the countdown beeps start.
+    /// A slower one waits for the step to end, or every hard rep would be cut short. The fitness test keeps to its exact times.
     private var sendTarget: Double? {
         guard test == nil, !inHeartRateStep, workout.free == nil, !holdClock,
               let next = nextStep, let now = target else { return target }
         let to = pad.clamped(next.speedFrom * speedScale)
-        let lead = min(2, abs(to - now) / 3)
-        return stepRemaining <= lead ? to : now
+        let lead = min(3, (to - now) / 1.5, Double(currentStep?.duration ?? 0) / 4)
+        return lead > 0 && stepRemaining <= lead ? to : now
     }
 
     /// While the End & Save question is open, the workout doesn't move on to the next step.
