@@ -197,9 +197,10 @@ struct RunScreen: View {
 
     private func lengthText(_ g: ZoneGoal, on: Bool, matching: Bool) -> String {
         guard on else { return "The main part is \(g.plannedSeconds / 60) minutes, whatever your heart rate." }
-        return "The main part ends once you've had \(g.seconds / 60) minutes at \(g.low)–\(g.high) bpm, or after \(g.maxSeconds / 60) minutes at most."
-            + (matching ? "" : " Turn on Zone Matcher to have the belt help you stay there.")
-            + (model.hr.current == nil ? " Needs your strap or Watch: without a heart rate, the time just counts down." : "")
+        var text = "The main part ends once you've had \(g.seconds / 60) minutes at \(g.low)–\(g.high) bpm, or after \(g.maxSeconds / 60) minutes at most."
+        if !matching { text += " Turn on Zone Matcher to have the belt help you stay there." }
+        if model.hr.current == nil { text += " Needs your strap or Watch: without a heart rate, the time just counts down." }
+        return text
     }
 
     private func matcherText(_ m: WorkoutRunner.ZoneMatcher, on: Bool) -> String {
@@ -244,8 +245,7 @@ struct RunScreen: View {
                     if let g = status.goalNow, state != .ready {
                         ProgressView(value: min(1, g.inZone / Double(max(g.seconds, 1)))).tint(Zones.heart(g.zone - 1))
                             .accessibilityLabel("Time in zone \(g.zone)")
-                        Text("\(formatDuration(g.inZone)) of \(formatDuration(Double(g.seconds))) in zone \(g.zone)"
-                             + (status.waitingForZone ? " · waiting until you're in it" : ""))
+                        Text(goalText(g))
                             .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
                     } else {
                         Text(next.map { "Next: \($0.summary)" } ?? "Last step").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
@@ -253,6 +253,11 @@ struct RunScreen: View {
                 }
             }
         }
+    }
+
+    private func goalText(_ g: ZoneGoal) -> String {
+        let done = "\(formatDuration(g.inZone)) of \(formatDuration(Double(g.seconds))) in zone \(g.zone)"
+        return status.waitingForZone ? done + " · waiting until you're in it" : done
     }
 
     private var goal: Double? {
@@ -347,10 +352,16 @@ struct RunScreen: View {
         Workout(name: workout.name, steps: [Step(max(600, Int(status.clock * 1.15)), 0)])
     }
 
+    /// With the workout's length, where there's room for it and it's settled: a time-in-zone goal moves the end.
+    private var elapsed: String {
+        let done = formatDuration(status.clock)
+        guard workout.free == nil, status.zoneGoal == nil, landscape || textSize < .xLarge else { return done }
+        return done + " / " + formatDuration(Double(workout.duration))
+    }
+
     private var totals: some View {
         HStack(alignment: .top, spacing: compactLayout ? 10 : 14) {
-            SmallStat(title: "Elapsed", value: formatDuration(status.clock)
-                      + (workout.free == nil && (status.zoneGoal == nil || state == .ready) && (landscape || textSize < .xLarge) ? " / \(formatDuration(Double(workout.duration)))" : ""))
+            SmallStat(title: "Elapsed", value: elapsed)
             SmallStat(title: "Distance", value: km(status.distanceM))
             SmallStat(title: "Steps", value: status.countsSteps == false ? "–" : "\(status.steps)" + (compactLayout ? "" : " · \(status.cadence)/min"))
             SmallStat(title: "kcal", value: "\(status.kcal)")

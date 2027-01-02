@@ -396,10 +396,7 @@ struct PlanSessionRow<Trailing: View>: View {
                     ProfileChart(workout: s.workout).frame(height: 36).clipShape(RoundedRectangle(cornerRadius: 4)).padding(.top, 4)
                 }
                 if let c, c.outcome != .skipped {
-                    Text("\(c.outcome.title) \(c.date.formatted(date: .abbreviated, time: .omitted)) · \(formatDuration(c.activeSeconds))"
-                         + (c.distanceM > 0 ? String(format: " · %.2f km", c.distanceM / 1000) : "")
-                         + (c.averageHR.map { " · avg HR \($0)" } ?? "")
-                         + (c.zoneSeconds.map { " · \(formatDuration($0)) in zone \(c.zone ?? 2)" } ?? ""))
+                    Text(doneText(c))
                         .font(.caption).foregroundStyle(c.outcome.colour)
                 }
             }
@@ -409,6 +406,14 @@ struct PlanSessionRow<Trailing: View>: View {
         // The preview's rows sit in a form, which draws its own.
         .padding(preview ? 0 : 10)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(preview ? 0 : isNext ? 0.10 : 0.04)))
+    }
+
+    private func doneText(_ c: TrainingPlan.Completion) -> String {
+        var parts = ["\(c.outcome.title) \(c.date.formatted(date: .abbreviated, time: .omitted))", formatDuration(c.activeSeconds)]
+        if c.distanceM > 0 { parts.append(String(format: "%.2f km", c.distanceM / 1000)) }
+        if let hr = c.averageHR { parts.append("avg HR \(hr)") }
+        if let z = c.zoneSeconds { parts.append("\(formatDuration(z)) in zone \(c.zone ?? 2)") }
+        return parts.joined(separator: " · ")
     }
 }
 
