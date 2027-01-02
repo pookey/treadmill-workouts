@@ -99,13 +99,12 @@ const BANDS = { chest: [25, 28], waist: [37, 41], highHips: [42, 46], hips: [48,
 /// `arms`: 'out', away from the sides, or 'up', hands behind the head. Gives {sizes, asPhotos, frames}, or {problem} to show.
 export function measureTurn(samples, arms, p, usualLevels = null) {
   const few = { problem: 'Too little of it showed all of you, from head to feet.' }, round = { problem: 'It didn’t see you turn all the way round.' };
-  let seen = samples.filter(s => s.shape?.isWhole);
-  // Someone who ducked or was cut off is shorter than in the moments around it. The height itself drifts as they move.
-  const tall = seen.map(s => s.shape.height);
-  seen = seen.filter((s, i) => Math.abs(s.shape.height / median(tall.slice(Math.max(0, i - 6), i + 7)) - 1) < 0.06);
-  if (seen.length < FEWEST) return few;
-  const angle = angles(seen);
-  if (!angle) return round;
+  // Which way round comes from every moment, also those with the head out of the picture.
+  const all = angles(samples), measurable = framed(samples);
+  if (measurable.length < FEWEST) return few;
+  if (!all) return round;
+  const angle = measurable.map(f => all[f.index]), seen = placed(measurable.map(f => ({ ...samples[f.index], ...f })), angle);
+  if (!seen) return few;
 
   // One set of levels for the whole turn, from the moments facing the camera.
   const near = (v, i) => Math.abs(v(angle[i])) > 0.9;
@@ -139,6 +138,46 @@ export function measureTurn(samples, arms, p, usualLevels = null) {
     if (m === null) delete out[part]; else out[part] = Math.PI * m * p.heightCm;
   }
   return { sizes: out, asPhotos, frames: seen.length };
+}
+
+/// The moments that can be measured: where the neck is, and how far the ankles are below it. Side-on, often only the
+/// near shoulder is found, which looks higher than the far one; so the neck comes from the moments just before and
+/// after that show both, and the ankles too. Feet out of the picture don't do, and neither does a stoop.
+function framed(samples) {
+  const mid = (a, b) => samples.flatMap(({ time, joints: j }) => (j[a] && j[b] ? [[time, (j[a].y + j[b].y) / 2]] : []));
+  const necks = mid('leftShoulder', 'rightShoulder'), ankles = mid('leftAnkle', 'rightAnkle');
+  if (necks.length < 12 || ankles.length < 12) return [];
+  const neck = steady(necks), ankle = steady(ankles);
+  return samples.flatMap(({ time: t, shape: s }, index) => {
+    if (!s || s.height < 150 || s.top + s.height >= s.maskHeight) return [];
+    const n = at(t, neck), span = at(t, ankle) - n, here = necks.find(p => p[0] === t);
+    return span > 0.5 * s.height && span < s.height && !(here && Math.abs(here[1] - n) > 0.06 * span) ? [{ index, neck: n, span }] : [];
+  });
+}
+
+/// Without what lasts shorter than half a second or so.
+function steady(v) {
+  return v.map(([t]) => {
+    const near = v.filter(p => Math.abs(p[0] - t) < 0.65).map(p => p[1]).sort((a, b) => a - b), n = near.length;
+    return [t, (near[(n - 1) >> 1] + near[n >> 1]) / 2];
+  });
+}
+
+function at(t, v) {
+  const j = v.findIndex(p => p[0] >= t);
+  if (j < 0) return v[v.length - 1][1];
+  if (!j || v[j][0] <= v[j - 1][0]) return v[j][1];
+  return v[j - 1][1] + (v[j][1] - v[j - 1][1]) * (t - v[j - 1][0]) / (v[j][0] - v[j - 1][0]);
+}
+
+/// Crown and feet by the joints. People come nearer as they turn, until their head leaves the picture; an elbow can be
+/// higher than the crown; and toes pointing at the camera look lower than they are. So how far the crown is above the
+/// neck, and the soles below the ankles, comes from the moments facing the camera that show all of it.
+function placed(f, angle) {
+  const whole = f.filter((s, i) => Math.cos(angle[i]) > 0.9 && s.shape.isWhole);
+  if (whole.length < 3) return null;
+  const above = median(whole.map(s => (s.neck - s.shape.top) / s.span)), below = median(whole.map(s => (s.shape.top + s.shape.height - s.neck) / s.span));
+  return f.map(s => ({ ...s, shape: s.shape.reframed(Math.round(s.neck - above * s.span), Math.round((above + below) * s.span)) }));
 }
 
 /// The middle value for each key that's there in most of them.
