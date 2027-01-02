@@ -99,6 +99,12 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
   assert.ok(Math.max(...mine.map((v, i) => Math.abs(v - other[i]))) < 0.01);
   assert.deepEqual(new Figure(data, 'male').shape(want, 172, own), mine);
   assert.equal(f.own([{}]), null);
+  // Shoulders as high as in the outline, with the sizes as they were. Then there's nothing left to move.
+  const tall = f.raised([{ front: r.front }]), low = tall.shape(want, 172, own);
+  assert.notEqual(tall, f);
+  assert.equal(tall.raised([{ front: r.front }]), tall);
+  for (const k in want) assert.ok(Math.abs(tall.size(low, k, 172) - want[k]) < 0.5, `${k}: ${tall.size(low, k, 172)}`);
+  assert.equal(f.raised([{}]), f);
   const { before, after } = believable([{ key: 'waist', before: 90, after: 88, needed: 3.8 }, { key: 'hips', before: 105, after: 100, needed: 2.9 }]);
   assert.deepEqual([before, after], [{ waist: 89, hips: 105 }, { waist: 89, hips: 100 }]);
 });
