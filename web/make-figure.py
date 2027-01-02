@@ -62,7 +62,7 @@ def head_closed(F):
 BODY=np.unique(np.concatenate(F)); EARS=BODY[np.argsort(-target('l-ear-wing-incr','ears')[BODY,0])[:50]]
 mirror=lambda i:int(np.argmin(((V-V[i]*[-1,1,1])**2).sum(1)))
 def nostrils():
-    """What's inside each nostril's edge, and its neighbours. Without shadows a real hole would shine inside."""
+    """What's inside each nostril's edge, with its neighbours. Without shadows a real hole would shine inside."""
     near={}
     for f in F:
         for i in range(len(f)): near.setdefault(f[i],set()).add(f[i-1]); near.setdefault(f[i-1],set()).add(f[i])
@@ -79,7 +79,7 @@ ramp=lambda x,a,b:(lambda t:t*t*(3-2*t))(np.clip((x-a)/(b-a),0,1))
 FACE={'ears/ear-wing-decr':.4,'ears/ear-lobe-decr':.5,'ears/ear-shape-round':.5,'mouth/mouth-angles-up':.5,'mouth/mouth-scale-horiz-incr':.25,'chin/chin-prominent-incr':.3,'nose/nose-base-down':.5}
 OWN={'male':{'ears/ear-scale-incr':.35},'female':{'cheek/cheek-volume-incr':.3,'chin/chin-width-decr':.35}}
 def head_shape(v,sex):
-    """Eyes and mouth shut, and the head as big as people's are: the chin stays on the neck, and the whole height stays."""
+    """A calm face with its eyes and mouth shut, and the head as big as people's are: the chin stays on the neck, and the whole height stays."""
     v=v+SHUT
     for f,k in {**FACE,**OWN[sex]}.items():
         folder,name=f.split('/')
@@ -95,7 +95,7 @@ def head_shape(v,sex):
     top=v[BODY,1].max(); y=top-v[:,1]; head=1-ramp(y,2.1,3.1); upper=1-ramp(y,.6,1.9)
     mid=v[EARS,2].mean()
     v[:,0]*=1+(wide-1)*head*(.35+.65*upper*ramp(y,-.2,.7))
-    v[:,0]*=1-.05*np.exp(-(y/.4)**2)   # a rounder crown
+    v[:,0]*=1-.03*np.exp(-(y/.4)**2)   # a rounder crown
     v[:,2]=mid+(v[:,2]-mid)*(1+(deep-1)*head)
     v[:,1]=top-(y+(tall-1)*np.minimum(y,2.2)*head)
     return v
