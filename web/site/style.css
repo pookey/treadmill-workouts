@@ -68,3 +68,16 @@ body.shooting main { max-width: none; height: 100dvh; padding: calc(8px + env(sa
 .turns th, .turns td { padding: 6px 0 6px 8px; text-align: right; font-weight: 400; }
 .turns th:first-child { text-align: left; padding-left: 0; }
 #films:empty { display: none; }
+summary { font-weight: 650; font-size: 1.05rem; cursor: pointer; min-height: 28px; }
+summary:focus-visible { outline: 3px solid var(--green); outline-offset: 4px; border-radius: 4px; }
+details.card { display: block; }
+details.card[open] > summary { margin-bottom: 12px; }
+.steps { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; }
+.parts { margin: 0 0 16px; padding-left: 1.6em; display: grid; gap: 16px; }
+.parts > li::marker { font-weight: 700; color: var(--green); }
+.parts .steps { color: var(--soft); margin-top: 4px; }
+.places { display: block; width: 100%; max-height: 62vh; margin: 16px 0; }
+.places .body { fill: #39443f; fill-rule: evenodd; }
+.places .tape { stroke: var(--green); stroke-width: 1.1; stroke-linecap: round; }
+.places .lead { stroke: #6b7570; stroke-width: .3; }
+.places text { fill: var(--ink); font-size: 4px; font-weight: 700; }

@@ -10,6 +10,8 @@ The iPhone app's body tracking for someone who doesn't have the app: a page to a
 
 - **Two slow turns on video** can follow the photos, arms out and then hands behind the head, to find out whether video reads better. It's a test: the sizes stand beside the photos' and count for nothing else. `site/js/turn.js` is a copy of `BodyTurn.swift`, tested against `test/turn.json` (`WRITE_WEB_FIXTURES=1 swift test --filter BodyTurnTests`). The phone looks at stills taken while it films, since a browser is too slow to look at everything live. The videos are kept and sent in pieces after everything else, so a check-in never waits for them or fails with them.
 
+The page's own instructions, tape included, are in `site/help.json` and open to anyone at `/#help`.
+
 ## Who can see what
 
 Photos, videos and check-ins are encrypted in S3 and accounts in DynamoDB, with a KMS key of their own (`alias/body-scan`). Anyone in the AWS account who may use that key can read them; the page says so before someone signs up. Passwords are kept as scrypt hashes. Nothing is public, and accounts need an invite. The page may only talk to its own address. Deleted photos and videos go within 30 days; "Delete everything" is at once.
