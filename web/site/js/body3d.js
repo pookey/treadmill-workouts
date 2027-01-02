@@ -184,9 +184,9 @@ function together(reads) {
 }
 
 const NAMES = Object.keys(PLACES), spot = k => k.replace(/Right|Left/, '');
-/// How far a size can be from what everything else says before it's doubted, and how much further the figure still goes.
-/// Chests, arms and calves differ most between people who are otherwise alike.
-const far = k => (/chest|arm|calf/i.test(k) ? 0.18 : 0.12), MORE = 0.03;
+/// How far a size can be from what everything else says before it's doubted, and how far it's still drawn when it is, and a little MORE.
+/// Chests, arms and calves differ most between people who are otherwise alike. Doubting a right size is worse than believing a wrong one.
+const loose = k => /chest|arm|calf/i.test(k), far = k => (loose(k) ? 0.25 : 0.16), most = k => (loose(k) ? 0.15 : 0.1), MORE = 0.03;
 const LIMBS = [['r', 'shoulder', 'elbow', 'hand'], ['l', 'shoulder', 'elbow', 'hand'], ['r', 'upper-leg', 'knee', 'ankle'], ['l', 'upper-leg', 'knee', 'ankle']];
 
 const MESHES = new WeakMap();
@@ -365,7 +365,7 @@ class Figure {
     const front = together(looks.map(l => (l?.front?.length ? readFront(rowsOf(l.front)) : null)));
     const side = together(looks.map(l => (l?.side?.length ? readSide(rowsOf(l.side)) : null)));
     const all = sizes.map(filled), known = Object.fromEntries(NAMES.flatMap(k => { const v = all.map(s => s[k]).filter(Boolean); return v.length ? [[k, mean(v)]] : []; }));
-    let f = this.coarse.#alike(known, heightCm, front, side, looks.length);
+    let f = this.coarse.#alike(known, all, heightCm, front, side, looks.length);
     if (front) f = f.#standing(front, side);
     if (front && side) f = f.#curved(known, heightCm, front, side);
     f.own = !!(front && side);
@@ -377,7 +377,7 @@ class Figure {
 
   /// First the ways people differ: as much of each as explains the sizes and the outlines best, without going further from
   /// the standard than they make it.
-  #alike(known, heightCm, front, side, photos) {
+  #alike(known, all, heightCm, front, side, photos) {
     if (!this.ways) return this;
     const n = this.ways.many;
     // How much everything that can be read changes with each way. The same for everyone, so it's worked out once.
@@ -404,30 +404,35 @@ class Figure {
       const size = (k, i, cm) => add(cm / heightCm - now.size[i], e => e.size[i], 0.015 * now.size[i]);
       const A = a.map(r => [...r]), B = [...b], sure = new Set(NAMES.filter(k => known[k]).map(spot));
       const back = (A, B) => A.forEach((r, i) => { a[i] = [...r]; b[i] = B[i]; });
-      // What the other sizes say `one` is, together with what's in A and B, and how far off it is (1: as far as is believed).
+      const others = one => NAMES.filter(k => known[k] && sure.has(spot(k)) && spot(k) !== one);
+      // How far off `one` is from what's said of it ({place: cm}). 1: as far as is believed.
+      const off = is => ({ is, off: Math.max(...Object.keys(is).flatMap(k => all.map(s => (s[k] ? Math.abs(s[k] / is[k] - 1) / far(k) : 0)))) });
+      const only = (one, f) => Object.fromEntries(NAMES.flatMap((k, i) => (known[k] && spot(k) === one ? [[k, f(i) * heightCm]] : [])));
+      // What the other sizes say it is, together with what's in A and B.
       const said = (one, A, B) => {
         back(A, B);
-        NAMES.forEach((k, i) => { if (known[k] && sure.has(spot(k)) && spot(k) !== one) size(k, i, known[k]); });
-        const by = solved(a, b), is = {};
-        NAMES.forEach((k, i) => { if (known[k] && spot(k) === one) is[k] = [(now.size[i] + each.reduce((t, e, w) => t + e.size[i] * by[w], 0)) * heightCm, far(k)]; });
-        return { one, is, off: Math.max(...Object.entries(is).map(([k, [cm, far]]) => Math.abs(known[k] / cm - 1) / far)) };
+        for (const k of others(one)) size(k, NAMES.indexOf(k), known[k]);
+        const by = solved(a, b);
+        return off(only(one, i => now.size[i] + each.reduce((t, e, w) => t + e.size[i] * by[w], 0)));
       };
+      // What it is when this is the standard figure, only bigger or smaller.
+      const scaled = one => { const by = usual(others(one).map(k => known[k] / heightCm / mine.size[NAMES.indexOf(k)])); return off(only(one, i => mine.size[i] * by)); };
       likely = {};
-      // The worst first, and then the others without it: one wrong size mustn't throw doubt on the right ones. Either the outlines and the
-      // other sizes, or the other sizes alone, are enough to believe a size: a bad outline mustn't throw doubt on it either. Without
-      // outlines only limbs are doubted, as nothing else tells how big a stomach is.
-      while (sure.size > 3) {
+      // Only ever one: when more don't fit, this is someone who's built differently. Any one of these is enough to believe a size: the
+      // outlines and the other sizes, the other sizes alone (the outline may be bad), or the same share as the others. Without outlines
+      // only limbs are doubted, as nothing else tells how big a stomach is.
+      const doubted = () => {
         let worst = { off: 1 };
-        for (const one of sure) {
+        if (sure.size > 3) for (const one of sure) {
           if (!front && PLACES[one]) continue;
-          let s = said(one, A, B);
-          if (front && s.off > worst.off) { const alone = said(one, A0, B0); if (alone.off < s.off) s = alone; }
-          if (s.off > worst.off) worst = s;
+          let s = scaled(one);
+          for (const [A1, B1] of front ? [[A0, B0], [A, B]] : [[A0, B0]]) if (s.off > worst.off) { const t = said(one, A1, B1); if (t.off < s.off) s = t; }
+          if (s.off > worst.off) worst = { ...s, one };
         }
-        if (!worst.one) break;
-        Object.assign(likely, worst.is);
-        sure.delete(worst.one);
-      }
+        return worst;
+      }, worst = doubted();
+      likely = {};
+      if (worst.one) { sure.delete(worst.one); if (!doubted().one) likely = worst.is; }
       back(A, B);
       const drawn = f.#drawn(known, heightCm, likely);
       NAMES.forEach((k, i) => { if (known[k]) size(k, i, drawn[k]); });
@@ -440,12 +445,12 @@ class Figure {
   }
 
   /// The sizes to draw. One that's far from what the outlines and all the other sizes say was most likely taped somewhere else, such as
-  /// at the very top of the leg: the figure goes on towards it ever more slowly, and never further than MORE beyond what's doubted.
+  /// at the very top of the leg: the figure goes on towards it ever more slowly, and never further than MORE beyond `most`.
   #drawn(sizes, heightCm, likely = this.likely) {
     if (!likely) return sizes;
     return Object.fromEntries(Object.entries(sizes).map(([k, cm]) => {
-      const [usual, far] = likely[k] ?? [cm, 1], off = cm / usual - 1, over = Math.abs(off) - far;
-      return [k, over > 0 ? usual * (1 + Math.sign(off) * (far + MORE * over / (over + MORE))) : cm];
+      const is = likely[k] ?? cm, off = cm / is - 1, over = Math.abs(off) - most(k);
+      return [k, over > 0 ? is * (1 + Math.sign(off) * (most(k) + MORE * over / (over + MORE))) : cm];
     }));
   }
 

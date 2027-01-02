@@ -314,6 +314,8 @@ b64=lambda a,t:base64.b64encode(np.asarray(a).astype(t).tobytes()).decode()
 def body(sex):
     """Average weight, with a little more muscle than average below the neck: knees, calves and shoulders get their form from it."""
     a,b=(target(f'universal-{sex}-young-{m}muscle-averageweight') for m in('average','max'))
+    # Arms out to the side make MakeHuman's shoulders high and square. A woman's are rounder and run down into the arm.
+    if sex=='female': a=a+.4*sum(target(f'{s}-upperarm-shoulder-muscle-decr','arms') for s in 'lr')
     return a+(b-a)*(MUSCLE[sex]*(1-head))[:,None]+{'male':.4,'female':.1}[sex]*sum(target(f'{s}-hand-fingers-diameter-incr','hands') for s in 'lr')   # refining makes thin fingers thinner
 MUSCLE={'male':.35,'female':.25}
 
@@ -340,7 +342,8 @@ def times(a,b):
     return np.concatenate([w*v-(x*y).sum(-1,keepdims=True),w*y+v*x+np.cross(x,y)],-1)
 # Lengths as shares of the height, where MakeHuman's are short (most of all the woman's arms and feet): shoulder joint to
 # elbow to wrist as in de Leva 1996, the straight hand and the foot as in the ANSUR II survey.
-LENGTHS={'male':dict(upperarm=.158,lowerarm=.154,hand=.110,foot=.154,shoulders=.004,palm=1),'female':dict(upperarm=.157,lowerarm=.149,hand=.110,foot=.150,shoulders=.006,palm=.95)}
+LENGTHS={'male':dict(upperarm=.158,lowerarm=.154,hand=.110,foot=.154,shoulders=.004,palm=1),'female':dict(upperarm=.157,lowerarm=.149,hand=.110,foot=.150,shoulders=.002,palm=.95)}
+DROP={'male':3,'female':6}   # degrees: a woman's shoulders slope more
 def sized(v,J,sex):
     """The body before posing, with arms, hands and feet of those lengths."""
     h=np.ptp(v[used,1]); L=LENGTHS[sex]; v=v.copy(); J=dict(J); move=np.zeros_like(v)
@@ -362,14 +365,14 @@ def sized(v,J,sex):
                 if n.startswith(s.lower()+'-') and any(n[2:].startswith(p) for p in {'clavicle':(),'shoulder01':('scapula',),'upperarm':('shoulder',),'lowerarm':('elbow',),'wrist':('hand','finger'),'foot':('toe','foot')}[bones[0]]): J[n]=M@(J[n]-a)+b
     return v+move,J
 TIP=.004  # how far the skin goes past the last joint of the middle finger
-def turns(v,J,s):
+def turns(v,J,s,drop):
     """Each moving bone of one side: {name: (turn, where its start was, where it goes)}."""
     o=1 if s=='L' else -1; j=lambda n:J[s.lower()+'-'+n]; out=(lambda x,y,z:np.array([o*x,y,z],float)); B={}
     def put(name,G,a,parent=None):
         P=B.get(parent); B[name]=(G,a,a if P is None else P[0]@(a-P[1])+P[2]); return G
     tip=lambda n:v[RIG[n+'.'+s]['tail']['vertex_indices']].mean(0)
     # Arms. The collarbone drops a little with the arm.
-    G=put('clavicle',spin([0,0,1],-o*3),j('clavicle')); put('shoulder01',G,j('scapula'),'clavicle')
+    G=put('clavicle',spin([0,0,1],-o*drop),j('clavicle')); put('shoulder01',G,j('scapula'),'clavicle')
     G=aim(G@(j('elbow')-j('shoulder')),out(np.tan(np.radians(17)),-1,-.05))@G
     put('upperarm01',G,j('shoulder'),'shoulder01'); put('upperarm02',G,tip('upperarm01'),'upperarm01')
     low=unit(out(np.tan(np.radians(14)),-1,.12)); G=aim(G@(j('hand')-j('elbow')),low)@G
@@ -462,10 +465,10 @@ def calm(m):
 fingers=weight(lambda b:b.startswith(('finger','metacarpal')))[used]
 # Where skin folds into itself in this pose, and how far round that it's softened: between thumb and palm, the armpit,
 # between ring and little finger, and the bottom of the cleft behind.
-SOFT=[(int(new[m(p)]),r) for p,r in((10485,.22),(1632,.32),(2296,.12),(2304,.12),(4232,.3),(4250,.3)) for m in(int,mirror)]
-def posed(v,x,J):
+SOFT=[(int(new[m(p)]),r) for p,r in((10485,.22),(1632,.42),(2296,.12),(2304,.12),(4232,.3),(4250,.3)) for m in(int,mirror)]
+def posed(v,x,J,sex):
     """The skin (x, at the points in `used`) and the joints in the new pose: dual quaternions, so nothing collapses where it twists."""
-    B={**turns(v,J,'L'),**turns(v,J,'R')}; q=np.zeros((len(V),4)); d=np.zeros((len(V),4)); left=tot.copy()
+    B={**turns(v,J,'L',DROP[sex]),**turns(v,J,'R',DROP[sex])}; q=np.zeros((len(V),4)); d=np.zeros((len(V),4)); left=tot.copy()
     for b,(G,a,to) in B.items():
         r=quat(G); t=to-G@a; e=times(np.array([0,*t]),r)/2
         for i,w in W[b]: q[i]+=w*r; d[i]+=w*e; left[i]-=w
@@ -514,7 +517,7 @@ for sex,way,more in [(s,i,m) for s in('male','female') for i,m in enumerate([0,*
             D=((x[I][:,None]-x[None])**2).sum(2); K=np.exp(-D/(2*.17**2))*aw
             y=x.copy(); y[I]+=(K@x/K.sum(1,keepdims=True)-x[I])*w[:,None]; x=y
     x=chest(x,.09 if sex=='female' else 0)
-    x,J=posed(v,plain(x,J),J)
+    x,J=posed(v,plain(x,J),J,sex)
     y=finer(x,G)[:,1]; lo=y.min(); h=y.max()-lo
     N=lambda p:((np.array(p)-[0,lo,0])/h)
     x=N(x)

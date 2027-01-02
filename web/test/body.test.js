@@ -88,10 +88,15 @@ test('the 3D figure has the sizes it is given, and small changes are drawn as no
   for (const sex of ['male', 'female']) {
     right(figures[sex], figures[sex].shape(want, 172), want, 172, sex);
     // Slim to heavy, without outlines.
-    for (const k of [0.78, 1, 1.25]) {
+    for (const k of [0.78, 1, 1.3]) {
       const sizes = Object.fromEntries(Object.entries(want).map(([p, v]) => [p, v * k])), f = figures[sex].fitted({ sizes: [sizes], heightCm: 172 });
       right(f, f.shape(sizes, 172), sizes, 172, `${sex} x ${k}`);
       assert.equal(f.own, false);
+    }
+    // A big or small body, all in the same shares, is nobody's wrong tape: every size is drawn as it is.
+    for (const k of [0.78, 0.9, 1.1, 1.2, 1.3]) for (const cm of [160, 185]) {
+      const sizes = Object.fromEntries(Object.entries(want).map(([p, v]) => [p, v * k]));
+      assert.deepEqual(figures[sex].fitted({ sizes: [sizes], heightCm: cm }).likely, {}, `${sex} x ${k}, ${cm} cm`);
     }
     // An older check-in from the app, with only the averages.
     const old = { chest: 104, waist: 97, hips: 106, upperArm: 33, thigh: 58, calf: 38 }, f = figures[sex].fitted({ sizes: [old], heightCm: 172 });
